@@ -1,0 +1,90 @@
+# Archival timestamping via OpenTimestamps.
+#
+# Stamps the HEAD commit hash on every push to main. Because a git commit hash
+# covers the full tree and all ancestor commits, each stamp is a compact
+# integrity record for the whole repository history up to that commit.
+#
+# Proofs (.ots) are committed back into ots-proofs/ on main, so they live in the
+# working tree. Verify later with:
+#   ots verify ots-proofs/<hash>.txt.ots
+#
+# NOTE: because the bot commits to main, origin/main moves ahead of your local
+# main after every push. Pull before your next push:
+#   git pull --rebase origin main
+#
+# Proofs are "pending" for a few hours until a Bitcoin block attests them. The
+# weekly `upgrade` job below fetches the completed proofs automatically.
+
+name: opentimestamps
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 3 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ots-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  stamp:
+    # Skip the proof-commit itself to avoid an infinite loop
+    if: "github.event_name == 'push' && !contains(github.event.head_commit.message, '[skip ci]')"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Stamp HEAD commit hash
+        run: |
+          mkdir -p ots-proofs
+          HASH=$(git rev-parse HEAD)
+          echo "$HASH" > "ots-proofs/${HASH}.txt"
+          uvx --from opentimestamps-client ots stamp "ots-proofs/${HASH}.txt"
+
+      - name: Commit proof back to the repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git pull --rebase origin main
+          git add ots-proofs
+          git commit -m "ots: stamp $(git rev-parse --short HEAD) [skip ci]"
+          git push origin main
+
+  upgrade:
+    # Pending proofs become complete once Bitcoin blocks attest them.
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Upgrade pending proofs
+        run: |
+          # `ots upgrade` exits non-zero while a proof is still pending; expected.
+          find ots-proofs -name '*.ots' -print0 \
+            | xargs -0 -r -n1 uvx --from opentimestamps-client ots upgrade || true
+
+      - name: Commit completed proofs
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          find ots-proofs -name '*.bak' -delete
+          if git diff --quiet; then
+            echo "No proofs completed since the last run."
+            exit 0
+          fi
+          git add ots-proofs
+          git commit -m "ots: upgrade completed proofs [skip ci]"
+          git push origin main
