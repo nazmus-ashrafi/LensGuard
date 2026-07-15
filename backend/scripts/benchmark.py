@@ -609,11 +609,30 @@ GPU_LCM_STEPS = [4, 8]
 def gpu_prefetch_and_images(n_images: int = 5) -> list[Image.Image]:
     """Downloads + dataset fetch. MUST run OUTSIDE the @spaces.GPU call.
 
-    Downloading ~4GB of weights while holding a borrowed GPU would spend the daily
-    quota on network I/O instead of compute. So the harness calls this at container
-    startup (on CPU, unmetered), and only the compute below runs on the GPU.
+    Downloading weights while holding a borrowed GPU would spend the daily quota on
+    network I/O instead of compute. So the harness calls this at container startup
+    (on CPU, unmetered), and only the compute below runs on the GPU.
+
+    The SD 1.5 repo ships every weight format (single-file .ckpt/.safetensors, .bin
+    duplicates, fp16 variants, non-EMA weights) -- ~47GB for the whole thing, which
+    also risks the Space's disk limit. from_pretrained needs only the diffusers-
+    format fp32 safetensors, so we filter to those (~4GB). The safety checker is
+    skipped because our pipeline disables it.
     """
-    prefetch([GPU_MODEL, CLIP_MODEL, DINO_MODEL, LCM_LORA])
+    print(f"  {GPU_MODEL}: diffusers safetensors only…", flush=True)
+    snapshot_download(
+        GPU_MODEL,
+        ignore_patterns=[
+            "*.ckpt", "*.bin", "*.pt",     # non-safetensors weight formats
+            "v1-5-pruned*",                # giant single-file checkpoints (from_single_file only)
+            "*non_ema*",                   # training weights, not for inference
+            "*.fp16.safetensors",          # we load fp32
+            "safety_checker/*",            # disabled in the pipeline
+        ],
+    )
+    for repo in (CLIP_MODEL, DINO_MODEL, LCM_LORA):  # small; no filter needed
+        s, _ = timed(snapshot_download, repo)
+        print(f"  {repo}: {s:.0f}s", flush=True)
     return fetch_images(n_images)
 
 
