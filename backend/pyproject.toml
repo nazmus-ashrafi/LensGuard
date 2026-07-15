@@ -29,6 +29,15 @@ dev = [
     "psutil>=6.1.0",
 ]
 
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+# Install `app` as an editable package so `from app...` resolves from anywhere
+# (scripts, the Space entrypoint, tests) regardless of the working directory.
+packages = ["app"]
+
 [tool.uv]
 add-bounds = "exact"
 
