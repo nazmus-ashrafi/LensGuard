@@ -46,6 +46,8 @@ yarn.lock
 outputs/
 checkpoints/
 wandb/
+# Throwaway benchmark spike output (results JSON + generated images)
+benchmark_out/
 
 # --- IDE / OS -----------------------------------------------------------------
 .vscode/
