@@ -2,8 +2,31 @@
 name = "lensguard-backend"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    # Model stack. The pipeline is the product; these are not optional.
+    "torch>=2.8.0",
+    "diffusers>=0.31.0",
+    "transformers>=4.46.0",
+    "peft>=0.13.0",           # LoRA adapters on the U-Net
+    "safetensors>=0.4.5",
+    "accelerate>=1.0.0",      # diffusers requires it for model loading
+    "huggingface-hub>=0.26.0",
+    "pillow>=11.0.0",
+    # Evaluation metrics. Do not hand-roll a metric.
+    "lpips>=0.1.4",           # perceptual distance (AlexNet backbone)
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "ruff>=0.7.0",
+    # Cross-platform current + peak RSS. Doing this by hand means parsing
+    # /proc on Linux and calling mach APIs on macOS; not worth reinventing.
+    "psutil>=6.1.0",
+]
 
 [tool.uv]
 add-bounds = "exact"
-exclude-newer = "7 days"
+
+[tool.ruff]
+line-length = 100
