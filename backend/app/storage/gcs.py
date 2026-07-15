@@ -7,35 +7,18 @@ the app goes through here — callers never touch the SDK or credentials directl
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 from google.cloud import storage
-from google.oauth2 import service_account
 
 from app.config import settings
-
-
-def _credentials() -> service_account.Credentials:
-    """Resolve the credential from config, accepting either form.
-
-    - Local dev: `GCP_CREDENTIALS_JSON` is a path to gcp-key.json.
-    - The Space: it is the JSON blob itself (an HF secret).
-
-    One field, both environments, resolved explicitly here rather than relying on
-    the ambient GOOGLE_APPLICATION_CREDENTIALS env var.
-    """
-    value = settings.gcp_credentials_json
-    candidate = Path(value)
-    if candidate.exists():
-        return service_account.Credentials.from_service_account_file(str(candidate))
-    return service_account.Credentials.from_service_account_info(json.loads(value))
+from app.storage.credentials import google_credentials
 
 
 class GCSClient:
     def __init__(self) -> None:
         self._client = storage.Client(
-            project=settings.gcp_project_id, credentials=_credentials()
+            project=settings.gcp_project_id, credentials=google_credentials()
         )
         self._bucket = self._client.bucket(settings.gcs_bucket)
 
@@ -49,6 +32,10 @@ class GCSClient:
         blob = self._bucket.blob(blob_path)
         blob.upload_from_string(data, content_type=content_type)
         return self.public_url(blob_path)
+
+    def download_text(self, blob_path: str) -> str:
+        """Read a blob's contents as text (authenticated, works on private objects too)."""
+        return self._bucket.blob(blob_path).download_as_text()
 
     def public_url(self, blob_path: str) -> str:
         # The bucket grants allUsers Storage Object Viewer, so this URL is readable
