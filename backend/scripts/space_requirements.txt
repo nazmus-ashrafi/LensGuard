@@ -9,5 +9,5 @@ safetensors>=0.4.5
 lpips>=0.1.4
 psutil>=6.1.0
 pillow>=11.0.0
-fastapi
-uvicorn
+# gradio + spaces are pre-installed on a ZeroGPU Space; do not pin them here.
+# No fastapi/uvicorn: the app is pure Gradio (the FastAPI mount broke ZeroGPU).

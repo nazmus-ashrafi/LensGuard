@@ -1,39 +1,32 @@
-"""ZeroGPU benchmark harness — the throwaway Space entrypoint (push as `app.py`).
+"""ZeroGPU benchmark harness — pure Gradio (push as `app.py`).
 
-A free ZeroGPU Space gives no terminal, and a GPU is only attached inside a
-`@spaces.GPU` function. So we cannot just `python benchmark.py` on the Space. This
-file is what actually runs there. It does two jobs:
+The mount-verification test (architecture 1.1) came back NEGATIVE:
+`gr.mount_gradio_app` (FastAPI wrapping Gradio) breaks ZeroGPU's `@spaces.GPU`
+startup detection -- "No @spaces.GPU function detected during startup". So this is
+a native Gradio app, which is the only pattern ZeroGPU supports. The real backend
+follows the same rule: everything is a Gradio function; there is no FastAPI mount.
 
-  1. Runs the LEAN sweep (benchmark.lean_gpu_sweep) on a real GPU. Lean because the
-     CPU-era questions dissolved with the pivot; we measure only the ZeroGPU
-     unknowns, sized to fit one GPU call with headroom in the daily quota.
-  2. Verifies the load-bearing architectural assumption (architecture 1.1): that
-     `@spaces.GPU` allocates when Gradio is *mounted onto* FastAPI. A FastAPI
-     health route alongside the mounted Gradio app is the proof.
+Two things the failed first attempt taught us, both fixed here:
+  - The @spaces.GPU function is wired DIRECTLY to the button (last time it was
+    hidden behind a wrapper, which the startup scan couldn't see).
+  - No self-run uvicorn -- `demo.launch()` is the single launch path (the earlier
+    uvicorn.run fought the Space's own launcher over port 7860).
 
-Downloads happen at startup, on CPU, OUTSIDE the GPU call -- holding a borrowed GPU
-while pulling 4GB of weights would burn quota on network I/O.
-
-Deploy to the (empty) `lensguard` ZeroGPU Space: push this as `app.py`, plus
-`requirements.txt` and `README.md`. Watch the Logs tab; read results on the App
-tab; hit `/api/health` for the mount verdict. Overwritten later by the real app.
-
-This is a spike. It is not the product.
+Downloads happen at import (startup, CPU, unmetered); the GPU is borrowed only for
+the sweep. This is a throwaway spike -- deleted once the numbers are read.
 """
 
 from __future__ import annotations
 
 import json
 import traceback
-from pathlib import Path
 
 import gradio as gr
-import spaces  # noqa: F401  (registers the ZeroGPU runtime; the decorator needs it)
-from fastapi import FastAPI
+import spaces
 
 import benchmark as bench
 
-RESULTS = Path("results.json")
+RESULTS = "results.json"
 
 # --- Startup (CPU, unmetered): download weights + dataset ONCE, before any GPU. --
 print("Startup: prefetching weights and dataset (no GPU held)…", flush=True)
@@ -41,60 +34,45 @@ IMAGES = bench.gpu_prefetch_and_images(5)
 print(f"Startup complete: {len(IMAGES)} images ready.", flush=True)
 
 
-# --- The GPU-profiling function ----------------------------------------------
-
-
 @spaces.GPU(duration=120)
-def run_benchmark() -> str:
-    """Run the lean sweep on a borrowed GPU. duration=120: the lean sweep should
-    fit comfortably; if it times out, that itself is a finding about the budget."""
+def run_benchmark():
+    """Run the lean sweep on a borrowed GPU. Wired directly to the button so the
+    ZeroGPU startup scan sees the decorator. Returns (json_text, gallery). Errors
+    are returned, never raised, so a failure surfaces its traceback, not a blank UI.
+
+    The gallery is the eye test: the reference photo beside the LCM 4- and 8-step
+    edits, so we can judge whether few-step output is acceptable -- a call no timing
+    number can make.
+    """
     import torch
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    results = bench.lean_gpu_sweep(device, IMAGES, str(RESULTS))
-    return json.dumps({"env": results.env, "records": results.records}, indent=2)
-
-
-# --- The mount-verification test ---------------------------------------------
-#
-# FastAPI owns /api/*, Gradio is mounted onto it, one process on 7860. If the Space
-# serves BOTH the FastAPI route AND allocates a GPU inside run_benchmark, the
-# architecture's core assumption holds.
-
-fastapi_app = FastAPI()
-
-
-@fastapi_app.get("/api/health")
-def health() -> dict:
-    """Proves the FastAPI data plane is reachable alongside the mounted Gradio app."""
-    return {"status": "ok", "plane": "fastapi-data", "mount": "verified"}
-
-
-def _safe_run() -> str:
-    """Never let a crash blank the UI -- surface the real traceback instead."""
     try:
-        return run_benchmark()
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        results = bench.lean_gpu_sweep(device, IMAGES, RESULTS)
+
+        gallery = [(IMAGES[0], "reference (input)")]
+        for rec in results.records:
+            if rec.get("kind") == "img2img":
+                path = bench.OUT_DIR / rec["image"]
+                if path.exists():
+                    gallery.append((str(path), f"LCM {rec['steps']} steps · {rec['seconds']}s"))
+
+        return json.dumps({"env": results.env, "records": results.records}, indent=2), gallery
     except Exception:
-        return "BENCHMARK FAILED:\n\n" + traceback.format_exc()
+        return "BENCHMARK FAILED:\n\n" + traceback.format_exc(), []
 
 
-def build_ui() -> gr.Blocks:
-    with gr.Blocks(title="LensGuard ZeroGPU benchmark") as demo:
-        gr.Markdown(
-            "# LensGuard — ZeroGPU benchmark spike\n"
-            "Throwaway. Click **Run** to profile the GPU (lean sweep, ~1 run of quota). "
-            "Data-plane health at `/api/health` proves the FastAPI mount works.\n"
-        )
-        out = gr.Textbox(label="results.json", lines=24, max_lines=40)
-        gr.Button("Run benchmark on GPU").click(_safe_run, outputs=out)
-    return demo
+with gr.Blocks(title="LensGuard ZeroGPU benchmark") as demo:
+    gr.Markdown(
+        "# LensGuard — ZeroGPU benchmark spike\n"
+        "Throwaway. Click **Run** to profile the GPU and see the edits (lean sweep, "
+        "~1 run of quota)."
+    )
+    run_btn = gr.Button("Run benchmark on GPU")
+    gallery = gr.Gallery(
+        label="reference vs generated — the eye test", columns=3, height=420, object_fit="contain"
+    )
+    out = gr.Textbox(label="results.json", lines=20, max_lines=40)
+    run_btn.click(run_benchmark, outputs=[out, gallery])
 
-
-# Mount Gradio onto FastAPI. THIS is the pattern under test.
-demo = build_ui()
-app = gr.mount_gradio_app(fastapi_app, demo, path="/")
-
-if __name__ == "__main__":
-    import uvicorn
-
-    uvicorn.run(app, host="0.0.0.0", port=7860)
+demo.launch()
