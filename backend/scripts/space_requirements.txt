@@ -1,0 +1,13 @@
+# Pushed to the throwaway lensguard-bench Space as `requirements.txt`.
+# ZeroGPU pins torch to a supported build; do not pin torch here — the Space
+# provides it. Keep this minimal: it is a benchmark spike, not the product.
+diffusers>=0.31.0
+transformers>=4.46.0
+peft>=0.13.0
+accelerate>=1.0.0
+safetensors>=0.4.5
+lpips>=0.1.4
+psutil>=6.1.0
+pillow>=11.0.0
+fastapi
+uvicorn
