@@ -595,6 +595,57 @@ def measure_gpu_allocation(results: Results) -> None:
     )
 
 
+# --- the lean ZeroGPU sweep ---------------------------------------------------
+
+# The config we actually ship (PRD 4.2). No sweep across resolutions/precisions/
+# models -- those dissolved with the CPU. We measure only the ZeroGPU unknowns.
+GPU_MODEL = "sd-legacy/stable-diffusion-v1-5"
+GPU_RESOLUTION = 512
+GPU_DTYPE = "bf16"
+GPU_TRAIN_STEPS = 15   # enough for a stable median; a few seconds of GPU
+GPU_LCM_STEPS = [4, 8]
+
+
+def gpu_prefetch_and_images(n_images: int = 5) -> list[Image.Image]:
+    """Downloads + dataset fetch. MUST run OUTSIDE the @spaces.GPU call.
+
+    Downloading ~4GB of weights while holding a borrowed GPU would spend the daily
+    quota on network I/O instead of compute. So the harness calls this at container
+    startup (on CPU, unmetered), and only the compute below runs on the GPU.
+    """
+    prefetch([GPU_MODEL, CLIP_MODEL, DINO_MODEL, LCM_LORA])
+    return fetch_images(n_images)
+
+
+def lean_gpu_sweep(device: str, images: list[Image.Image], out_path: str) -> "Results":
+    """The quota-sized measurement, meant to run INSIDE a @spaces.GPU call.
+
+    Sized to fit one GPU allocation (~90-120s) with headroom in the daily quota.
+    Assumes weights are already downloaded (gpu_prefetch_and_images ran first).
+    """
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    results = Results(path=Path(out_path))
+    results.env = probe_environment(device)
+    results.env["sweep"] = "lean-zerogpu"
+
+    measure_gpu_allocation(results)  # cold vs warm allocation overhead
+
+    latents, embeddings = build_caches(GPU_MODEL, images, GPU_RESOLUTION, device, results)
+    benchmark_training(
+        GPU_MODEL, latents, embeddings, GPU_RESOLUTION, GPU_DTYPE, device, GPU_TRAIN_STEPS, results
+    )
+    latents = embeddings = None
+    gc.collect()
+
+    # img2img with LCM only -- the config we ship. Saves images for the eye test.
+    benchmark_inference(
+        GPU_MODEL, images[0], GPU_RESOLUTION, device, results, GPU_LCM_STEPS, use_lcm=True
+    )
+
+    benchmark_eval_models(images[0], device, results)
+    return results
+
+
 # --- main ---------------------------------------------------------------------
 
 
