@@ -11,6 +11,12 @@ CLAUDE.local.md
 .env
 .env.*
 !.env.example
+# GCP service-account key — the private credential. NEVER commit.
+# `gcp-key.json` is the intended name; `backend/*.json` is the safety net, since
+# no legitimate tracked JSON lives at the backend root. Downloaded keys also come
+# as <project>-<hash>.json, caught by the same net.
+gcp-key.json
+backend/*.json
 *-service-account.json
 gcp-credentials.json
 
@@ -49,6 +55,8 @@ checkpoints/
 wandb/
 # Throwaway benchmark spike output (results JSON + generated images)
 benchmark_out/
+# Local dataset staging before GCS upload (the real data lives in GCS)
+seed_out/
 
 # --- IDE / OS -----------------------------------------------------------------
 .vscode/
