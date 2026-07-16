@@ -10,11 +10,12 @@ pinned: false
 
 # LensGuard — ZeroGPU benchmark spike
 
-Throwaway. Profiles the LensGuard pipeline on ZeroGPU and verifies that
-`@spaces.GPU` allocates when Gradio is mounted onto FastAPI.
+Throwaway. Profiles the LensGuard pipeline on ZeroGPU (native Gradio — the FastAPI
+mount was tested and broke `@spaces.GPU` detection, so the real backend is pure
+Gradio too).
 
-Not the product. Delete after the numbers are read.
+Not the product. This is a benchmark harness that lives on the Space until the
+real app replaces it.
 
 - **App tab** → click "Run benchmark on GPU".
 - **Logs tab** → live progress.
-- `GET /api/health` → proves the FastAPI data-plane mount works.

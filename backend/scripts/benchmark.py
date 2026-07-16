@@ -18,8 +18,8 @@ run. Generated images are saved -- a timing table cannot tell you if 4-step outp
 is garbage; that judgment is made with eyes.
 
 This script runs standalone (local MPS/CPU, for debugging). To profile the actual
-ZeroGPU hardware it is driven by scripts/app_zerogpu.py, which wraps the GPU work
-in @spaces.GPU and also verifies the FastAPI-mount pattern (architecture 1.1).
+ZeroGPU hardware it is driven by scripts/app_zerogpu.py, a native-Gradio harness
+that wraps the GPU work in @spaces.GPU.
 
 Usage:
     uv run scripts/benchmark.py                 # auto-detect device

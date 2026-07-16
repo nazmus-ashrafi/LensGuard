@@ -11,16 +11,18 @@ Why a manifest, and not a git mirror of the repo:
   - It is idempotent: each run is one atomic commit to the Space, which triggers
     a rebuild. Run it as many times as you like.
 
-The MANIFEST is the one surface you edit as the project evolves — swap the
-benchmark harness for the real app here, and nothing else changes.
+Targets are EXPLICIT and named. There is no default — you must pass `--target`, so
+you can never bare-run this and accidentally deploy the wrong thing. Today the only
+real target is `bench` (the throwaway benchmark harness). When the real product
+Space app exists, fill in the `app` manifest; until then `--target app` fails
+loudly rather than silently redeploying the benchmark over the product.
 
 Auth: uses the token from `hf auth login` (~/.cache/huggingface). No secret lives
 in any file, and nothing here is committable-sensitive.
 
 Usage:
-    uv run python scripts/deploy_space.py -m "why this deploy"
-    uv run python scripts/deploy_space.py -m "..." --dry-run
-    uv run python scripts/deploy_space.py -m "..." --space NazmusAshrafi/other
+    uv run python scripts/deploy_space.py --target bench -m "why this deploy"
+    uv run python scripts/deploy_space.py --target bench -m "..." --dry-run
 """
 
 from __future__ import annotations
@@ -35,28 +37,42 @@ from huggingface_hub.utils import LocalTokenNotFoundError
 SCRIPTS = Path(__file__).parent
 DEFAULT_SPACE = "NazmusAshrafi/lensguard"
 
-# local filename (relative to scripts/)  ->  path on the Space repo
-# Edit THIS when the deployed file set changes. Everything else is plumbing.
-MANIFEST = {
-    "app_zerogpu.py": "app.py",           # the Space entrypoint
-    "benchmark.py": "benchmark.py",       # imported by app.py
-    "space_requirements.txt": "requirements.txt",
-    "space_README.md": "README.md",       # carries the Space's YAML frontmatter
+# Named manifests: local filename (relative to scripts/) -> path on the Space repo.
+# Edit these when the deployed file set changes; everything else is plumbing.
+MANIFESTS: dict[str, dict[str, str]] = {
+    # The throwaway benchmark harness (native Gradio). Overwritten by `app` later.
+    "bench": {
+        "app_zerogpu.py": "app.py",           # the Space entrypoint
+        "benchmark.py": "benchmark.py",       # imported by app.py
+        "space_requirements.txt": "requirements.txt",
+        "space_README.md": "README.md",       # carries the Space's YAML frontmatter
+    },
+    # The real product app. Defined when it exists (Box 6 / deploy). Empty = guarded:
+    # `--target app` fails until this is filled in, so it can't deploy the benchmark.
+    "app": {},
 }
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Deploy the manifest to a HF Space.")
+    ap = argparse.ArgumentParser(description="Deploy a named manifest to a HF Space.")
+    ap.add_argument("--target", required=True, choices=sorted(MANIFESTS), help="which manifest")
     ap.add_argument("-m", "--message", required=True, help="commit message for the Space")
     ap.add_argument("--space", default=DEFAULT_SPACE, help="owner/space-name")
     ap.add_argument("--dry-run", action="store_true", help="show what would push; do nothing")
     args = ap.parse_args()
 
+    manifest = MANIFESTS[args.target]
+    if not manifest:
+        sys.exit(
+            f"ERROR: the '{args.target}' manifest is empty — nothing to deploy. "
+            f"Fill in MANIFESTS['{args.target}'] before deploying it."
+        )
+
     # Build the commit operations, failing fast if a source file is missing —
     # better to stop here than to half-deploy a broken file set.
     operations = []
-    print(f"Manifest -> {args.space}")
-    for local_name, remote_path in MANIFEST.items():
+    print(f"Deploying '{args.target}' manifest -> {args.space}")
+    for local_name, remote_path in manifest.items():
         src = SCRIPTS / local_name
         if not src.exists():
             sys.exit(f"ERROR: manifest file not found: {src}")
