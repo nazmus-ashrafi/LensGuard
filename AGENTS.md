@@ -26,8 +26,9 @@ thing you can add to this codebase**, because the entire product is a claim abou
 measurement.
 
 **2. Zero ongoing cost.** Every service is free at our usage level, permanently.
-Never introduce a paid service, a GPU tier, a paid API, or anything that depends
-on trial credits. If a task seems to require one, stop and report it.
+Never introduce a paid service, a **paid** GPU tier, a paid API, or anything that
+depends on trial credits. (The free ZeroGPU tier is fine; a paid GPU is not.) If a
+task seems to require paid compute, stop and report it.
 
 **3. The repo tracks code and product only.** Working documents — plans, specs,
 notes, scratch material — stay untracked. See `.gitignore`. Keep commits, code
@@ -46,14 +47,22 @@ stop and report. Do not open the next one yourself.**
 **6. Version control is driver-operated.** Do not `commit`, `push`, or `pull`
 unless explicitly asked to. Prepare the change, say it's ready, and wait.
 
+**7. Drift is reported, never silently fixed.** If `scripts/check_drift.py` — or
+your own reading — finds active files describing a retired architecture (or any
+inconsistency between the code and the docs), **surface the specific findings to
+the driver and wait.** Do not auto-rewrite them. A wrong "fix" to the control plane
+(AGENTS.md, README, config) is as dangerous as the drift itself, and a sweep of
+"corrections" the driver hasn't seen is exactly what we must avoid. Detect → report
+→ wait for the go-ahead.
+
 ---
 
 ## Stack
 
 - **Frontend:** Vite + React SPA + TypeScript, Tailwind, shadcn/ui, Recharts — on Vercel
-- **Backend + compute:** FastAPI + PyTorch + Diffusers, custom Dockerfile — on Hugging Face Spaces (free CPU tier: 2 vCPU / 16GB, ephemeral disk)
+- **Backend + compute:** **native Gradio** + PyTorch + Diffusers — on Hugging Face **ZeroGPU** (free, metered NVIDIA GPU). Every function (data + GPU) is a Gradio endpoint; the frontend calls them via `@gradio/client`. **No FastAPI.**
 - **Object storage:** Google Cloud Storage (dataset, LoRA adapters, generated assets)
-- **Analytics:** Google BigQuery (runs, assets, failure pool)
+- **Analytics:** Google BigQuery (runs, assets, failure_pool, human_evals, active_version)
 - **Experiment tracking:** Weights & Biases
 - **Package management:** `uv` (backend), `pnpm` (frontend)
 
@@ -62,9 +71,22 @@ stated reason.
 
 ### The constraint that explains every decision
 
-**CPU only. 2 vCPU, 16GB RAM, free, forever.** There is no GPU. Every performance
-decision descends from this. Before optimising anything, read `docs/architecture.md`
-§2 — the memory discipline and the two mandatory caches are not suggestions.
+**ZeroGPU: a fast, free NVIDIA GPU, borrowed per call and rationed by a daily
+quota** (~2 min/day anonymous, ~5 min logged-in, charged to the visitor). The GPU
+is powerful (measured: ~0.1s/training-step, ~0.4s/generation, ~6GB of 47GB VRAM) —
+so we are not rationing *power*, we are rationing *seconds*. Every performance
+decision descends from the quota, not from weak compute.
+
+Two structural consequences (read `docs/architecture.md` §1–§3):
+- The GPU is only available inside a `@spaces.GPU` function, borrowed then released
+  — so live training is a **streaming generator**, never a background task, and
+  there is no process-wide lock (ZeroGPU's scheduler handles concurrency).
+- The FastAPI-mounted-on-Gradio pattern **breaks ZeroGPU detection** — verified.
+  The backend is therefore **100% native Gradio**. Never introduce FastAPI, SSE, or
+  a self-run server.
+
+*(CPU / `segmind/tiny-sd` survive only as a documented degraded-mode fallback if
+ZeroGPU ever goes paid — never the primary path.)*
 
 ## Repo layout
 
@@ -75,7 +97,7 @@ LensGuard/
 ├── README.md           # public product README
 ├── NEXT.md             # cross-agent handoff baton (gitignored)
 ├── docs/               # PRD, architecture, notes (gitignored)
-├── backend/            # FastAPI + PyTorch (see backend/AGENTS.md)
+├── backend/            # native Gradio + PyTorch (see backend/AGENTS.md)
 └── frontend/           # React SPA (see frontend/AGENTS.md)
 ```
 
@@ -110,8 +132,8 @@ OK to depend on:
 
 - Things that are genuinely hard to get right (HTTP clients, ASGI servers, ML
   frameworks, cloud SDKs, model libraries).
-- The declared stack (FastAPI, PyTorch, Diffusers, React, Vite, the GCP clients,
-  W&B, Recharts, shadcn/ui).
+- The declared stack (Gradio, PyTorch, Diffusers, `spaces`, React, Vite, the GCP
+  clients, W&B, Recharts, shadcn/ui).
 
 Not OK:
 

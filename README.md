@@ -45,35 +45,41 @@ this size it would be theatre.
 
 ## Constraints, stated up front
 
-LensGuard runs on **two CPU cores and 16GB of RAM, for free, permanently.** There
-is no GPU anywhere in this project.
+LensGuard runs at **zero ongoing cost, permanently** — on Hugging Face's free
+**ZeroGPU** tier (a fast NVIDIA GPU, borrowed per request and rationed by a daily
+quota) plus the Google Cloud and Weights & Biases free tiers.
 
-That constraint is the reason for most of the engineering here — cached latents
-and text embeddings so the training loop touches only the U-Net, a distilled base
-model, img2img instead of text-to-image because it runs half the denoising
-schedule. The training is mathematically real: real gradients, real LoRA weights,
-real metrics. It is simply scaled to a budget that is honest about what it is.
+The interesting constraint isn't weak compute — the GPU is powerful — it's the
+**metered quota**. That shapes the engineering: a quota-sized LoRA fine-tune,
+LCM-accelerated few-step inference, cached latents and text embeddings so a
+training run stays inside a single GPU call, and img2img editing (which runs only
+the back half of the denoising schedule). The training is mathematically real —
+real gradients, real LoRA weights, real metrics — scaled to a quota that's honest
+about what it is.
 
 **Every number this app displays was actually computed.** There are no mocked
 losses, no simulated scores, and no fake progress bars anywhere in it.
 
-Generated assets and trained adapters are retained for **60 days**, then deleted.
+Generated assets and trained adapters are retained for **30 days**, then deleted.
 
 ## Stack
 
 | Layer | |
 | --- | --- |
 | Frontend | Vite · React · TypeScript · Tailwind · shadcn/ui · Recharts → Vercel |
-| Backend | FastAPI · PyTorch · Diffusers · PEFT → Hugging Face Spaces (Docker, CPU) |
+| Backend | **Gradio** · PyTorch · Diffusers · PEFT → Hugging Face **ZeroGPU** |
 | Storage | Google Cloud Storage |
 | Analytics | Google BigQuery |
 | Tracking | Weights & Biases |
+
+The backend is a native Gradio app (the pattern ZeroGPU requires); the React
+frontend calls it through `@gradio/client`.
 
 ## Repo layout
 
 ```text
 LensGuard/
-├── backend/    # FastAPI service, training pipeline, evaluation gate
+├── backend/    # Gradio app, training pipeline, evaluation gate
 └── frontend/   # React SPA
 ```
 

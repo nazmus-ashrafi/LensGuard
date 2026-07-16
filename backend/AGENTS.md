@@ -1,140 +1,146 @@
 # Backend — agent notes
 
-The FastAPI + PyTorch service for LensGuard. Read [../AGENTS.md](../AGENTS.md)
-first — the four rules and the universal conventions live there. This file adds
-backend-specific rules.
+The **native Gradio** + PyTorch backend for LensGuard, on Hugging Face **ZeroGPU**.
+Read [../AGENTS.md](../AGENTS.md) first — the rules and universal conventions live
+there. This file adds backend-specific rules.
 
 Design contract: [../docs/architecture.md](../docs/architecture.md).
 
 ## Stack
 
 - Python 3.12+
-- FastAPI + uvicorn
-- PyTorch (CPU) + `diffusers` + `transformers` + `peft` (LoRA)
+- **Gradio** (the Space SDK) + `spaces` (the `@spaces.GPU` decorator)
+- PyTorch (CUDA on ZeroGPU) + `diffusers` + `transformers` + `peft` (LoRA)
 - Pydantic v2 + pydantic-settings
 - `google-cloud-storage`, `google-cloud-bigquery`
 - `wandb`
-- `structlog` for logging
 - `pytest` for tests
 - `uv` for dependency + project management
-- Docker — a custom image, weights baked in at build time
+
+**No FastAPI, no uvicorn, no Docker.** The backend is a native Gradio app
+(`demo.launch()`), because the FastAPI-mounted-on-Gradio pattern breaks ZeroGPU's
+`@spaces.GPU` startup detection (verified — architecture §1.1). Every function,
+data and GPU alike, is a Gradio endpoint the frontend calls via `@gradio/client`.
 
 ---
 
-## 🔴 The compute budget: 2 vCPU, 16GB RAM, no GPU
+## 🔴 The ZeroGPU compute model: borrow, run, release
 
-This is the defining constraint. Violating it means the Space OOMs and the
-product is down.
+The GPU is **not resident**. It is borrowed inside a `@spaces.GPU` call and
+released when the call returns. The scarce resource is the **daily quota**, not
+memory (47GB VRAM; measured peak ~6GB). Design descends from the quota.
 
-**Memory discipline.**
+**GPU functions.**
 
-- **Lazy-load every model. Release it when done.** Evaluation models (CLIP,
-  LPIPS, DINO) are loaded on demand and explicitly freed after scoring. They are
-  never co-resident with a training run.
-- **One model registry**, lock-guarded, lazily populated. Never load the same
-  weights twice.
-- During training, the **VAE and text encoder must not be resident** — their
-  outputs are precomputed (below).
+- **Only `train` and `generate` are `@spaces.GPU`.** Nothing else touches the GPU.
+- **Wire the `@spaces.GPU` function DIRECTLY to its Gradio endpoint.** Indirection
+  (a wrapper between the decorator and the event) hides it from ZeroGPU's startup
+  scan — that was a real Box-1 failure.
+- **Quota is charged to the caller.** GPU calls originate from the visitor's
+  browser via `@gradio/client`, so the *visitor's* quota is spent. Never invoke a
+  `@spaces.GPU` function server-side.
+- **A run must fit one GPU call** (duration cap, extendable at quota cost). Size
+  `MICRO_TRAIN_STEPS` from the measured `s/step` so `steps × s/step` stays under
+  the cap.
 
-**The two mandatory caches.** These are what make CPU training possible. Do not
-"simplify" them away.
+**Model loading.** Load the base SD 1.5 to `cuda` at module level (ZeroGPU's CUDA
+emulation allows this outside a GPU call; the real device attaches inside one).
+Base weights live in the **Space git-LFS repo**, present at startup — a cold start
+must never re-download gigabytes.
 
-1. **Latent cache** — the dataset is fixed, so the VAE encoding of each reference
-   image never changes across steps. Encode once, cache, reuse.
-2. **Text embedding cache** — the captions are fixed and the text encoder is
-   frozen, so the embeddings never change. Encode once, cache, reuse.
+**Precision: bf16** on the GPU (standard/fast on NVIDIA). fp32 only if a numerical
+issue appears.
 
-With both warm, the training step is: sample noise → U-Net forward → loss →
-backward → optimizer step on LoRA params only. **Nothing else runs.**
+**The two caches — an optimisation, not survival.** VAE-encode the fixed images
+once and text-encode the fixed captions once, so a training call spends its GPU
+seconds on the U-Net, not on re-deriving tensors that never change. On the GPU this
+keeps a run inside one call (out of quota it doesn't need); it is no longer the
+life-or-death memory trick it was on the CPU, but still the right thing to do.
 
-**Precision.** Default **fp32**. `torch.float16` is a trap on CPU — poorly
-supported, often *slower* than fp32. If half precision is used at all, it is
-**`bfloat16`**, and only where a benchmark shows a real gain. Set
-`torch.set_num_threads()` explicitly.
+**Eval models** (CLIP/LPIPS/DINO) are cheap (~0.09GB, ~0.2s to score); load on
+demand and release after — hygiene, not survival.
 
-**Weights are baked into the Docker image at build time.** A cold-starting Space
-must never download gigabytes on a user's first request.
-
-**Nothing of value touches local disk.** The Space's filesystem is ephemeral.
-Adapters and assets go to GCS. Local paths are scratch only.
+**Nothing of value touches local disk.** The Space filesystem is ephemeral.
+Adapters and assets go to GCS.
 
 ---
 
-## Long-running work
+## Live training: a streaming generator (no lock, no SSE, no background task)
 
-Training takes minutes. Therefore:
+The borrow-and-release model forbids holding a GPU across a background thread, so
+training is a **`@spaces.GPU` generator** that holds the GPU for the run and
+`yield`s progress. Gradio streams the yields to the browser — that stream *is* the
+live chart and the narrated console.
 
-- **Never block an HTTP request on training.** `POST /runs` validates, acquires
-  the lock, spawns a background task, and returns a `run_id` immediately.
-- **A global training lock** — one run at a time, process-wide. Callers get a
-  queue position, surfaced honestly. **Release the lock in a `finally`.**
-- **The SSE event stream is the only live transport** (`GET /runs/{id}/events`).
-  It carries real measured values — `eta_sec` is derived from observed
-  `sec_per_step`, never guessed.
-- **Never poll the W&B API for live metrics.** The training process already holds
-  them. W&B is the historian (cross-run panel) and the visual debugger (sample
-  images), not the live transport. See architecture §7.
-- **W&B failures are logged and swallowed.** Tracking must never fail a run. This
-  is the *only* sanctioned exception to the never-swallow-exceptions rule.
+- **No process-wide training lock.** ZeroGPU's scheduler queues independent calls;
+  surface queue position honestly.
+- **No SSE endpoint, no run state machine in the server.** The generator stream
+  replaces both.
+- **`eta_sec` is derived from observed `sec_per_step`**, never guessed.
+- **W&B is the historian + visual debugger, never the live transport.** Log loss,
+  hyperparameters, and sample images from inside the generator. `wandb.Api()`
+  powers the "previous runs" panel. **W&B failures are logged and swallowed** —
+  tracking must never fail a run (the *only* sanctioned swallow).
 
 ## Dependency policy
 
 See universal policy in [../AGENTS.md](../AGENTS.md). Backend-specific:
 
-- **Prefer stdlib:** `pathlib`, `datetime`, `uuid`, `enum`, `dataclasses`,
-  `asyncio`, `collections`, `itertools`, `json`.
-- **Not OK without justification:** `python-dateutil`, `toolz`, `more-itertools`,
-  micro-libs, "ergonomic" wrappers over declared SDKs.
-- **No job queue infrastructure.** No Celery, no Redis, no RQ. One replica, one
-  job, an `asyncio.Lock` and an in-memory queue. Adding a broker means adding a
-  service, which means adding cost. (Rule 2.)
-- **Torch ecosystem:** `diffusers`, `transformers`, `peft`, `safetensors` are all
-  fine. Metric implementations (`lpips`, CLIP, DINO) come from established
-  packages or the model hub — do not hand-roll a metric.
+- **Prefer stdlib:** `pathlib`, `datetime`, `uuid`, `enum`, `dataclasses`, `json`.
+- **No job-queue / broker infrastructure.** No Celery, Redis, RQ. ZeroGPU's
+  scheduler is the queue; there is no persistent process to coordinate.
+- **No FastAPI, no ASGI server, no SSE library.** Gradio is the server.
+- **Torch ecosystem:** `diffusers`, `transformers`, `peft`, `safetensors` are fine.
+  Metrics (`lpips`, CLIP, DINO) come from established packages / the hub — never
+  hand-roll a metric.
 
 ## Code style (backend-specific)
 
-- **Type hints on public functions and module-level things.** Don't annotate
-  every local.
-- **Async in request-path code.** Route handlers are `async def`. **Torch is
-  blocking and CPU-bound** — never run it directly on the event loop. Training
-  runs in a background task; inference goes through a thread executor. Blocking
-  the loop stalls every other request, including the SSE streams.
-- **Validate at boundaries only.** HTTP input via Pydantic. Internal callers are
-  trusted.
+- **Type hints on public functions and module-level things.**
+- **GPU work lives only in the two `@spaces.GPU` functions.** Everything else is
+  plain synchronous Python (data functions doing GCS/BigQuery I/O).
+- **The training core is device-agnostic** (cuda / mps / cpu by config) — one code
+  path runs on ZeroGPU, on Apple Silicon for the offline baseline, and as the CPU
+  fallback.
+- **Validate at boundaries only** — untrusted input (the browser's
+  `owner_session_id`, a failure_vector) is validated where it enters; internal
+  callers are trusted.
 - **Every hyperparameter and threshold comes from `config.py`.** No magic numbers
-  in a training loop or a gate check.
+  in the training loop or a gate check.
 
 ## Configuration
 
 - `app.config.settings` is the single source of truth. Never `os.getenv` in app
   code, never `load_dotenv`.
-- GCP credentials arrive as a JSON blob in an env var (`GCP_CREDENTIALS_JSON`) —
-  the Space has no credential file. Parse it in `config.py`; wrap all cloud
-  access in `storage/gcs.py` and `storage/bigquery.py`.
+- GCP credentials resolve via `app/storage/credentials.py` from
+  `GCP_CREDENTIALS_JSON` — a path to `gcp-key.json` locally, or the JSON blob (an
+  HF secret) on the Space. All cloud access goes through `storage/gcs.py` and
+  `storage/bigquery.py`.
 - Fail fast on startup when required env is missing.
 
 ## Tests
 
 - **Prefer unit over integration.** Mock at the service boundary.
-- Fast suite (`pytest -m "not integration"`) must stay green and hit no network,
-  no GCP, no model download.
+- Fast suite (`pytest -m "not integration"`) stays green with no network, no GCP,
+  no model download.
 - Integration tests go behind `@pytest.mark.integration`.
-- **Required coverage:** the gate logic (thresholds → PASS/FAIL), the run state
-  machine and lock behaviour, the caches, and the BigQuery row writers. These are
-  the parts where a bug is silent and expensive.
+- **Required coverage:** the gate logic (thresholds → PASS/FAIL), the caches, the
+  BigQuery row writers, and failure-vector validation. These are where a bug is
+  silent and expensive.
 - **Do not mock a metric's *value* in a gate test and call it covered.** The gate
   is the product; test its real decision boundaries.
 
 ## Anti-patterns (rejected)
 
+- **FastAPI, uvicorn, SSE, a self-run server, or `gr.mount_gradio_app`** — the
+  backend is native Gradio. (Verified: the mount breaks ZeroGPU.)
+- Indirection between a `@spaces.GPU` decorator and its Gradio event.
+- Invoking a `@spaces.GPU` function server-side (charges the owner's quota).
 - `os.getenv` / `load_dotenv` in modules.
-- Blocking torch calls on the event loop.
-- Loading a model at import time, or keeping eval models resident.
+- A process-wide lock, a job queue, a broker, or a second process.
+- Loading a model at import time on the *request* path, or keeping eval models
+  resident.
 - Writing adapters or assets to local disk as though they persist.
 - Polling the W&B API to drive the live chart.
-- A queue library, a broker, or a second process.
 - Over-catching `Exception` to log and re-raise; let it propagate.
-- Shared state through globals instead of `app.state` or DI.
-- Silent fallbacks that hide real config errors.
 - **Any mocked or simulated number that reaches the UI.** (Rule 1.)
