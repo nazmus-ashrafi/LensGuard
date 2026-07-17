@@ -45,8 +45,13 @@ memory (47GB VRAM; measured peak ~6GB). Design descends from the quota.
 
 **Model loading.** Load the base SD 1.5 to `cuda` at module level (ZeroGPU's CUDA
 emulation allows this outside a GPU call; the real device attaches inside one).
-Base weights live in the **Space git-LFS repo**, present at startup — a cold start
-must never re-download gigabytes.
+Loading inside the borrow would spend the visitor's quota on a ~4GB file read.
+
+Weights are pulled from the **Hub** at startup; nothing but source is committed to the
+Space. *(This used to say weights must live in the Space's git-LFS repo so a cold start
+never re-downloads gigabytes. Measured 2026-07-17: the Space boots in **45 seconds**
+without them — HF pulling from the HF Hub is an internal transfer at ~300MB/s. It was a
+CPU-era assumption carried across the pivot and never re-measured.)*
 
 **Precision: bf16** on the GPU (standard/fast on NVIDIA). fp32 only if a numerical
 issue appears.
