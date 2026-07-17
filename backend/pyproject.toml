@@ -14,6 +14,8 @@ dependencies = [
     "pillow>=11.0.0",
     # Evaluation metrics. Do not hand-roll a metric.
     "lpips>=0.1.4",           # perceptual distance (AlexNet backbone)
+    # Experiment tracking: the training sink + the cross-run historian.
+    "wandb>=0.18.0",
     # Config + cloud. The declared stack.
     "pydantic-settings>=2.6.0",   # the single settings source of truth
     "google-cloud-storage>=2.18.0",

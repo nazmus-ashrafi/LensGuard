@@ -30,5 +30,20 @@ class Settings(BaseSettings):
     # --- Retention (matches the GCS lifecycle rule + BigQuery table expiry) ---
     retention_days: int = 30
 
+    # --- Model & training (Box 3). These are the knobs the training core reads;
+    # no hyperparameter is ever a literal in the loop. bf16 is used on cuda only. ---
+    base_model: str = "sd-legacy/stable-diffusion-v1-5"  # tiny-sd is the CPU fallback
+    device: str = "cuda"                # cuda (ZeroGPU) | mps (local baseline) | cpu
+    lora_rank: int = 4
+    learning_rate: float = 1e-4
+    resolution: int = 512
+    micro_train_steps: int = 300        # the quota-sized live run; baseline uses more
+    denoise_strength: float = 0.5       # img2img: noise partway, then denoise
+
+    # --- Weights & Biases (Box 3). Optional: if the key is unset, tracking is a
+    # no-op. Tracking failures are logged and swallowed — never fatal to a run. ---
+    wandb_api_key: str | None = None
+    wandb_project: str = "lensguard"
+
 
 settings = Settings()  # constructed once, imported everywhere
