@@ -57,6 +57,17 @@ wandb/
 benchmark_out/
 # Local dataset staging before GCS upload (the real data lives in GCS)
 seed_out/
+# Baseline training output (adapter + samples); the real adapter lives in GCS
+baseline_out/
+
+# --- The rule workshop (root rules/ ONLY — note the leading slash) ---------------
+# Where thinking gets converted into deterministic, machine-checked rules. Private
+# while the approach is being worked out; a rule that matures and earns a mention in
+# the control plane graduates into the TRACKED root scripts/ (as check_drift.py did).
+# The leading slash is load-bearing: a bare `rules/` would match a rules/ dir at any
+# depth. Root scripts/ stays TRACKED — AGENTS.md rule 7 references check_drift.py, and
+# a fresh clone must have it.
+/rules/
 
 # --- IDE / OS -----------------------------------------------------------------
 .vscode/
