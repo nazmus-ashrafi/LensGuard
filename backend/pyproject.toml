@@ -3,6 +3,10 @@ name = "lensguard-backend"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
+    # The Space itself. Gradio IS the server (no FastAPI — the mount breaks ZeroGPU),
+    # and `spaces` provides the @spaces.GPU decorator that borrows the GPU per call.
+    "gradio>=5.0.0",
+    "spaces>=0.30.0",
     # Model stack. The pipeline is the product; these are not optional.
     "torch>=2.8.0",
     "diffusers>=0.31.0",

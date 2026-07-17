@@ -17,29 +17,55 @@ and the final verification edit.
 from __future__ import annotations
 
 import torch
-from diffusers import DDIMScheduler, StableDiffusionImg2ImgPipeline, StableDiffusionPipeline
+from diffusers import (
+    DDIMScheduler,
+    LCMScheduler,
+    StableDiffusionImg2ImgPipeline,
+    StableDiffusionPipeline,
+)
 
 from app.pipeline.models import Models
 
+# LCM-LoRA is itself a LoRA, so it stacks with our product LoRA on the same U-Net:
+# 8 steps instead of ~30, for the same visual quality (Box 1 measured 4 and 8 at the
+# same cost and chose 8 as cleaner). The reason we care is the visitor's quota, not
+# latency — generation is sub-second either way on a real GPU.
+LCM_LORA_REPO = "latent-consistency/lcm-lora-sdv1-5"
+LCM_ADAPTER = "lcm"
 
-def _pipeline(models: Models) -> StableDiffusionImg2ImgPipeline:
+# Building a pipeline re-wraps the components; doing it per call is pure waste, and
+# loading LCM-LoRA per call would be much worse. Cached by (bundle, lcm) — there is
+# one bundle per process.
+_PIPELINES: dict[tuple[int, bool], StableDiffusionImg2ImgPipeline] = {}
+
+
+def _pipeline(models: Models, lcm: bool = False) -> StableDiffusionImg2ImgPipeline:
     """Assemble an img2img pipeline over the (possibly LoRA'd) components. No safety
     checker: the dataset is our own product photos, and it would only add a download."""
-    scheduler = DDIMScheduler.from_config(models.noise_scheduler.config)
+    key = (id(models), lcm)
+    if key in _PIPELINES:
+        return _PIPELINES[key]
+
+    base_scheduler = models.noise_scheduler.config
     pipe = StableDiffusionImg2ImgPipeline(
         vae=models.vae,
         text_encoder=models.text_encoder,
         tokenizer=models.tokenizer,
         unet=models.unet,
-        scheduler=scheduler,
+        scheduler=(LCMScheduler if lcm else DDIMScheduler).from_config(base_scheduler),
         safety_checker=None,
         feature_extractor=None,
         requires_safety_checker=False,
     )
+    if lcm:
+        # Loads onto models.unet as a second, named adapter. The caller chooses which
+        # adapters are live per generation via unet.set_adapters().
+        pipe.load_lora_weights(LCM_LORA_REPO, adapter_name=LCM_ADAPTER)
     pipe.set_progress_bar_config(disable=True)
     # Attention slicing trades a little speed for much lower peak memory — cheap
     # insurance against MPS blowing up the self-attention buffer on the offline run.
     pipe.enable_attention_slicing()
+    _PIPELINES[key] = pipe
     return pipe
 
 
@@ -92,15 +118,21 @@ def img2img(
     guidance_scale: float = 7.5,
     seed: int = 0,
     resolution: int = 512,
+    lcm: bool = False,
 ):
     """Edit `image` toward `prompt`. Returns a PIL image. Deterministic given `seed`.
 
     The reference is resized to a `resolution` square first — the same size training
     used. Skipping this feeds the U-Net the photo's native resolution (~1024²), whose
-    self-attention matrix is enormous (the '39 GiB buffer' failure)."""
+    self-attention matrix is enormous (the '39 GiB buffer' failure).
+
+    `lcm=True` selects the few-step production path. LCM is distilled to need little
+    or no classifier-free guidance, so the caller must pass a low `guidance_scale`
+    (~1-2) with it; SD's usual 7.5 over-saturates an LCM sample.
+    """
     reference = image.convert("RGB").resize((resolution, resolution))
     generator = torch.Generator(device="cpu").manual_seed(seed)
-    result = _pipeline(models)(
+    result = _pipeline(models, lcm=lcm)(
         prompt=prompt,
         image=reference,
         strength=strength,

@@ -38,7 +38,31 @@ class Settings(BaseSettings):
     learning_rate: float = 1e-4
     resolution: int = 512
     micro_train_steps: int = 300        # the quota-sized live run; baseline uses more
-    denoise_strength: float = 0.5       # img2img: noise partway, then denoise
+
+    # --- Inference (Box 4a). Every value here was changed on measured evidence
+    # (2026-07-17); the originals quietly suppressed the product's whole point.
+    #
+    # strength 0.5 -> 0.75. At 0.5 the reference photo anchors the scene so hard that the
+    #   prompt is inert (asked for lava; got the original gravel at every strength up to
+    #   0.95) AND the comparison is illegible — the reference hands the model the duck, so
+    #   base and adapter both return a duck. That is the same img2img@0.5 trap that made
+    #   our first fine-tune look like a failure. Near 0.8 the base collapses to a blob
+    #   while the adapter holds the product: the fine-tune's value, finally visible.
+    #
+    # LCM dropped from the generate path. LCM is distilled for guidance ~1-2, and guidance
+    #   is precisely the knob that makes a prompt steer. Box 1 chose it on speed and
+    #   eyeballed quality — nobody measured *prompt adherence*, which is the product's
+    #   core claim. It bought ~1s against a ~120s/day quota a visitor barely touches: the
+    #   wrong trade. `infer.img2img(lcm=True)` still works; generate just doesn't use it.
+    denoise_strength: float = 0.75
+    generate_steps: int = 30
+    guidance_scale: float = 7.5
+    gpu_generate_duration_sec: int = 60  # @spaces.GPU cap for one generate call
+
+    # NOTE: clip/lpips/dino_threshold are deliberately ABSENT until Box 5. They are
+    # derived from a hand-labelled calibration split (PRD §5.2.1), never chosen. The
+    # values in .env.example are placeholders; declaring them here would put a
+    # fictional bar one line away from being shipped as a measurement.
 
     # --- Weights & Biases (Box 3). Optional: if the key is unset, tracking is a
     # no-op. Tracking failures are logged and swallowed — never fatal to a run. ---
