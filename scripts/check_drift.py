@@ -88,7 +88,95 @@ def _norm(s: str) -> str:
     return s.lower().replace("`", "").replace("*", "")
 
 
+# --- Check 2: the module layout is a claim about the filesystem ------------------
+#
+# architecture.md §8 draws the backend tree and marks each entry ✅ (built) or
+# ⏳ (designed, not built). That is not prose — it is a set of assertions a machine
+# can check, and an unchecked mirror of a moving filesystem drifts by construction.
+# We verified §8 by hand once; it was stale 40 minutes later. So: verify it every run.
+#
+# Parses the tree by indentation (4 chars per level) to rebuild each full path.
+
+ARCH_DOC = ROOT / "docs" / "architecture.md"
+LAYOUT_ROOT = "backend/"                       # the tree's root line
+TREE_ENTRY = re.compile(r"^([│ ]*)[├└]── (\S+)")
+
+
+def _module_layout_claims(text: str) -> list[tuple[str, bool]]:
+    """[(path, should_exist)] for every ✅/⏳-marked file in the §8 tree."""
+    claims: list[tuple[str, bool]] = []
+    stack: list[str] = []
+    in_tree = False
+    for line in text.splitlines():
+        if line.strip() == LAYOUT_ROOT:
+            in_tree, stack = True, []
+            continue
+        if in_tree and line.startswith("```"):
+            break                                # end of the code fence
+        m = TREE_ENTRY.match(line)
+        if not (in_tree and m):
+            continue                             # comment continuation lines etc.
+        depth = len(m.group(1)) // 4
+        name = m.group(2)
+        del stack[depth:]
+        if name.endswith("/"):
+            stack.append(name.rstrip("/"))
+            continue                             # dirs: structure only, not asserted
+        if "✅" not in line and "⏳" not in line:
+            continue                             # unmarked (e.g. "clip.py · lpips.py")
+        path = "/".join([LAYOUT_ROOT.rstrip("/"), *stack[:depth], name])
+        claims.append((path, "✅" in line))
+    return claims
+
+
+# Real source files §8 is expected to account for. __init__.py is a structural
+# package marker, not a module worth documenting.
+LAYOUT_SCAN = ["backend/app", "backend/scripts"]
+LAYOUT_SKIP = {"__init__.py"}
+
+
+def _files_on_disk() -> list[str]:
+    found = []
+    for entry in LAYOUT_SCAN:
+        for f in sorted((ROOT / entry).rglob("*.py")):
+            if "__pycache__" in f.parts or f.name in LAYOUT_SKIP:
+                continue
+            found.append(str(f.relative_to(ROOT)))
+    return found
+
+
+def check_module_layout() -> list[str]:
+    if not ARCH_DOC.exists():
+        return []                                # docs/ is gitignored; skip if absent
+    claims = _module_layout_claims(ARCH_DOC.read_text(errors="ignore"))
+    if not claims:
+        return ["architecture.md §8: could not parse any ✅/⏳ entries — has the tree "
+                "format changed? This check is now blind; fix it or remove it."]
+
+    problems = []
+
+    # (a) Is every claim §8 makes true?
+    for path, should_exist in claims:
+        exists = (ROOT / path).exists()
+        if should_exist and not exists:
+            problems.append(f"§8 marks {path} as ✅ BUILT, but the file does not exist")
+        elif not should_exist and exists:
+            problems.append(f"§8 marks {path} as ⏳ NOT BUILT, but the file exists")
+
+    # (b) Does §8 account for everything that exists? Without this the check is
+    # half-blind: a module nobody documented is not a false claim, it is an ABSENT
+    # one — and absence is exactly how §8 drifted the first time.
+    claimed = {path for path, _ in claims}
+    for path in _files_on_disk():
+        if path not in claimed:
+            problems.append(f"{path} exists but §8 does not list it (undocumented module)")
+
+    return problems
+
+
 def main() -> int:
+    layout_problems = check_module_layout()
+
     violations = []
     for f in iter_files():
         lines = f.read_text(errors="ignore").splitlines()
@@ -101,15 +189,30 @@ def main() -> int:
                 if re.search(pattern, line, re.IGNORECASE):
                     violations.append((f.relative_to(ROOT), i + 1, reason, line.strip()))
 
+    failed = False
+
     if violations:
+        failed = True
         print(f"DRIFT: {len(violations)} stale-architecture reference(s) in active files:\n")
         for path, n, reason, line in violations:
             print(f"  {path}:{n}  [{reason}]")
             print(f"      {line[:100]}")
         print("\nFix the reference, or add a negation/fallback marker if it is deliberately historical.")
+
+    if layout_problems:
+        failed = True
+        print(f"\nDRIFT: architecture.md §8 disagrees with the filesystem "
+              f"({len(layout_problems)} problem(s)):\n")
+        for problem in layout_problems:
+            print(f"  {problem}")
+        print("\nUpdate §8's tree, or the file it claims. §8 is a machine-checked "
+              "inventory — do not let it become a story about the code.")
+
+    if failed:
         return 1
 
     print("No architecture drift in active files. ✓")
+    print("architecture.md §8 matches the filesystem. ✓")
     return 0
 
 
