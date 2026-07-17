@@ -1,0 +1,20 @@
+# Pushed to the lensguard Space as `requirements.txt` (the real app).
+#
+# Do NOT pin torch, gradio, or spaces: a ZeroGPU Space provides them, and pinning
+# torch fights the build's supported CUDA wheel (learned in Box 1).
+# No fastapi/uvicorn: the app is pure Gradio (the FastAPI mount broke @spaces.GPU).
+diffusers>=0.31.0
+transformers>=4.46.0
+peft>=0.13.0
+accelerate>=1.0.0
+safetensors>=0.4.5
+pillow>=11.0.0
+# Config + the cloud the data plane talks to.
+pydantic-settings>=2.6.0
+google-cloud-storage>=2.18.0
+google-cloud-bigquery>=3.27.0
+# Deliberately absent:
+#   wandb  — only the training path logs, and app/tracking imports it lazily inside a
+#            try/except, so its absence degrades to "untracked" rather than crashing.
+#   lpips  — the gate is Box 5; it isn't imported yet.
+#   psutil — benchmark-only.
