@@ -1,6 +1,7 @@
 import { getProvenance } from "@/lib/api"
 import { useAsync } from "@/lib/useAsync"
 import { Markdown } from "@/components/Markdown"
+import { ModelProvenanceCard } from "@/components/ModelProvenanceCard"
 import { ErrorNote } from "@/components/ErrorNote"
 import { QuotaMeter } from "@/components/QuotaMeter"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -20,7 +21,12 @@ export function Model() {
       <QuotaMeter className="max-w-md" />
       {loading && <Skeleton className="h-48 w-full" />}
       {error && <ErrorNote error={error} />}
-      {data && <Markdown>{data}</Markdown>}
+      {data &&
+        (data.startsWith("### Active model:") ? (
+          <ModelProvenanceCard markdown={data} />
+        ) : (
+          <Markdown>{data}</Markdown>
+        ))}
     </section>
   )
 }
