@@ -16,28 +16,29 @@ claim legible in one glance (PRD §5.2).
 allocations to save ~0.4s of compute — the wrong trade against a quota measured in
 seconds. Toggling the adapter is nearly free; re-borrowing a GPU is not.
 
-## What is inside the borrow, and why (measured, not assumed)
+## What is inside the borrow, and why
 
-ZeroGPU bills the **wall-clock duration of the call**, not GPU utilisation. So every
-line here spends the visitor's daily ration. Measured, steady state:
+The borrow renders **two** images — the asset (adapter on) and the base comparison (adapter
+off) — at `settings.generate_steps` DDIM steps each (LCM was dropped: guidance needs the full
+schedule), then uploads the asset and writes one BigQuery row. The `@spaces.GPU` reservation is
+**dynamic** (`get_generate_duration` below), sized to that work rather than a fixed cap, so a
+visitor's small daily quota (~120s anonymous) is not spent on an over-reservation and the call
+keeps better queue priority.
 
-    generation  ~0.4s   |   GCS upload  ~0.6s   |   BigQuery insert  ~1.0s
+Whether ZeroGPU bills the *reserved* duration or the *actual* wall-clock is **measured, not
+assumed**: `generate()` logs estimated-vs-actual seconds, and the config constants
+(`gpu_generate_base_sec`, `gpu_generate_sec_per_step`) are tightened against that log.
 
-So the I/O really is ~80% of the borrow — `architecture.md` §3's "these are I/O, not
-GPU" is wrong that it is *free*. It is, however, **affordable**: a visitor has ~120s
-per day and will generate a handful of times, so this costs a few percent of their
-ration. Splitting the I/O into a chained event would buy ~1.6s per call and cost real
-complexity (two round-trips for the frontend, state passed between events). Not earned.
-**If generation ever becomes frequent, this is the first thing to revisit.**
-
-The model is loaded at **import**, not per call, for the same reason: reading ~4GB of
-weights inside the borrow would spend the visitor's quota on a file read.
+The model is loaded at **import**, not per call: reading ~4GB of weights inside the borrow would
+spend the visitor's quota on a file read.
 """
 
 from __future__ import annotations
 
 import io
 import logging
+import math
+import time
 import uuid
 
 import spaces
@@ -86,7 +87,26 @@ def _ensure_adapter() -> str:
     return version
 
 
-@spaces.GPU(duration=settings.gpu_generate_duration_sec)
+def get_generate_duration(
+    prompt: str = "", reference_image=None, mode: str = EDIT_MODE,
+    owner_session_id: str | None = None, seed: int = 0,
+) -> int:
+    """The dynamic `@spaces.GPU` reservation, in seconds.
+
+    Same signature as `generate` (ZeroGPU calls it with the same args to size the borrow). One
+    call renders TWO images, each `generate_steps` steps, so the estimate scales with `2 * steps`.
+    Clamped to `gpu_generate_duration_sec` as a ceiling. Deliberately conservative — undershooting
+    would let ZeroGPU kill the call mid-run; the estimated-vs-actual log in `generate` is what we
+    tighten the config constants against.
+    """
+    estimate = (
+        settings.gpu_generate_base_sec
+        + 2 * settings.generate_steps * settings.gpu_generate_sec_per_step
+    )
+    return min(settings.gpu_generate_duration_sec, math.ceil(estimate))
+
+
+@spaces.GPU(duration=get_generate_duration)
 def generate(prompt: str, reference_image, mode: str = EDIT_MODE,
              owner_session_id: str | None = None, seed: int = 0):
     """Make an asset, and show what the un-fine-tuned model does with the same prompt.
@@ -126,6 +146,7 @@ def generate(prompt: str, reference_image, mode: str = EDIT_MODE,
         )
 
     # 1. The asset: the promoted adapter's work. This is what LensGuard claims to make.
+    t_start = time.perf_counter()
     _BUNDLE.unet.enable_adapters()
     asset_image = _render()
 
@@ -137,6 +158,7 @@ def generate(prompt: str, reference_image, mode: str = EDIT_MODE,
         comparison_image = _render()
     finally:
         _BUNDLE.unet.enable_adapters()
+    t_render = time.perf_counter()
 
     # 3. Persist the asset only. The comparison is a demonstration artifact: uploading
     #    or scoring it would put the product's name on an image it never claimed to make.
@@ -160,6 +182,15 @@ def generate(prompt: str, reference_image, mode: str = EDIT_MODE,
         reference_image=(getattr(reference_image, "filename", "") or "") if edited else None,
         denoise_strength=settings.denoise_strength if edited else None,
         image_uri=image_uri,
+    )
+
+    # Calibration signal for the dynamic reservation: is `duration` safely above real work?
+    # Also answers whether ZeroGPU bills the reservation or the actual — watch quota vs. these.
+    t_io = time.perf_counter()
+    log.info(
+        "generate timing: render=%.1fs io=%.1fs total=%.1fs (reserved=%ds, mode=%s)",
+        t_render - t_start, t_io - t_render, t_io - t_start,
+        get_generate_duration(prompt, reference_image, mode, owner_session_id, seed), mode,
     )
     return asset_image, comparison_image, version, asset_id
 

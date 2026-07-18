@@ -57,7 +57,16 @@ class Settings(BaseSettings):
     denoise_strength: float = 0.75
     generate_steps: int = 30
     guidance_scale: float = 7.5
-    gpu_generate_duration_sec: int = 60  # @spaces.GPU cap for one generate call
+
+    # The @spaces.GPU reservation is DYNAMIC (gpu/generate.py::get_generate_duration), sized from
+    # the real work so a visitor's daily quota isn't spent on an over-reservation and the call gets
+    # better queue priority. One generate renders TWO images (asset + base comparison), so the
+    # estimate is base + 2 * generate_steps * sec_per_step, clamped to the ceiling below.
+    # sec_per_step is deliberately conservative for the first deploy — undershooting the real cost
+    # would let ZeroGPU kill the call mid-run. Tighten it against the estimated-vs-actual logs.
+    gpu_generate_base_sec: int = 10      # fixed overhead: allocation, VAE decode x2, GCS+BigQuery I/O
+    gpu_generate_sec_per_step: float = 0.5
+    gpu_generate_duration_sec: int = 60  # hard ceiling the dynamic estimate is clamped to
 
     # NOTE: clip/lpips/dino_threshold are deliberately ABSENT until Box 5. They are
     # derived from a hand-labelled calibration split (PRD §5.2.1), never chosen. The
