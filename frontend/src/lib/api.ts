@@ -169,13 +169,16 @@ export async function generate(
     args.seed,
   ]
 
-  // Phase 1 — submit(), for the live queue/eta narration. Best-effort: on a quota rejection it
-  // either yields an EMPTY stream (node) or rejects with an opaque object (browser). Either way we
-  // do NOT trust it for the error — we capture that it produced no data and let predict() decide.
+  // Phase 1 — submit(), for the live queue/eta narration. Best-effort: on a ZeroGPU admission
+  // rejection it either yields an EMPTY stream (node) or rejects with an opaque object (browser),
+  // so we record whether it emitted anything at all rather than trusting it for the error.
   let payload: unknown[] | null = null
+  let sawEvent = false
+  let submitError: unknown = null
   try {
     const job = client.submit("/generate", inputs())
     for await (const msg of job) {
+      sawEvent = true
       if (msg.type === "status") {
         if (msg.stage === "error") {
           throw normalizeError(msg.message)
@@ -189,13 +192,15 @@ export async function generate(
       }
     }
   } catch (err) {
-    console.error("[generate] submit failed, falling back to predict:", err)
+    submitError = err
+    console.error("[generate] submit failed:", err)
   }
 
-  // Phase 2 — submit() produced no data (empty or errored). predict() is the source of truth: it
-  // returns the real result, or throws the real HF error (a clean string, incl. the quota text).
-  // A quota rejection is refused at admission, so this costs no GPU.
-  if (payload === null) {
+  // Phase 2 — retry through predict() ONLY when the stream was completely silent. That silence is
+  // the proven signature of an admission rejection, where no GPU ran and a retry costs nothing.
+  // If the job emitted anything it may already have executed, and re-running would charge the
+  // visitor a second time for one click — against a quota measured in a handful of calls a day.
+  if (payload === null && !sawEvent) {
     try {
       const result = await client.predict("/generate", inputs())
       payload = (result.data as unknown[]) ?? []
@@ -204,6 +209,13 @@ export async function generate(
       onStatus?.({ stage: "error", message: e.message })
       throw e
     }
+  }
+
+  // Events but no result: a real failure mid-run. Surface it instead of silently re-running.
+  if (payload === null) {
+    const e = normalizeError(submitError ?? "The generation produced no result.")
+    onStatus?.({ stage: "error", message: e.message })
+    throw e
   }
 
   const assetUrl = fileUrl(payload[0])
