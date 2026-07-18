@@ -27,6 +27,7 @@ exists to criticise. An honest gap beats a dishonest number.
 from __future__ import annotations
 
 import io
+import logging
 
 import gradio as gr
 
@@ -36,6 +37,16 @@ from app.data import dataset, failures
 from app.data.session import normalize_session_id
 from app.gpu.generate import EDIT_MODE, MODES, generate  # loads SD 1.5 at import (arch §2.1)
 from app.storage.gcs import GCSClient
+
+# Nothing else configured logging, so Python's root logger sat at WARNING and every
+# log.info() in this app was silently dropped — the generate timings, the adapter loads,
+# the untracked-W&B notice. The Space's container log is stdout/stderr, so route INFO
+# there. force=True because Gradio installs its own handlers before this runs.
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(levelname)s %(name)s: %(message)s",
+    force=True,
+)
 
 _MANIFEST = dataset.get_manifest()
 _BASELINE = _MANIFEST["baseline_subject"]
