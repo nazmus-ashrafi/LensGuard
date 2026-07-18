@@ -14,10 +14,17 @@ export const ANON_LIMIT_SEC = 120 // unauthenticated: 2 min/day
 export const SIGNEDIN_LIMIT_SEC = 300 // free signed-in: 5 min/day
 export const WINDOW_SEC = 24 * 60 * 60
 
-// Per-generation reservation. The live rejection said "90s requested" (config.py says 60 — the
-// deployed Space differs; see the plan's backend follow-up). We estimate with the OBSERVED 90s:
-// over-estimating usage is the honest error — it never tells a visitor they have more than they do.
-export const PER_GEN_EST_SEC = 90
+// Per-generation cost, in the seconds ZeroGPU actually schedules (which is what a visitor is
+// charged, not the wall-clock — the real work measured 4.3s).
+//
+// ⚠️ This MIRRORS a backend value across the boundary, so it drifts if only one side changes:
+//   backend `get_generate_duration()` currently asks for 15s
+//   x ZeroGPU's `duration_factor` of 1.5 for non-'xlarge' GPUs  =>  ~23s scheduled
+// If backend/app/config.py's gpu_generate_* values change, change this with them.
+//
+// Rounded up rather than down: over-estimating usage is the honest error — it never tells a
+// visitor they have more left than they do.
+export const PER_GEN_EST_SEC = 23
 
 export type QuotaTier = "anonymous" | "signed-in"
 export type QuotaSource = "estimate" | "measured"
