@@ -95,9 +95,15 @@ def get_generate_duration(
 
     Same signature as `generate` (ZeroGPU calls it with the same args to size the borrow). One
     call renders TWO images, each `generate_steps` steps, so the estimate scales with `2 * steps`.
-    Clamped to `gpu_generate_duration_sec` as a ceiling. Deliberately conservative — undershooting
-    would let ZeroGPU kill the call mid-run; the estimated-vs-actual log in `generate` is what we
-    tighten the config constants against.
+    Clamped to `gpu_generate_duration_sec` as a ceiling.
+
+    ⚠️ What we return is NOT what gets scheduled. `spaces/zero/client.py` scales a non-'xlarge'
+    request by `duration_factor` (1.5 here), so the visitor is charged ~1.5x this number. Asking
+    for 60 is what produced the long-unexplained "90s requested" in the quota error.
+
+    Deliberately conservative — undershooting is the one dangerous direction, because ZeroGPU
+    kills a call that outlives its reservation. The measured worst case is ~4.3s (config.py has
+    the breakdown); the printed estimated-vs-actual line in `generate` is what we calibrate on.
     """
     estimate = (
         settings.gpu_generate_base_sec
@@ -186,11 +192,18 @@ def generate(prompt: str, reference_image, mode: str = EDIT_MODE,
 
     # Calibration signal for the dynamic reservation: is `duration` safely above real work?
     # Also answers whether ZeroGPU bills the reservation or the actual — watch quota vs. these.
+    #
+    # print(), not log.info(): this is a one-shot calibration probe whose whole value is being
+    # readable in the Space's container log, and Gradio reconfigures logging at demo.launch()
+    # — after our basicConfig runs. stdout is captured unconditionally, so the measurement
+    # cannot be swallowed. The surrounding app logs normally.
     t_io = time.perf_counter()
-    log.info(
-        "generate timing: render=%.1fs io=%.1fs total=%.1fs (reserved=%ds, mode=%s)",
-        t_render - t_start, t_io - t_render, t_io - t_start,
-        get_generate_duration(prompt, reference_image, mode, owner_session_id, seed), mode,
+    print(
+        f"generate timing: render={t_render - t_start:.1f}s io={t_io - t_render:.1f}s "
+        f"total={t_io - t_start:.1f}s "
+        f"(reserved={get_generate_duration(prompt, reference_image, mode, owner_session_id, seed)}s, "
+        f"mode={mode})",
+        flush=True,
     )
     return asset_image, comparison_image, version, asset_id
 

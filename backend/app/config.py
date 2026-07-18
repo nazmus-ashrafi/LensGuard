@@ -62,11 +62,20 @@ class Settings(BaseSettings):
     # the real work so a visitor's daily quota isn't spent on an over-reservation and the call gets
     # better queue priority. One generate renders TWO images (asset + base comparison), so the
     # estimate is base + 2 * generate_steps * sec_per_step, clamped to the ceiling below.
-    # sec_per_step is deliberately conservative for the first deploy — undershooting the real cost
-    # would let ZeroGPU kill the call mid-run. Tighten it against the estimated-vs-actual logs.
-    gpu_generate_base_sec: int = 10      # fixed overhead: allocation, VAE decode x2, GCS+BigQuery I/O
-    gpu_generate_sec_per_step: float = 0.5
-    gpu_generate_duration_sec: int = 60  # hard ceiling the dynamic estimate is clamped to
+    #
+    # ⚠️ ZeroGPU MULTIPLIES what we ask for. spaces/zero/client.py: a non-'xlarge' GPU scales the
+    # request by `duration_factor`, which is 1.5 here. That is the whole explanation for the old
+    # "90s requested" mystery: the code asked for 60, ZeroGPU scheduled 90. So the number a visitor
+    # is actually charged is ~1.5x these values — 15s below becomes ~23s scheduled.
+    #
+    # Values below are MEASURED, not guessed (2026-07-18, live Space, worst case — the run included
+    # a cold adapter fetch):
+    #     render 3.3s for 2x30 steps => ~0.055 s/step   |   GCS + BigQuery I/O 1.1s   |   total 4.3s
+    # We keep a ~3.5x margin over that, because undershooting is the one dangerous direction:
+    # ZeroGPU kills a call that outlives its reservation.
+    gpu_generate_base_sec: int = 6         # measured I/O 1.1s + adapter fetch + allocation variance
+    gpu_generate_sec_per_step: float = 0.15  # measured 0.055, ~2.7x margin
+    gpu_generate_duration_sec: int = 30    # hard ceiling the dynamic estimate is clamped to
 
     # NOTE: clip/lpips/dino_threshold are deliberately ABSENT until Box 5. They are
     # derived from a hand-labelled calibration split (PRD §5.2.1), never chosen. The
