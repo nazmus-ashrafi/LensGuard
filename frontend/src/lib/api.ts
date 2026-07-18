@@ -1,0 +1,243 @@
+// Product-level calls over the six Gradio endpoints. Components call these, never
+// @gradio/client directly. owner_session_id is injected here — never threaded through props.
+
+import { getClient, handle_file } from "@/lib/client"
+import { getSessionId } from "@/lib/session"
+import { EDIT_MODE, type GenerateMode } from "@/lib/constants"
+
+export interface GalleryItem {
+  url: string
+  caption: string
+}
+
+// A Gradio file output is a FileData ({ url, path, ... }); a gallery cell that was fed a
+// plain URL string can also come back as the string itself. Handle both.
+function fileUrl(f: unknown): string | null {
+  if (typeof f === "string") return f
+  if (f && typeof f === "object" && "url" in f && typeof (f as { url: unknown }).url === "string") {
+    return (f as { url: string }).url
+  }
+  return null
+}
+
+function galleryItems(value: unknown): GalleryItem[] {
+  if (!Array.isArray(value)) return []
+  const out: GalleryItem[] = []
+  for (const item of value) {
+    let file: unknown
+    let caption = ""
+    if (Array.isArray(item)) {
+      file = item[0]
+      caption = String(item[1] ?? "")
+    } else if (item && typeof item === "object") {
+      file = (item as { image?: unknown }).image ?? item
+      caption = String((item as { caption?: unknown }).caption ?? "")
+    }
+    const url = fileUrl(file)
+    if (url) out.push({ url, caption })
+  }
+  return out
+}
+
+async function readEndpoint(api: string): Promise<unknown[]> {
+  const client = await getClient()
+  const result = await client.predict(api, [])
+  return (result.data as unknown[]) ?? []
+}
+
+export async function getProvenance(): Promise<string> {
+  const data = await readEndpoint("/provenance")
+  return String(data[0] ?? "")
+}
+
+export async function getDataset(): Promise<GalleryItem[]> {
+  const data = await readEndpoint("/dataset")
+  return galleryItems(data[0])
+}
+
+export async function getProduced(): Promise<GalleryItem[]> {
+  const data = await readEndpoint("/produced")
+  return galleryItems(data[0])
+}
+
+export async function getBrief(): Promise<string> {
+  const data = await readEndpoint("/brief")
+  return String(data[0] ?? "")
+}
+
+// --- generate: a @spaces.GPU call, so it may queue. Surface real status, never a fake bar.
+
+// ZeroGPU rejects a call at admission when the visitor is out of quota. The message is the
+// ONLY place a real remaining-quota number is exposed (there is no read API), so we parse it.
+// Example: "You have exceeded your ZeroGPU quota (90s requested vs. 0s left). Try again in 0:00:00."
+export interface ParsedQuota {
+  requestedSec?: number
+  remainingSec?: number
+  retrySec?: number
+}
+
+export class QuotaError extends Error {
+  quota: ParsedQuota
+  constructor(message: string, quota: ParsedQuota) {
+    super(message)
+    this.name = "QuotaError"
+    this.quota = quota
+  }
+}
+
+export function parseQuotaError(message: string): ParsedQuota | null {
+  if (!/quota/i.test(message)) return null
+  const requested = message.match(/(\d+)\s*s requested/)
+  const left = message.match(/(\d+)\s*s left/)
+  const retry = message.match(/(\d+):(\d{2}):(\d{2})/)
+  return {
+    requestedSec: requested ? Number(requested[1]) : undefined,
+    remainingSec: left ? Number(left[1]) : undefined,
+    retrySec: retry ? Number(retry[1]) * 3600 + Number(retry[2]) * 60 + Number(retry[3]) : undefined,
+  }
+}
+
+// Gradio delivers an error as a string, a ValidationError[], OR (in the browser submit path)
+// a plain object whose text lives on .message/.error/.output — dig it out so the UI never shows
+// "[object Object]". JSON-stringify is the last resort, still readable.
+function errorMessage(value: unknown): string {
+  if (value == null) return ""
+  if (value instanceof Error) return value.message
+  if (typeof value === "string") return value
+  if (Array.isArray(value)) return value.map(errorMessage).filter(Boolean).join(" ")
+  if (typeof value === "object") {
+    const o = value as Record<string, unknown>
+    for (const key of ["message", "error", "detail", "output"]) {
+      if (typeof o[key] === "string" && o[key]) return o[key] as string
+      if (o[key] && typeof o[key] === "object") {
+        const nested = errorMessage(o[key])
+        if (nested) return nested
+      }
+    }
+    try {
+      const json = JSON.stringify(value)
+      if (json && json !== "{}") return json
+    } catch {
+      /* unserialisable — fall through */
+    }
+  }
+  return String(value)
+}
+
+// A quota rejection becomes a QuotaError (carrying the parsed numbers); anything else stays an Error.
+function normalizeError(value: unknown): Error {
+  const message = errorMessage(value) || "The generation failed on the Space."
+  const quota = parseQuotaError(message)
+  return quota ? new QuotaError(message, quota) : value instanceof Error ? value : new Error(message)
+}
+
+export interface GenerateStatus {
+  stage: "connecting" | "queued" | "running" | "complete" | "error"
+  position?: number
+  eta?: number
+  message?: string
+}
+
+export interface GenerateResult {
+  assetUrl: string | null
+  comparisonUrl: string | null
+  version: string
+  assetId: string
+}
+
+export interface GenerateArgs {
+  prompt: string
+  referenceUrl: string | null
+  mode: GenerateMode
+  seed: number
+}
+
+export async function generate(
+  args: GenerateArgs,
+  onStatus?: (status: GenerateStatus) => void,
+): Promise<GenerateResult> {
+  onStatus?.({ stage: "connecting" })
+  const client = await getClient()
+
+  // Only edit mode uses the reference; from-scratch ignores it server-side. Rebuilt per call
+  // because handle_file() produces a one-shot upload command that can't be replayed.
+  const inputs = () => [
+    args.prompt,
+    args.mode === EDIT_MODE && args.referenceUrl ? handle_file(args.referenceUrl) : null,
+    args.mode,
+    getSessionId(),
+    args.seed,
+  ]
+
+  // Phase 1 — submit(), for the live queue/eta narration. Best-effort: on a quota rejection it
+  // either yields an EMPTY stream (node) or rejects with an opaque object (browser). Either way we
+  // do NOT trust it for the error — we capture that it produced no data and let predict() decide.
+  let payload: unknown[] | null = null
+  try {
+    const job = client.submit("/generate", inputs())
+    for await (const msg of job) {
+      if (msg.type === "status") {
+        if (msg.stage === "error") {
+          throw normalizeError(msg.message)
+        } else if (msg.stage === "pending" && typeof msg.position === "number" && msg.position > 0) {
+          onStatus?.({ stage: "queued", position: msg.position, eta: msg.eta })
+        } else {
+          onStatus?.({ stage: "running", eta: msg.eta })
+        }
+      } else if (msg.type === "data") {
+        payload = (msg.data as unknown[]) ?? []
+      }
+    }
+  } catch (err) {
+    console.error("[generate] submit failed, falling back to predict:", err)
+  }
+
+  // Phase 2 — submit() produced no data (empty or errored). predict() is the source of truth: it
+  // returns the real result, or throws the real HF error (a clean string, incl. the quota text).
+  // A quota rejection is refused at admission, so this costs no GPU.
+  if (payload === null) {
+    try {
+      const result = await client.predict("/generate", inputs())
+      payload = (result.data as unknown[]) ?? []
+    } catch (err) {
+      const e = normalizeError(err)
+      onStatus?.({ stage: "error", message: e.message })
+      throw e
+    }
+  }
+
+  const assetUrl = fileUrl(payload[0])
+  const comparisonUrl = fileUrl(payload[1])
+  const version = String(payload[2] ?? "")
+
+  // A resolved-but-empty payload is a failure, not a result — never let the UI render an empty
+  // "Model version used: —" card.
+  if (!assetUrl && !comparisonUrl && !version) {
+    onStatus?.({ stage: "error" })
+    throw new Error(
+      "The Space returned no image. Your ZeroGPU quota may be exhausted — it resets 24 hours after your first use.",
+    )
+  }
+
+  onStatus?.({ stage: "complete" })
+  return { assetUrl, comparisonUrl, version, assetId: String(payload[3] ?? "") }
+}
+
+export interface RejectArgs {
+  assetId: string
+  vector: string
+  note: string
+  version: string
+}
+
+export async function reject(args: RejectArgs): Promise<string> {
+  const client = await getClient()
+  const result = await client.predict("/reject", [
+    args.assetId,
+    args.vector,
+    args.note,
+    getSessionId(),
+    args.version,
+  ])
+  return String((result.data as unknown[])[0] ?? "")
+}
