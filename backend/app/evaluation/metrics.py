@@ -1,0 +1,171 @@
+"""The three measurements. Established implementations from the hub — never hand-rolled.
+
+    clip  — does the image match the PROMPT?      cosine(image_embed, text_embed), higher better
+    dino  — is it still the SAME PRODUCT?         cosine(image_embed, reference_embed), higher better
+    lpips — how far from the source image?        perceptual distance, LOWER better
+
+Each answers a question the others are blind to, which is why the gate needs more than one:
+a gorgeous photo of the *wrong* duck scores well on CLIP; a perfect duck in the *wrong
+scene* scores well on DINO.
+
+**Models load lazily and stay cached for the process; `release()` frees them.** They are
+small (~0.09GB total) and loading costs seconds, so reloading per image would dominate the
+cost of scoring a 100-image corpus. Inside a `@spaces.GPU` borrow the caller should
+`release()` afterwards — holding eval models resident there is the anti-pattern
+`backend/AGENTS.md` calls out.
+
+⚠️ **`lpips` is imported inside its function, never at module scope.** It depends on
+torchvision, which is NOT installed on the Space. A top-level import would make this module
+unimportable there and take the whole app down with it.
+"""
+
+from __future__ import annotations
+
+import gc
+import logging
+
+import numpy as np
+import torch
+from PIL import Image
+
+from app.config import settings
+
+log = logging.getLogger(__name__)
+
+_clip: tuple | None = None
+_dino: tuple | None = None
+_lpips = None
+
+
+def _device() -> str:
+    return settings.device
+
+
+def _load_clip():
+    global _clip
+    if _clip is None:
+        from transformers import CLIPModel, CLIPProcessor
+
+        log.info("loading CLIP: %s", settings.clip_model)
+        model = CLIPModel.from_pretrained(settings.clip_model).to(_device()).eval()
+        _clip = (model, CLIPProcessor.from_pretrained(settings.clip_model))
+    return _clip
+
+
+def _load_dino():
+    global _dino
+    if _dino is None:
+        from transformers import AutoImageProcessor, AutoModel
+
+        log.info("loading DINO: %s", settings.dino_model)
+        model = AutoModel.from_pretrained(settings.dino_model).to(_device()).eval()
+        _dino = (model, AutoImageProcessor.from_pretrained(settings.dino_model))
+    return _dino
+
+
+def _load_lpips():
+    global _lpips
+    if _lpips is None:
+        import lpips as lpips_pkg  # noqa: PLC0415 — see module docstring: torchvision
+
+        log.info("loading LPIPS: %s", settings.lpips_net)
+        _lpips = lpips_pkg.LPIPS(net=settings.lpips_net).to(_device()).eval()
+    return _lpips
+
+
+def release() -> None:
+    """Drop the cached models. Call after scoring inside a GPU borrow."""
+    global _clip, _dino, _lpips
+    _clip = _dino = _lpips = None
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+
+def _cosine(a: torch.Tensor, b: torch.Tensor) -> float:
+    a = a / a.norm(dim=-1, keepdim=True)
+    b = b / b.norm(dim=-1, keepdim=True)
+    return float((a @ b.T).squeeze().item())
+
+
+@torch.no_grad()
+def clip_score(image: Image.Image, prompt: str) -> float:
+    """Agreement between the image and the prompt. Higher is better.
+
+    Blind to identity: a beautiful photograph of a *different* duck in the requested scene
+    scores highly here. DINO is what catches that.
+    """
+    model, processor = _load_clip()
+    inputs = processor(text=[prompt], images=image, return_tensors="pt", padding=True)
+    inputs = {k: v.to(_device()) for k, v in inputs.items()}
+    out = model(**inputs)
+    return _cosine(out.image_embeds, out.text_embeds)
+
+
+@torch.no_grad()
+def dino_score(image: Image.Image, reference: Image.Image) -> float:
+    """Subject identity against the reference photo. Higher is better.
+
+    Self-supervised features key on the object rather than the background, which is what
+    makes this survive a scene change — the whole point of the product. Blind to the
+    prompt: our duck in the wrong scene still scores highly. CLIP is what catches that.
+    """
+    model, processor = _load_dino()
+    inputs = processor(images=[image, reference], return_tensors="pt")
+    inputs = {k: v.to(_device()) for k, v in inputs.items()}
+
+    # ⚠️ CLS token from last_hidden_state — NOT pooler_output. Loading this checkpoint warns
+    # "those params were newly initialized because missing from the checkpoint": the pooler
+    # is RANDOM. Using it would produce a confident-looking number built on noise. Measured
+    # sanity check with the CLS token: duck vs another duck photo 0.80, duck vs a different
+    # product 0.14 — it is reading real features.
+    embeds = model(**inputs).last_hidden_state[:, 0]
+    return _cosine(embeds[0:1], embeds[1:2])
+
+
+def _to_lpips_tensor(image: Image.Image, size: int) -> torch.Tensor:
+    """PIL -> (1,3,H,W) in [-1,1]. Done by hand because torchvision may not be installed."""
+    arr = np.asarray(image.convert("RGB").resize((size, size)), dtype=np.float32) / 255.0
+    t = torch.from_numpy(arr).permute(2, 0, 1).unsqueeze(0)
+    return (t * 2.0 - 1.0).to(_device())
+
+
+@torch.no_grad()
+def lpips_score(image: Image.Image, reference: Image.Image) -> float:
+    """Perceptual distance from the reference. LOWER is better.
+
+    **Reported, not gated** — see `gate.py`. It measures distance to a *source*, which is a
+    real question when editing a photo and close to meaningless when generating from
+    scratch. Requires torchvision, so it runs offline, not on the Space.
+    """
+    net = _load_lpips()
+    size = settings.resolution
+    return float(net(_to_lpips_tensor(image, size), _to_lpips_tensor(reference, size)).item())
+
+
+def score_all(
+    image: Image.Image,
+    prompt: str,
+    subject_reference: Image.Image,
+    source_image: Image.Image | None = None,
+) -> dict[str, float | None]:
+    """Every measurement we can make for this image.
+
+    **The two references are different things, and conflating them was a bug worth naming:**
+
+    - `subject_reference` — a canonical photograph of *what the product looks like*, taken
+      from the dataset. It exists for **every** sample, including from-scratch ones, because
+      "is this still our duck?" is answerable however the image was made. DINO uses this,
+      which is exactly why DINO can gate both modes.
+    - `source_image` — the image this generation actually *started from*. It exists **only**
+      in edit mode; from-scratch begins at noise. LPIPS uses this, which is exactly why
+      LPIPS cannot gate both modes and is reported instead.
+
+    LPIPS is therefore None for from-scratch samples — *not measured*, which is different
+    from zero and must stay different all the way to the database.
+    """
+    return {
+        "clip": clip_score(image, prompt),
+        "dino": dino_score(image, subject_reference),
+        "lpips": lpips_score(image, source_image) if source_image is not None else None,
+    }

@@ -77,10 +77,18 @@ class Settings(BaseSettings):
     gpu_generate_sec_per_step: float = 0.15  # measured 0.055, ~2.7x margin
     gpu_generate_duration_sec: int = 30    # hard ceiling the dynamic estimate is clamped to
 
-    # NOTE: clip/lpips/dino_threshold are deliberately ABSENT until Box 5. They are
-    # derived from a hand-labelled calibration split (PRD §5.2.1), never chosen. The
-    # values in .env.example are placeholders; declaring them here would put a
-    # fictional bar one line away from being shipped as a measurement.
+    # --- Evaluation (Box 5). Which models do the measuring; established implementations
+    # from the hub, never hand-rolled (backend/AGENTS.md). ---
+    clip_model: str = "openai/clip-vit-base-patch32"   # image<->text agreement
+    dino_model: str = "facebook/dino-vits16"           # subject identity vs the reference
+    lpips_net: str = "alex"                            # perceptual distance backbone
+
+    # NOTE: clip/lpips/dino_threshold are deliberately ABSENT until they are DERIVED.
+    # They come from a blind hand-labelled calibration split (PRD §5.2.1), never chosen.
+    # The values in .env.example are placeholders; declaring them here would put a
+    # fictional bar one line away from being shipped as a measurement. `evaluation/gate.py`
+    # therefore takes thresholds as an ARGUMENT — it is pure and fully testable without
+    # any threshold existing yet.
 
     # --- Weights & Biases (Box 3). Optional: if the key is unset, tracking is a
     # no-op. Tracking failures are logged and swallowed — never fatal to a run. ---
