@@ -1,6 +1,7 @@
 import { getDataset, getProduced } from "@/lib/api"
 import { useAsync } from "@/lib/useAsync"
 import { Gallery } from "@/components/Gallery"
+import { PaginatedGallery } from "@/components/PaginatedGallery"
 import { ErrorNote } from "@/components/ErrorNote"
 import { Skeleton } from "@/components/ui/skeleton"
 
@@ -31,7 +32,10 @@ export function Dataset() {
         {produced.loading && <Skeleton className="h-40 w-full" />}
         {produced.error && <ErrorNote error={produced.error} />}
         {produced.data && (
-          <Gallery items={produced.data} empty="No assets generated yet — make one on the Generate page." />
+          <PaginatedGallery
+            items={produced.data}
+            empty="No assets generated yet — make one on the Generate page."
+          />
         )}
       </div>
     </section>

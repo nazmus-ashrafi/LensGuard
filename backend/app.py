@@ -112,7 +112,7 @@ def produced_gallery() -> list:
     Deliberately unfiltered. A gallery that quietly hides its failures is asking to be
     trusted on faith, which is the opposite of what a quality gate sells.
     """
-    rows = assets_data.list_assets(limit=12)
+    rows = assets_data.list_assets(limit=100)
     return [(r["image_uri"].replace("gs://", "https://storage.googleapis.com/"),
              r["prompt"] or "") for r in rows if r.get("image_uri")]
 
