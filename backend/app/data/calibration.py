@@ -144,6 +144,17 @@ def fetch_for_derivation(split: str) -> list[dict]:
     )
 
 
+def registered_sample_ids() -> set[str]:
+    """Every sample_id already in the corpus, so a re-run can skip them.
+
+    `register_sample` appends unconditionally — BigQuery has no upsert here — so without
+    this a second run would insert every row again. Duplicates would not look like an
+    error: they would silently double-weight those samples in the derivation.
+    """
+    rows = bq.query(f"SELECT sample_id FROM `{bq.table_ref('calibration_samples')}`")
+    return {r["sample_id"] for r in rows}
+
+
 def stray_sample_ids(prefix: str = "_") -> list[str]:
     """Sample ids starting with `prefix` — test rows that must never reach a derivation.
 

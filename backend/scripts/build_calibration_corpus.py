@@ -145,7 +145,8 @@ def _guard_no_stray_rows() -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description="Build the calibration corpus (offline).")
     ap.add_argument("--measure", action="store_true",
-                    help="generate 5 images, report the real rate, write nothing")
+                    help="time 5 generations and report the real rate; writes NOTHING "
+                         "(no GCS upload, no rows, existing assets not registered)")
     ap.add_argument("--limit", type=int, default=None, help="cap NEW images generated")
     ap.add_argument("--skip-existing", action="store_true",
                     help="do not register the existing assets as corpus rows")
@@ -165,6 +166,15 @@ def main() -> None:
 
     plan = _plan(caption, references)
     splits = _assign_splits(plan)
+
+    # Re-runs must not double-insert: register_sample appends unconditionally, and a
+    # duplicated row would not look like an error — it would silently double-weight that
+    # sample in the derivation. The split is read from the FIRST registration, never
+    # recomputed, so skipping is also what keeps a frozen split frozen.
+    already = calibration.registered_sample_ids()
+    if already:
+        print(f"already registered: {len(already)} sample(s) — they will be skipped")
+
     print(f"device={settings.device}  planned={len(plan)} new  "
           f"(calibration={sum(v == 'CALIBRATION' for v in splits.values())}, "
           f"heldout={sum(v == 'HELDOUT' for v in splits.values())})")
@@ -177,7 +187,10 @@ def main() -> None:
     print(f"adapter loaded: {version}")
 
     # --- the existing assets, registered by reference (their images are NOT copied) ---
-    if not args.skip_existing:
+    # Skipped under --measure: that flag promises to write nothing, and registration is a
+    # write. (It did not, once — the flag only gated the generated half, so a "measure" run
+    # silently inserted 27 rows.)
+    if not args.skip_existing and not args.measure:
         from app.data import assets as assets_data
 
         existing = assets_data.list_assets(limit=500)
@@ -185,7 +198,8 @@ def main() -> None:
             {"sample_id": r["asset_id"], "mode": "existing", "difficulty": "mixed"}
             for r in existing
         ])
-        for row in existing:
+        todo_existing = [r for r in existing if r["asset_id"] not in already]
+        for row in todo_existing:
             image = Image.open(io.BytesIO(
                 gcs.download_bytes(gcs.blob_path_from_uri(row["image_uri"]))
             )).convert("RGB")
@@ -197,10 +211,14 @@ def main() -> None:
                 clip_score=scores["clip"], dino_score=scores["dino"],
                 lpips_score=scores["lpips"],
             )
-        print(f"registered {len(existing)} existing assets by reference")
+        print(f"registered {len(todo_existing)} existing assets by reference "
+              f"({len(existing) - len(todo_existing)} already present)")
 
     # --- generate the new grid ---
-    todo = plan[: args.limit] if args.limit else (plan[:5] if args.measure else plan)
+    # --measure deliberately keeps already-registered items in view: it is timing the
+    # generation, not building anything, so skipping them would measure the wrong work.
+    remaining = plan if args.measure else [p for p in plan if p["sample_id"] not in already]
+    todo = remaining[: args.limit] if args.limit else (remaining[:5] if args.measure else remaining)
     started = time.perf_counter()
     for i, item in enumerate(todo, 1):
         t0 = time.perf_counter()
