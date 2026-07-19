@@ -144,6 +144,21 @@ def fetch_for_derivation(split: str) -> list[dict]:
     )
 
 
+def stray_sample_ids(prefix: str = "_") -> list[str]:
+    """Sample ids starting with `prefix` — test rows that must never reach a derivation.
+
+    Queries the samples table directly rather than the labelled join: an unlabelled stray
+    is still a stray, and it would be counted in `n` on the calibration page even if it
+    never influenced a threshold.
+    """
+    rows = bq.query(
+        f"SELECT sample_id FROM `{bq.table_ref('calibration_samples')}` "
+        f"WHERE STARTS_WITH(sample_id, @prefix) ORDER BY sample_id",
+        [bigquery.ScalarQueryParameter("prefix", "STRING", prefix)],
+    )
+    return [r["sample_id"] for r in rows]
+
+
 def corpus_summary() -> list[dict]:
     """Counts per split and verdict — the honesty panel, and the pre-derivation check.
 
