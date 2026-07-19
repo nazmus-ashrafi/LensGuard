@@ -235,6 +235,43 @@ export async function generate(
   return { assetUrl, comparisonUrl, version, assetId: String(payload[3] ?? "") }
 }
 
+// --- calibration (owner-only, dev build) -------------------------------------------
+// The corpus the gate's thresholds are derived from. These are operator endpoints, not
+// product ones, and the /calibrate route that uses them is stripped from the deployed
+// bundle — unvetted labels would move the bar the whole product rests on.
+
+export interface CalibrationSample {
+  sample_id: string
+  mode: string
+  prompt: string
+  image_url: string
+  /** The photo this was edited FROM. Empty for from-scratch: it began at noise. */
+  source_url: string
+}
+
+/** Unlabelled samples. **Carries no scores** — the backend omits them at the SQL level,
+ *  because a labeller who sees what the machine thought is no longer judging independently. */
+export async function getCalibrationQueue(): Promise<CalibrationSample[]> {
+  const data = await readEndpoint("/calibration_queue")
+  return (Array.isArray(data[0]) ? data[0] : data) as CalibrationSample[]
+}
+
+export async function submitCalibrationLabel(args: {
+  sampleId: string
+  verdict: "ACCEPT" | "REJECT"
+  failureVector?: string
+  note?: string
+}): Promise<string> {
+  const client = await getClient()
+  const result = await client.predict("/calibration_label", [
+    args.sampleId,
+    args.verdict,
+    args.failureVector ?? "",
+    args.note ?? "",
+  ])
+  return String((result.data as unknown[])[0] ?? "")
+}
+
 export interface RejectArgs {
   assetId: string
   vector: string

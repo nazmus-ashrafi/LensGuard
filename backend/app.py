@@ -33,7 +33,7 @@ import gradio as gr
 
 from app.config import settings
 from app.data import assets as assets_data
-from app.data import dataset, failures
+from app.data import calibration, dataset, failures
 from app.data.session import normalize_session_id
 from app.gpu.generate import EDIT_MODE, MODES, generate  # loads SD 1.5 at import (arch §2.1)
 from app.storage.gcs import GCSClient
@@ -106,6 +106,11 @@ def dataset_gallery() -> list:
     return [(_reference_image(b), b.rsplit("/", 1)[-1]) for b in _REFERENCE_BLOBS]
 
 
+def _public_url(gs_uri: str) -> str:
+    """gs://bucket/path -> the public https URL the browser loads directly."""
+    return gs_uri.replace("gs://", "https://storage.googleapis.com/")
+
+
 def produced_gallery() -> list:
     """What the model has already made — including what it got wrong.
 
@@ -113,8 +118,46 @@ def produced_gallery() -> list:
     trusted on faith, which is the opposite of what a quality gate sells.
     """
     rows = assets_data.list_assets(limit=100)
-    return [(r["image_uri"].replace("gs://", "https://storage.googleapis.com/"),
-             r["prompt"] or "") for r in rows if r.get("image_uri")]
+    return [(_public_url(r["image_uri"]), r["prompt"] or "")
+            for r in rows if r.get("image_uri")]
+
+
+def calibration_queue() -> list[dict]:
+    """Unlabelled corpus samples, for the owner's blind labelling pass.
+
+    **Returns no scores, ever.** `data/calibration.list_for_labelling()` enforces that at
+    the SQL level: a labeller who can see what the machine thought anchors their verdict
+    to it, and the threshold derived afterwards is then fitted to the model's opinion of
+    itself. The blindness is the method, not a UI preference.
+
+    An operator endpoint, not a product one — hence `api_visibility="undocumented"` below.
+    """
+    return [
+        {
+            "sample_id": r["sample_id"],
+            "mode": r["mode"] or "",
+            "prompt": r["prompt"] or "",
+            "image_url": _public_url(r["image_uri"]),
+            # The photo this one was edited FROM. Empty for from-scratch, which begins at
+            # noise and has no source.
+            "source_url": GCSClient().public_url(r["reference_blob"]) if r["reference_blob"] else "",
+        }
+        for r in calibration.list_for_labelling()
+        if r.get("image_uri")
+    ]
+
+
+def calibration_label(
+    sample_id: str, verdict: str, failure_vector: str = "", note: str = ""
+) -> str:
+    """Record one blind verdict. Validation lives in `data/calibration.submit_label`."""
+    calibration.submit_label(
+        sample_id=sample_id,
+        verdict=verdict,
+        failure_vector=failure_vector or None,
+        note=note or None,
+    )
+    return f"recorded {verdict} for {sample_id}"
 
 
 def pick_reference(name: str):
@@ -275,6 +318,16 @@ with gr.Blocks(title="LensGuard", theme=gr.themes.Soft()) as demo:
     ).then(brief_markdown, outputs=brief_md, api_visibility="private")
 
     refresh.click(brief_markdown, outputs=brief_md, api_visibility="private")
+
+    # --- calibration (Box 5): operator endpoints, deliberately with NO UI ---------------
+    # gr.api registers a callable endpoint without components, so these never appear as a
+    # tab a visitor could label through. Only the owner labels the corpus — unvetted
+    # labels would move the bar the whole product rests on. `undocumented` keeps them out
+    # of the public API listing while the React dev-only /calibrate route can still call
+    # them. The real safeguard is not obscurity: the derivation is frozen to a versioned
+    # artifact, so labels arriving later cannot move a shipped threshold.
+    gr.api(calibration_queue, api_name="calibration_queue", api_visibility="undocumented")
+    gr.api(calibration_label, api_name="calibration_label", api_visibility="undocumented")
 
 
 if __name__ == "__main__":
