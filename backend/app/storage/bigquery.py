@@ -3,12 +3,14 @@
 The schema lives here in code (not click-ops), so it is versioned and reviewable —
 the same discipline as migrations owning the schema in other projects.
 
-Five tables:
-  runs            training runs — PERMANENT (tiny; the version history)
-  assets          generated images — 30-day partition expiry
-  failure_pool    rejected assets — 30-day partition expiry
-  human_evals     pairwise judgments — 30-day partition expiry
-  active_version  promotion history — PERMANENT (current active = latest row)
+Seven tables:
+  runs                 training runs — PERMANENT (tiny; the version history)
+  assets               generated images — 30-day partition expiry
+  failure_pool         rejected assets — 30-day partition expiry
+  human_evals          pairwise judgments — 30-day partition expiry
+  active_version       promotion history — PERMANENT (current active = latest row)
+  calibration_samples  the corpus the thresholds were derived from — PERMANENT
+  calibration_labels   the blind human verdicts on that corpus — PERMANENT
 
 Retention on the ephemeral tables is **partition expiration**, not table
 expiration: the tables are partitioned by DATE(created_at), and partitions older
@@ -82,9 +84,38 @@ SCHEMAS: dict[str, list[bigquery.SchemaField]] = {
         _SF("owner_session_id", "STRING"),
         _SF("promoted_at", "TIMESTAMP", mode="REQUIRED"),
     ],
+    # --- Box 5: the calibration corpus the gate's thresholds are derived from. ---
+    # Split into two append-only tables rather than one updated row, because a streamed
+    # BigQuery row cannot be modified for ~90 minutes: samples are written once at
+    # generation time, labels arrive later and are joined on sample_id.
+    "calibration_samples": [
+        _SF("sample_id", "STRING", mode="REQUIRED"),
+        _SF("split", "STRING"),          # CALIBRATION | HELDOUT — assigned at registration
+        _SF("source", "STRING"),         # EXISTING_ASSET | GENERATED
+        _SF("mode", "STRING"),           # the generate mode that produced it
+        _SF("prompt", "STRING"),
+        _SF("seed", "INT64"),
+        _SF("reference_blob", "STRING"),
+        _SF("image_uri", "STRING"),
+        _SF("clip_score", "FLOAT64"),
+        _SF("dino_score", "FLOAT64"),
+        _SF("lpips_score", "FLOAT64"),   # computed for the record; not gated on (see gate.py)
+        _SF("model_version", "STRING"),
+        _SF("created_at", "TIMESTAMP", mode="REQUIRED"),
+    ],
+    "calibration_labels": [
+        _SF("label_id", "STRING", mode="REQUIRED"),
+        _SF("sample_id", "STRING", mode="REQUIRED"),
+        _SF("verdict", "STRING"),        # ACCEPT | REJECT — the ground truth the bar is fitted to
+        _SF("failure_vector", "STRING"), # diagnostic only; never an input to derivation
+        _SF("note", "STRING"),
+        _SF("created_at", "TIMESTAMP", mode="REQUIRED"),
+    ],
 }
 
 # 30-day partition expiry (rows dropped, table kept). runs + active_version persist.
+# The calibration tables are deliberately NOT partitioned: the corpus and its labels are
+# the evidence behind the shipped thresholds, so they must outlive the retention window.
 PARTITIONED = {"assets", "failure_pool", "human_evals"}
 
 
