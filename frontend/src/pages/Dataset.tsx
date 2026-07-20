@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { getDataset, getProduced, getProducedProvenance } from "@/lib/api"
+import { getDataset, getProduced, getAssetProvenance, getCalibrationReport } from "@/lib/api"
 import { useAsync } from "@/lib/useAsync"
 import { Gallery } from "@/components/Gallery"
 import { PaginatedGallery } from "@/components/PaginatedGallery"
@@ -11,7 +11,9 @@ import { Button } from "@/components/ui/button"
 export function Dataset() {
   const learned = useAsync(getDataset)
   const produced = useAsync(getProduced)
-  const provenance = useAsync(getProducedProvenance)
+  const provenance = useAsync(getAssetProvenance)
+  // Thresholds only, for the "gate would have" column — a hypothesis, never a stored verdict.
+  const report = useAsync(getCalibrationReport)
   const [view, setView] = useState<"table" | "gallery">("table")
 
   return (
@@ -54,14 +56,12 @@ export function Dataset() {
         </div>
 
         <p className="rounded-md border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
-          <span className="font-medium text-foreground">
-            A verdict here is a blind calibration label, not a live rejection.
-          </span>{" "}
-          Those images were judged by the owner against a fixed corpus, with the scores hidden,
-          to derive the thresholds — most were never served to anyone. Live rejections are real
-          and are stored with their failure tag and note, but no endpoint returns them per
-          asset, so they cannot be shown against a row here. Their totals are on the Failure
-          pool page.
+          <span className="font-medium text-foreground">Every row is read from the ledger.</span>{" "}
+          Scores, the human verdict, its failure tag and the note that came with it. A blank
+          cell means nobody has judged that asset yet — not that the answer is hidden. Where a
+          score came from is named per row, because 27 of these were measured offline when they
+          were registered into the calibration corpus, and the rest were scored live inside the
+          GPU call that made them.
         </p>
 
         {view === "table" ? (
@@ -74,7 +74,7 @@ export function Dataset() {
                   No assets generated yet — make one on the Generate page.
                 </p>
               ) : (
-                <AssetTable rows={provenance.data} />
+                <AssetTable rows={provenance.data} report={report.data ?? null} />
               ))}
           </>
         ) : (

@@ -1,5 +1,11 @@
 import { useMemo } from "react"
-import { getBrief, getCalibrationCorpus, getCalibrationReport, parseBrief } from "@/lib/api"
+import {
+  getAssetProvenance,
+  getBrief,
+  getCalibrationCorpus,
+  getCalibrationReport,
+  parseBrief,
+} from "@/lib/api"
 import { useAsync } from "@/lib/useAsync"
 import { Markdown } from "@/components/Markdown"
 import { ErrorNote } from "@/components/ErrorNote"
@@ -14,14 +20,43 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 
 const LABEL = new Map(FAILURE_VECTORS.map((v) => [v.value, v.label.split(" — ")[0]]))
+
+/** A column header that explains itself on hover. The two count columns here are the most
+ *  misreadable thing on the page — they look addable and are not. */
+function Column({ label, help, className }: { label: string; help: string; className?: string }) {
+  return (
+    <TableHead className={className}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span className="cursor-help underline decoration-dotted underline-offset-4">{label}</span>
+        </TooltipTrigger>
+        <TooltipContent className="max-w-xs text-left text-xs font-normal leading-relaxed">
+          {help}
+        </TooltipContent>
+      </Tooltip>
+    </TableHead>
+  )
+}
 const MEANING = new Map(FAILURE_VECTORS.map((v) => [v.value, v.label.split(" — ")[1] ?? ""]))
 
 export function Failures() {
   const brief = useAsync(getBrief)
   const corpus = useAsync(getCalibrationCorpus)
   const report = useAsync(getCalibrationReport)
+  const assets = useAsync(getAssetProvenance)
+
+  // The individual rejections behind the counts above. Newest first, because the most recent
+  // complaint is the one someone is most likely acting on.
+  const rejections = useMemo(
+    () =>
+      (assets.data ?? [])
+        .filter((a) => a.verdict === "REJECT")
+        .sort((a, b) => (b.judged_at || "").localeCompare(a.judged_at || "")),
+    [assets.data],
+  )
 
   const parsed = useMemo(() => (brief.data ? parseBrief(brief.data) : null), [brief.data])
 
@@ -105,10 +140,25 @@ export function Failures() {
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Failure mode</TableHead>
-                    <TableHead className="text-right">Live rejections</TableHead>
-                    <TableHead className="w-[28%]">Share of live</TableHead>
-                    <TableHead className="text-right">Blind labelling</TableHead>
+                    <Column
+                      label="Failure mode"
+                      help="The fixed taxonomy a rejection is filed under. Shared by both columns to the right, which is what makes them comparable — and what makes them easy to mistake for parts of one total."
+                    />
+                    <Column
+                      label="Live rejections"
+                      className="text-right"
+                      help="Visitors rejecting assets the product actually generated and served. This is real product feedback and it is what the dataset brief below is written from."
+                    />
+                    <Column
+                      label="Share of live"
+                      className="w-[28%]"
+                      help="Each mode as a proportion of live rejections only. Accepted assets are not failures and are not in this denominator."
+                    />
+                    <Column
+                      label="Blind labelling"
+                      className="text-right"
+                      help="The owner labelling a fixed, deliberately adversarial corpus with the scores hidden, to derive the thresholds. Most of those images were never served to anyone. Same taxonomy, different population — never add this column to the one on its left."
+                    />
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -160,6 +210,61 @@ export function Failures() {
             </p>
           </div>
         )
+      )}
+
+      {rejections.length > 0 && (
+        <div className="space-y-3">
+          <div>
+            <h3 className="text-base font-semibold">The rejections themselves</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              The counts above are the aggregate. These are the individual complaints —{" "}
+              <span className="font-medium text-foreground">
+                and the written notes are the most actionable thing on this page.
+              </span>{" "}
+              A tag says which bucket a failure falls into; a note says what someone should
+              actually photograph.
+            </p>
+          </div>
+          <ul className="space-y-3">
+            {rejections.map((r) => (
+              <li key={r.asset_id} className="flex gap-3 rounded-md border border-border p-3">
+                <img
+                  src={r.image_url}
+                  alt={r.prompt}
+                  loading="lazy"
+                  className="h-20 w-20 shrink-0 rounded border border-border object-cover"
+                />
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="rounded bg-destructive/15 px-1.5 py-0.5 text-xs font-medium text-destructive">
+                      {r.failure_vector || "rejected"}
+                    </span>
+                    {r.judged_at && (
+                      <span className="text-[11px] text-muted-foreground">
+                        {r.judged_at.slice(0, 10)}
+                      </span>
+                    )}
+                    {r.clip_score !== null && r.dino_score !== null && (
+                      <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                        CLIP {r.clip_score.toFixed(3)} · DINO {r.dino_score.toFixed(3)}
+                      </span>
+                    )}
+                  </div>
+                  <p className="truncate text-xs text-muted-foreground" title={r.prompt}>
+                    {r.prompt}
+                  </p>
+                  {r.note ? (
+                    <p className="text-sm italic">“{r.note}”</p>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      No note was written — only the tag.
+                    </p>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
 
       {parsed?.brief && (
