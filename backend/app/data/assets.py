@@ -63,6 +63,54 @@ def write_asset(
     )
 
 
+def list_assets_with_verdicts(limit: int = 200) -> list[dict]:
+    """Every asset joined to what is known about it — scores, and the human verdict if any.
+
+    The read behind the provenance table. A LEFT JOIN on purpose: an asset nobody has judged
+    still appears, with a NULL verdict that the UI renders as "not judged" rather than
+    inventing one.
+
+    The verdict side is deduplicated (latest per asset) using the same SQL every other read
+    shares, so a visitor clicking twice cannot make one asset look doubly rejected.
+
+    **Scores come from two places, and which one is recorded.** Only assets generated since
+    Box 5 wired scoring into the GPU borrow have scores in this table — 5 of 32. The other 27
+    were scored *offline* when they were registered into the calibration corpus, so their
+    numbers live in `calibration_samples` under the same id (the corpus registered existing
+    assets **by reference**, so `sample_id == asset_id`). Reading `assets` alone would show
+    dashes over 27 measurements that exist, which is the mistake this endpoint was built to
+    stop making. `score_source` says which path a number came from rather than blending them
+    silently.
+
+    **`mode` is derived, not stored.** `assets` records `reference_image` and
+    `denoise_strength`, set for an edit and NULL for a from-scratch generation, so the mode is
+    recoverable. **`seed` genuinely is not recorded anywhere**, so it is not returned; adding
+    it would mean writing a new column from inside the GPU borrow and every historical row
+    would still be NULL.
+    """
+    from app.data.verdicts import LATEST_VERDICT_SQL
+
+    return bq.query(
+        f"SELECT a.asset_id, a.prompt, a.image_uri, a.model_version, a.created_at, "
+        f"       a.reference_image, a.denoise_strength, a.gate_passed, "
+        f"       COALESCE(a.clip_score,  c.clip_score)  AS clip_score, "
+        f"       COALESCE(a.dino_score,  c.dino_score)  AS dino_score, "
+        f"       COALESCE(a.lpips_score, c.lpips_score) AS lpips_score, "
+        f"       CASE WHEN a.clip_score IS NOT NULL THEN 'live_generation' "
+        f"            WHEN c.clip_score IS NOT NULL THEN 'calibration_corpus' "
+        f"            ELSE NULL END AS score_source, "
+        f"       c.split AS calibration_split, "
+        f"       CASE WHEN a.reference_image IS NOT NULL AND a.reference_image != '' "
+        f"            THEN 'edit' ELSE 'scratch' END AS mode, "
+        f"       v.verdict, v.failure_vector, v.note, v.scores_were_blind, "
+        f"       v.created_at AS judged_at "
+        f"FROM `{bq.table_ref('assets')}` a "
+        f"LEFT JOIN ({LATEST_VERDICT_SQL}) v ON v.asset_id = a.asset_id "
+        f"LEFT JOIN `{bq.table_ref('calibration_samples')}` c ON c.sample_id = a.asset_id "
+        f"ORDER BY a.created_at DESC LIMIT {int(limit)}"
+    )
+
+
 def list_assets(model_version: str | None = None, limit: int = 24) -> list[dict]:
     """Recent assets, newest first — the gallery on `/model`.
 

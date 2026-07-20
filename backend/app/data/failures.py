@@ -1,19 +1,21 @@
-"""The failure loop — the read/write side that turns rejections into a diagnosis.
+"""The failure taxonomy, and the diagnosis rendered from it.
 
-An individual rejection is noise; the *distribution* of rejections is a
-specification. `failure_trends` aggregates by category, and `dataset_brief` renders
-that aggregate as a plain-English instruction to whoever produces the training
-images. This is what makes LensGuard a process, not just a scoring tool.
+An individual rejection is noise; the *distribution* of rejections is a specification.
+`dataset_brief` renders that distribution as a plain-English instruction to whoever produces
+the training images. This is what makes LensGuard a process, not just a scoring tool.
+
+**Where the rejections now come from (Box 6).** They are read from `asset_verdicts` via
+`data/verdicts.py`, not from `failure_pool`, because a rejection is one half of a verdict and
+the accepted half has to live somewhere too. `dataset_brief` therefore takes the trend as an
+argument rather than fetching it: `verdicts.py` imports the taxonomy from here, so a read in
+the other direction would be a circular import. The renderer stays here with the taxonomy it
+renders; the query lives with the table it queries.
+
+`failure_pool` keeps its historical rows and is no longer written to. Those rows were copied
+into `asset_verdicts` by `scripts/backfill_verdicts.py`.
 """
 
 from __future__ import annotations
-
-import uuid
-from datetime import datetime, timezone
-
-from google.cloud import bigquery
-
-from app.storage import bigquery as bq
 
 # The failure taxonomy (PRD §6 Step 4). Validated at this boundary.
 FAILURE_VECTORS = {
@@ -39,49 +41,13 @@ _BRIEF = {
 }
 
 
-def submit_failure(
-    asset_id: str,
-    owner_session_id: str,
-    failure_vector: str,
-    model_version: str,
-    note: str | None = None,
-) -> str:
-    """Record a rejected asset. Returns the failure_id."""
-    if failure_vector not in FAILURE_VECTORS:
-        raise ValueError(f"unknown failure_vector: {failure_vector!r}")
-    failure_id = str(uuid.uuid4())
-    bq.insert(
-        "failure_pool",
-        {
-            "failure_id": failure_id,
-            "asset_id": asset_id,
-            "owner_session_id": owner_session_id,
-            "failure_vector": failure_vector,
-            "note": note,
-            "model_version": model_version,
-            "created_at": datetime.now(timezone.utc).isoformat(),
-        },
-    )
-    return failure_id
+def dataset_brief(trends: list[dict], model_version: str | None = None) -> str:
+    """Render a rejection distribution into a ranked, plain-English request.
 
-
-def failure_trends(model_version: str | None = None) -> list[dict]:
-    """Rejections aggregated by category, most frequent first — the feedback engine."""
-    where, params = "", []
-    if model_version:
-        where = "WHERE model_version = @mv"
-        params = [bigquery.ScalarQueryParameter("mv", "STRING", model_version)]
-    return bq.query(
-        f"SELECT failure_vector, COUNT(*) AS count "
-        f"FROM `{bq.table_ref('failure_pool')}` {where} "
-        f"GROUP BY failure_vector ORDER BY count DESC",
-        params,
-    )
-
-
-def dataset_brief(model_version: str | None = None) -> str:
-    """Render the trend into a plain-English, ranked instruction for the 2D/3D team."""
-    trends = failure_trends(model_version)
+    Pure: the caller supplies the trend (`verdicts.rejection_trends()`), so this renders
+    whatever it is given and can be tested without a database. Percentages are of the
+    rejections only — an accepted asset is not a failure and is not in this denominator.
+    """
     total = sum(t["count"] for t in trends)
     if not total:
         return "No rejections logged yet — nothing to request."

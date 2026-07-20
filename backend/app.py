@@ -37,7 +37,7 @@ import gradio as gr
 
 from app.config import settings
 from app.data import assets as assets_data
-from app.data import calibration, dataset, failures
+from app.data import calibration, dataset, failures, verdicts
 from app.data.session import normalize_session_id
 from app.evaluation import artifact, gate
 from app.gpu.generate import EDIT_MODE, MODES, generate  # loads SD 1.5 at import (arch §2.1)
@@ -129,6 +129,52 @@ def produced_gallery() -> list:
             for r in rows if r.get("image_uri")]
 
 
+def produced_provenance() -> list[dict]:
+    """Every asset with everything the ledger knows about it.
+
+    Box 6. `produced` returns an image and a caption because a Gradio Gallery consumes it,
+    and its shape is deliberately left alone — this is the additive endpoint that carries
+    what a provenance view actually needs.
+
+    Before this existed the React table showed dashes over data that was **recorded but
+    unreachable**: every live generation is scored, and some carry a rejection with a tag and
+    a note, all sitting in BigQuery with no way out. "Not measured" and "not exposed" are
+    different claims, and the UI was making the wrong one.
+
+    NULL still means NULL: an asset nobody judged has no verdict, and that is rendered as
+    unjudged rather than filled in.
+    """
+    return [
+        {
+            "asset_id": r["asset_id"],
+            "image_url": _public_url(r["image_uri"]),
+            "prompt": r["prompt"] or "",
+            "model_version": r["model_version"] or "",
+            "created_at": r["created_at"].isoformat() if r["created_at"] else "",
+            "mode": r["mode"],
+            "denoise_strength": r["denoise_strength"],
+            "clip_score": r["clip_score"],
+            "dino_score": r["dino_score"],
+            "lpips_score": r["lpips_score"],
+            # "live_generation" (scored in the GPU borrow) or "calibration_corpus" (scored
+            # offline when registered into the corpus). Named rather than blended, so the UI
+            # can say where a number came from.
+            "score_source": r["score_source"],
+            "calibration_split": r["calibration_split"] or "",
+            # What the MACHINE decided. NULL on every row: the gate is derived, not enforced.
+            "gate_passed": r["gate_passed"],
+            # What a HUMAN decided about this served asset. Null if nobody has.
+            "verdict": r["verdict"],
+            "failure_vector": r["failure_vector"] or "",
+            "note": r["note"] or "",
+            "scores_were_blind": r["scores_were_blind"],
+            "judged_at": r["judged_at"].isoformat() if r["judged_at"] else "",
+        }
+        for r in assets_data.list_assets_with_verdicts(limit=200)
+        if r.get("image_uri")
+    ]
+
+
 def calibration_queue() -> list[dict]:
     """Unlabelled corpus samples, for the owner's blind labelling pass.
 
@@ -172,16 +218,55 @@ def pick_reference(name: str):
 
 
 def reject_asset(asset_id: str, failure_vector: str, note: str, session_id: str, version: str) -> str:
+    """Reject an asset. Kept as its own endpoint because this Gradio UI's button calls it.
+
+    Box 6: writes through `verdicts.submit_verdict` rather than to `failure_pool`, so a
+    rejection and an acceptance land in the same table. `scores_were_blind=False` because
+    this UI shows the scores above the reject button — the verdict is anchored to the
+    machine's opinion, and recording it as blind would poison a future derivation.
+    """
     if not asset_id:
         return "Generate an asset first — there is nothing to reject yet."
-    failures.submit_failure(
+    verdicts.submit_verdict(
         asset_id=asset_id,
+        verdict="REJECT",
         owner_session_id=normalize_session_id(session_id),
         failure_vector=failure_vector,
-        model_version=version or "unknown",
         note=note or None,
+        scores_were_blind=False,
     )
     return f"Recorded: **{failure_vector}**. The dataset brief below has changed."
+
+
+def submit_verdict(
+    asset_id: str,
+    verdict: str,
+    failure_vector: str = "",
+    note: str = "",
+    session_id: str = "",
+    scores_were_blind: bool = True,
+) -> str:
+    """Record a human verdict — accept or reject — on a served asset.
+
+    One endpoint for both outcomes, because they are the same decision. Validation lives in
+    `data/verdicts.submit_verdict`; this is the boundary that unwraps Gradio's empty strings
+    into the NULLs the table expects.
+
+    `scores_were_blind` defaults to True and the React client sends it explicitly: that flow
+    hides CLIP and DINO until the visitor has decided, which is what makes these verdicts
+    eligible as evidence for a future threshold derivation.
+    """
+    if not asset_id:
+        return "No asset to judge yet."
+    verdicts.submit_verdict(
+        asset_id=asset_id,
+        verdict=verdict,
+        owner_session_id=normalize_session_id(session_id),
+        failure_vector=failure_vector or None,
+        note=note or None,
+        scores_were_blind=scores_were_blind,
+    )
+    return f"recorded {verdict} for {asset_id}"
 
 
 _METRIC_MEANING = {
@@ -348,12 +433,20 @@ def calibration_corpus() -> list[dict]:
 
 
 def brief_markdown() -> str:
-    trends = failures.failure_trends()
+    """The rejection distribution and the request it implies.
+
+    Box 6: reads `asset_verdicts` rather than `failure_pool`, so accepts and rejects live in
+    one table. The trend is deduplicated per asset (latest verdict wins), which means a
+    visitor clicking reject twice cannot inflate the specification handed to whoever produces
+    the training images. The historical `failure_pool` rows were copied across, so the
+    numbers here did not move when the source did.
+    """
+    trends = verdicts.rejection_trends()
     if not trends:
         return "_No rejections logged yet — nothing to request._"
     lines = ["| Failure | Count |", "| --- | --- |"]
     lines += [f"| {t['failure_vector']} | {t['count']} |" for t in trends]
-    return "\n".join(lines) + "\n\n---\n\n```\n" + failures.dataset_brief() + "\n```"
+    return "\n".join(lines) + "\n\n---\n\n```\n" + failures.dataset_brief(trends) + "\n```"
 
 
 with gr.Blocks(title="LensGuard") as demo:
@@ -518,6 +611,17 @@ with gr.Blocks(title="LensGuard") as demo:
     # Public, unlike the two below: the derivation's provenance is a thing visitors are
     # meant to read, and it is immutable.
     gr.api(calibration_report, api_name="calibration_report")
+
+    # Box 6. Public and a WRITE, unlike the calibration-labelling endpoints, and the
+    # difference is what it can corrupt: this records an opinion about an asset the product
+    # served, which is what the failure loop is for. It cannot touch the frozen corpus the
+    # thresholds were derived from, so a bad-faith caller adds noise to a dataset brief
+    # rather than moving a shipped threshold.
+    gr.api(submit_verdict, api_name="submit_verdict")
+
+    # Read-only, and additive: `produced` keeps its shape because this UI's Gallery consumes
+    # it. This is what a provenance view needs and `produced` cannot carry.
+    gr.api(produced_provenance, api_name="produced_provenance")
     gr.api(calibration_corpus, api_name="calibration_corpus")
 
     if settings.calibration_labelling_enabled:
