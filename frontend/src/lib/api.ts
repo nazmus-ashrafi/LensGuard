@@ -65,6 +65,38 @@ export async function getBrief(): Promise<string> {
   return String(data[0] ?? "")
 }
 
+export interface FailureBrief {
+  /** Live rejection counts per failure mode. Empty if the markdown could not be parsed. */
+  counts: { failure_vector: string; count: number }[]
+  /** The plain-English request to whoever produces the training images. */
+  brief: string
+  /** The original markdown, rendered verbatim when parsing fails. */
+  raw: string
+}
+
+/** Recover structure from the brief's markdown.
+ *
+ * ⚠️ This parses a **presentation layer** — `/brief` returns rendered markdown, not data,
+ * because the backend has no endpoint that serves failure rows. That inverts the usual
+ * layering and it is fragile by construction: change the table's format on the backend and
+ * this silently stops matching.
+ *
+ * So it fails *visibly*. An unparseable brief yields empty `counts`, and the caller falls
+ * back to rendering `raw` — the reader still sees every number, just without the table. The
+ * real fix is an endpoint that returns the rows; until then this is the honest shape of the
+ * compromise, written down rather than hidden.
+ */
+export function parseBrief(markdown: string): FailureBrief {
+  const counts: { failure_vector: string; count: number }[] = []
+  for (const line of markdown.split("\n")) {
+    // `| NAME | 12 |` — skipping the header row and the `| --- |` separator.
+    const match = /^\|\s*([A-Z_]+)\s*\|\s*(\d+)\s*\|$/.exec(line.trim())
+    if (match) counts.push({ failure_vector: match[1], count: Number(match[2]) })
+  }
+  const fenced = /```\s*([\s\S]*?)```/.exec(markdown)
+  return { counts, brief: (fenced?.[1] ?? "").trim(), raw: markdown }
+}
+
 // --- generate: a @spaces.GPU call, so it may queue. Surface real status, never a fake bar.
 
 // ZeroGPU rejects a call at admission when the visitor is out of quota. The message is the
