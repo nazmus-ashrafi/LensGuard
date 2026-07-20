@@ -144,6 +144,27 @@ def fetch_for_derivation(split: str) -> list[dict]:
     )
 
 
+def corpus_gallery() -> list[dict]:
+    """The labelled corpus as browsable evidence: image, prompt, verdict, tag.
+
+    Deliberately returns **only facts that were recorded**, never anything derived. The
+    frozen artifact remains the authority on gate outcomes and agreement; this supplies the
+    image URL, the prompt and the failure tag, which the artifact omits — the tag on
+    purpose, since tags never entered the derivation.
+
+    Safe to expose now in a way `list_for_labelling` is not: blindness protects the
+    *labelling*, and that is finished and frozen. Showing the corpus afterwards is how the
+    threshold's provenance becomes checkable rather than asserted.
+    """
+    return bq.query(
+        f"SELECT s.sample_id, s.mode, s.prompt, s.split, s.image_uri, "
+        f"       l.verdict, l.failure_vector "
+        f"FROM `{bq.table_ref('calibration_samples')}` s "
+        f"JOIN `{bq.table_ref('calibration_labels')}` l ON l.sample_id = s.sample_id "
+        f"ORDER BY s.sample_id",
+    )
+
+
 def registered_sample_ids() -> set[str]:
     """Every sample_id already in the corpus, so a re-run can skip them.
 

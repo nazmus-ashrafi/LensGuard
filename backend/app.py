@@ -17,11 +17,15 @@ The fast path: see what the model is → edit a product photo → see what the
 *un-fine-tuned* model does with the same prompt → reject it into the failure pool and
 watch the dataset brief change.
 
-**There are no metric scores here, and the UI says so.** The gate (CLIP/LPIPS/DINO) is
-Box 5, and its thresholds must be *derived* from a hand-labelled calibration split
-(PRD §5.2.1), never picked. Rendering the placeholder numbers from `.env.example` as a
-PASS/FAIL would be real metrics with a fictional bar — the exact failure this product
-exists to criticise. An honest gap beats a dishonest number.
+**Scores are shown. The verdict is not.** Box 5 derived the thresholds from 97 blind human
+labels and then validated them once on a held-out split — where they failed (Youden's
+J = -0.052, no better than chance). So every generation is scored and every score is shown
+beside its derived threshold, but no PASS/FAIL is claimed and no asset is blocked.
+
+The thresholds were not re-tuned to rescue that result; re-fitting after seeing the
+held-out split is the failure the split exists to prevent. The Calibration tab shows the
+whole derivation, including the part that did not work. A measured failure stated plainly
+is worth more than a green badge nobody can defend.
 """
 
 from __future__ import annotations
@@ -35,6 +39,7 @@ from app.config import settings
 from app.data import assets as assets_data
 from app.data import calibration, dataset, failures
 from app.data.session import normalize_session_id
+from app.evaluation import artifact, gate
 from app.gpu.generate import EDIT_MODE, MODES, generate  # loads SD 1.5 at import (arch §2.1)
 from app.storage.gcs import GCSClient
 
@@ -47,6 +52,7 @@ logging.basicConfig(
     format="%(levelname)s %(name)s: %(message)s",
     force=True,
 )
+log = logging.getLogger(__name__)
 
 _MANIFEST = dataset.get_manifest()
 _BASELINE = _MANIFEST["baseline_subject"]
@@ -54,16 +60,17 @@ _SUBJECT = _MANIFEST["subjects"][_BASELINE]
 _REFERENCE_BLOBS = _SUBJECT["image_blobs"]
 _REFERENCE_CACHE: dict[str, object] = {}
 
-_NO_GATE_NOTICE = """
-> ### ⚠️ Automated scoring is not live yet
-> LensGuard's gate (CLIP · LPIPS · DINO) is not built yet, so **no scores are shown
-> below**. The thresholds it needs must be *derived* from a hand-labelled calibration
-> split — never hand-picked — so showing numbers now would mean real metrics judged
-> against an invented bar. That is the exact thing this product exists to argue against,
-> so the gap is stated instead of filled.
+_UNGATED_NOTICE = """
+> ### Scores are measured. The gate is not enforced — on purpose.
+> Every image below is scored on CLIP and DINO, and each score is shown next to the
+> threshold derived from **97 blind human labels**. But no PASS/FAIL verdict is claimed and
+> **nothing is blocked**, because the gate failed its own held-out validation
+> (Youden's J = **-0.052**, i.e. no better than chance on data it had not seen).
 >
-> **What you can judge today** is the comparison: the same prompt through the
-> fine-tuned model and through the model that never saw this product.
+> We did not re-tune the thresholds to fix that. Re-fitting after seeing the held-out
+> result is precisely the self-deception the held-out split exists to prevent. A gate that
+> cannot demonstrate it discriminates has not earned the right to decide anything — so it
+> measures, shows its work, and withholds the verdict. See **Calibration** for the evidence.
 """
 
 
@@ -177,6 +184,169 @@ def reject_asset(asset_id: str, failure_vector: str, note: str, session_id: str,
     return f"Recorded: **{failure_vector}**. The dataset brief below has changed."
 
 
+_METRIC_MEANING = {
+    "clip": ("Does the image match the prompt?",
+             "Blind to identity — a beautiful photo of the *wrong* duck scores well here."),
+    "dino": ("Is it still the same product?",
+             "Blind to the prompt — our duck in completely the wrong scene scores well here."),
+}
+
+
+def scores_markdown(scores: dict | None) -> str:
+    """Each measured score beside its derived threshold, with no verdict attached.
+
+    The comparison to the threshold is shown because it is informative, and labelled
+    'above'/'below' rather than PASS/FAIL because the gate is not promoted. The distinction
+    is the whole point: we are reporting a measurement and its reference bar, not issuing a
+    judgement we cannot defend.
+    """
+    if not scores:
+        return ""
+    thresholds = {"clip": settings.clip_threshold, "dino": settings.dino_threshold}
+    lines = ["| Metric | Score | Derived threshold | | What it measures |",
+             "| --- | --- | --- | --- | --- |"]
+    for name in gate.GATED_METRICS:
+        score, threshold = scores.get(name), thresholds[name]
+        if score is None:
+            continue
+        where = "above" if score >= threshold else "below"
+        question, blindspot = _METRIC_MEANING[name]
+        lines.append(
+            f"| **{name.upper()}** | {score:.4f} | {threshold:.4f} | {where} | "
+            f"{question} {blindspot} |"
+        )
+    lines.append("")
+    lines.append(
+        "_No overall verdict is shown, and nothing was blocked. The thresholds above are "
+        "real — derived from 97 blind human labels — but they failed held-out validation, "
+        "so they are shown for reference and not enforced. See **Calibration**._"
+    )
+    lines.append(
+        "_LPIPS is not measured here: it needs torchvision, which is not installed on the "
+        "Space, and it gates nothing. Not measured is not the same as zero._"
+    )
+    return "\n".join(lines)
+
+
+def calibration_markdown() -> str:
+    """The calibration tab: how the bar was set, and why it is not being enforced.
+
+    Every number is read from the frozen artifact rather than recomputed, so this page
+    cannot drift away from what was actually derived.
+    """
+    art = artifact.load()
+    if art is None:
+        return "_No derivation has been run yet._"
+
+    cal, held = art["calibration"], art["heldout"]
+
+    def pct(rate: dict) -> str:
+        if rate["estimate"] is None:
+            return "n/a"
+        return (f"{rate['estimate']:.0%} "
+                f"(95% CI {rate['ci_low']:.0%}–{rate['ci_high']:.0%}, "
+                f"n={rate['n']})")
+
+    out = [
+        "## How the bar was set",
+        "",
+        "A threshold nobody can trace back to a judgement is just a constant in a config "
+        "file. So every image in a 97-sample corpus was labelled **blind** — the labeller "
+        "never saw a score, because a verdict made while looking at `DINO 0.83` is anchored "
+        "to the machine's opinion and would make the derived threshold circular.",
+        "",
+        f"**Criterion:** {art['criterion']}.",
+        "",
+        "### The corpus",
+        "",
+        "| Split | Accepted | Rejected | Used for |",
+        "| --- | --- | --- | --- |",
+        f"| CALIBRATION | {cal['sensitivity']['n']} | {cal['specificity']['n']} | "
+        f"fitting the thresholds |",
+        f"| HELD-OUT | {held['sensitivity']['n']} | {held['specificity']['n']} | "
+        f"validating them, once |",
+        "",
+        "The split was assigned at registration, **before any labelling**, and stored — so "
+        "it could not be reshaped once the outcomes were visible.",
+        "",
+        "### The thresholds it produced",
+        "",
+        "| Metric | Threshold |",
+        "| --- | --- |",
+    ]
+    out += [f"| {m.upper()} | {v:.4f} |" for m, v in art["thresholds"].items()]
+    out += [
+        "",
+        "### What happened when we tested them on data they had never seen",
+        "",
+        "| | Fitted (calibration) | **Held-out** |",
+        "| --- | --- | --- |",
+        f"| Agreement with human | {pct(cal['agreement'])} | **{pct(held['agreement'])}** |",
+        f"| Sensitivity (passes what humans liked) | {pct(cal['sensitivity'])} | "
+        f"{pct(held['sensitivity'])} |",
+        f"| Specificity (catches what humans rejected) | {pct(cal['specificity'])} | "
+        f"{pct(held['specificity'])} |",
+        f"| **Youden's J** | **{cal['youden_j']:+.3f}** | **{held['youden_j']:+.3f}** |",
+        "",
+        "> ### 🔴 The gate is NOT enforced",
+        f"> Held-out Youden's J came out at **{held['youden_j']:+.3f}**. J is sensitivity + "
+        f"specificity − 1, so **zero means no discrimination at all** — and this is below "
+        f"zero. On images it had not seen, this gate does not separate good from bad.",
+        ">",
+        f"> Accuracy would have flattered it: because the corpus is "
+        f"{held['majority_baseline_agreement']:.0%} rejects, a rule that simply answered "
+        f"REJECT every time would score "
+        f"{held['majority_baseline_agreement']:.0%} agreement. That is why J is the number "
+        f"quoted here and not accuracy.",
+        ">",
+        "> **We did not re-tune the thresholds to fix this.** Re-fitting after seeing the "
+        "held-out result is exactly the self-deception the held-out split exists to prevent. "
+        "The scores are computed and shown; the verdict is withheld until a derivation "
+        "actually validates.",
+        "",
+        "### Known limitations",
+        "",
+    ]
+    out += [f"- {limitation}" for limitation in art["limitations"]]
+    out += [
+        "",
+        f"_Frozen artifact: `{artifact.ARTIFACT_BLOB}`, derived {art['created_at'][:10]}._",
+    ]
+    return "\n".join(out)
+
+
+def calibration_report() -> dict:
+    """The frozen calibration artifact, for clients that render their own view of it.
+
+    The Gradio tab renders markdown; React draws the score distributions and needs the
+    per-sample numbers. Both read the same frozen file, so the two surfaces cannot disagree
+    about what was derived.
+    """
+    return artifact.load() or {}
+
+
+def calibration_corpus() -> list[dict]:
+    """The labelled corpus as images, so the thresholds' provenance can be checked.
+
+    Carries only recorded facts — image, prompt, verdict, failure tag. Everything derived
+    (gate outcome, agreement) stays in the frozen artifact, and the client joins the two on
+    `sample_id`. That split is why adding this gallery required no re-derivation.
+    """
+    return [
+        {
+            "sample_id": r["sample_id"],
+            "mode": r["mode"] or "",
+            "prompt": r["prompt"] or "",
+            "split": r["split"],
+            "verdict": r["verdict"],
+            "failure_vector": r["failure_vector"] or "",
+            "image_url": _public_url(r["image_uri"]),
+        }
+        for r in calibration.corpus_gallery()
+        if r.get("image_uri")
+    ]
+
+
 def brief_markdown() -> str:
     trends = failures.failure_trends()
     if not trends:
@@ -186,7 +356,7 @@ def brief_markdown() -> str:
     return "\n".join(lines) + "\n\n---\n\n```\n" + failures.dataset_brief() + "\n```"
 
 
-with gr.Blocks(title="LensGuard", theme=gr.themes.Soft()) as demo:
+with gr.Blocks(title="LensGuard") as demo:
     gr.Markdown(
         "# LensGuard\n"
         "**A visual asset quality gate.** A model fine-tuned on four photographs of one "
@@ -194,8 +364,17 @@ with gr.Blocks(title="LensGuard", theme=gr.themes.Soft()) as demo:
         "deciding whether the result can be trusted."
     )
     session = gr.BrowserState("")          # the anonymous owner_session_id, in localStorage
-    asset_id_state = gr.State("")
     version_state = gr.State("")
+
+    # ⚠️ NOT gr.State. A State's value is session-side and serialises as `null` over the
+    # API, so any client calling /generate through @gradio/client got null here — which is
+    # why React's reject panel (gated on assetId) never appeared. Hidden components carry
+    # their values across the API boundary; State does not.
+    #
+    # generate returns raw scores rather than markdown, because React formats its own; the
+    # Gradio UI renders them in a .then() below.
+    asset_id_state = gr.Textbox(visible=False)
+    scores_state = gr.JSON(visible=False)
 
     with gr.Tab("The model"):
         gr.Markdown("## What am I about to trust?")
@@ -210,7 +389,7 @@ with gr.Blocks(title="LensGuard", theme=gr.themes.Soft()) as demo:
         produced = gr.Gallery(columns=4, height=240, show_label=False)
 
     with gr.Tab("Generate"):
-        gr.Markdown(_NO_GATE_NOTICE)
+        gr.Markdown(_UNGATED_NOTICE)
         with gr.Row():
             with gr.Column():
                 reference_picker = gr.Dropdown(
@@ -258,6 +437,7 @@ with gr.Blocks(title="LensGuard", theme=gr.themes.Soft()) as demo:
                     "**Same prompt. Same seed. Same sampler.** The only difference between "
                     "these two images is the fine-tune."
                 )
+                scores_md = gr.Markdown()
 
         gr.Markdown("### Not good enough? Say why.")
         gr.Markdown(
@@ -272,6 +452,9 @@ with gr.Blocks(title="LensGuard", theme=gr.themes.Soft()) as demo:
             note = gr.Textbox(label="Note (optional)")
         reject = gr.Button("Reject asset to failure pool", variant="stop")
         reject_status = gr.Markdown()
+
+    with gr.Tab("Calibration"):
+        calibration_md = gr.Markdown()
 
     with gr.Tab("Failure pool"):
         gr.Markdown(
@@ -296,6 +479,7 @@ with gr.Blocks(title="LensGuard", theme=gr.themes.Soft()) as demo:
     demo.load(dataset_gallery, outputs=learned_from, api_name="dataset")
     demo.load(produced_gallery, outputs=produced, api_name="produced")
     demo.load(brief_markdown, outputs=brief_md, api_name="brief")
+    demo.load(calibration_markdown, outputs=calibration_md, api_name="calibration")
     demo.load(pick_reference, inputs=reference_picker, outputs=reference, api_visibility="private")
 
     reference_picker.change(pick_reference, inputs=reference_picker, outputs=reference,
@@ -306,8 +490,10 @@ with gr.Blocks(title="LensGuard", theme=gr.themes.Soft()) as demo:
     go.click(
         generate,
         inputs=[prompt, reference, mode, session, seed],
-        outputs=[asset_out, comparison_out, version_out, asset_id_state],
+        outputs=[asset_out, comparison_out, version_out, asset_id_state, scores_state],
         api_name="generate",
+    ).then(
+        scores_markdown, inputs=scores_state, outputs=scores_md, api_visibility="private"
     ).then(produced_gallery, outputs=produced, api_visibility="private")
 
     reject.click(
@@ -319,16 +505,36 @@ with gr.Blocks(title="LensGuard", theme=gr.themes.Soft()) as demo:
 
     refresh.click(brief_markdown, outputs=brief_md, api_visibility="private")
 
-    # --- calibration (Box 5): operator endpoints, deliberately with NO UI ---------------
-    # gr.api registers a callable endpoint without components, so these never appear as a
-    # tab a visitor could label through. Only the owner labels the corpus — unvetted
-    # labels would move the bar the whole product rests on. `undocumented` keeps them out
-    # of the public API listing while the React dev-only /calibrate route can still call
-    # them. The real safeguard is not obscurity: the derivation is frozen to a versioned
-    # artifact, so labels arriving later cannot move a shipped threshold.
-    gr.api(calibration_queue, api_name="calibration_queue", api_visibility="undocumented")
-    gr.api(calibration_label, api_name="calibration_label", api_visibility="undocumented")
+    # --- calibration (Box 5) ------------------------------------------------------------
+    # Two kinds of endpoint, and the difference is the security boundary.
+    #
+    # READ: the derivation's provenance. Public, and meant to be — a gate that will not show
+    # how its bar was set is asking to be trusted on faith.
+    #
+    # WRITE: blind labelling. Registered ONLY where the owner runs the app. These write to
+    # the corpus the thresholds are fitted to, so on the public Space they would be a way
+    # for anyone to inject labels into the evidence a future derivation depends on.
+    # `undocumented` is obscurity, not a control; not registering them at all is a control.
+    # Public, unlike the two below: the derivation's provenance is a thing visitors are
+    # meant to read, and it is immutable.
+    gr.api(calibration_report, api_name="calibration_report")
+    gr.api(calibration_corpus, api_name="calibration_corpus")
+
+    if settings.calibration_labelling_enabled:
+        gr.api(calibration_queue, api_name="calibration_queue", api_visibility="undocumented")
+        gr.api(calibration_label, api_name="calibration_label", api_visibility="undocumented")
+        log.warning(
+            "calibration labelling endpoints ARE REGISTERED — owner-only, never the Space"
+        )
 
 
 if __name__ == "__main__":
-    demo.launch()
+    # ssr_mode=False: Gradio 6 defaults to putting a Node SSR proxy in front of Python
+    # ("Running on ... with SSR ⚡ (Node proxy -> Python :7861)"). Measured on the Space:
+    # roughly 1 request in 5 succeeded at the edge while the Python app was healthy and its
+    # logs were clean — the signature of the proxy failing, not the app. We gain nothing
+    # from server-side rendering: this Space is an API backend for the React SPA plus a
+    # plain Gradio UI, neither of which needs it.
+    #
+    # theme moves here because Gradio 6 deprecated passing it to the Blocks constructor.
+    demo.launch(theme=gr.themes.Soft(), ssr_mode=False)
