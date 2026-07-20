@@ -370,6 +370,84 @@ export async function getCalibrationCorpus(): Promise<CorpusSample[]> {
   return rows.filter((r) => r.image_url)
 }
 
+// --- produced assets, with whatever provenance we can honestly attach -----------------
+
+/** One produced asset and everything three endpoints can say about it.
+ *
+ *  `null` means **not knowable from the current API**, and is rendered as such — never as
+ *  a zero, a false, or a blank that reads like an answer. */
+export interface AssetProvenance {
+  asset_id: string
+  image_url: string
+  prompt: string
+  /** Which calibration split it landed in, or null if it was never part of the corpus. */
+  split: "CALIBRATION" | "HELDOUT" | null
+  /** A **blind calibration label**, not a live rejection. Null if not in the corpus. */
+  verdict: "ACCEPT" | "REJECT" | null
+  failure_vector: string
+  clip_score: number | null
+  dino_score: number | null
+  /** What the gate WOULD have said. It is not enforced, so this was never acted on. */
+  gate_passed: boolean | null
+  agrees: boolean | null
+}
+
+/** `.../assets/<uuid>.png` -> `<uuid>`.
+ *
+ *  `/produced` returns only a URL and a caption, so the path is the sole place the asset's
+ *  identity survives. Recovering it from there is what lets a produced asset be joined to
+ *  its calibration verdict and scores without a new endpoint. */
+function assetIdFromUrl(url: string): string | null {
+  return /\/assets\/([0-9a-f-]{36})\.png/i.exec(url)?.[1] ?? null
+}
+
+/** Everything the model has produced, joined to what is known about each image.
+ *
+ *  Three endpoints, joined on `sample_id === asset_id` — an identity that holds because the
+ *  corpus registered existing assets **by reference** rather than copying them.
+ *
+ *  🔴 The verdict here is a **blind calibration label**, never a live visitor rejection.
+ *  They are different populations and must stay labelled as such wherever this is rendered:
+ *  most corpus images were never served to anyone, and no endpoint currently reveals which
+ *  assets were rejected live.
+ */
+export async function getProducedProvenance(): Promise<AssetProvenance[]> {
+  const [produced, corpus, report] = await Promise.all([
+    getProduced(),
+    getCalibrationCorpus().catch(() => [] as CorpusSample[]),
+    getCalibrationReport().catch(() => null),
+  ])
+
+  const byId = new Map(corpus.map((c) => [c.sample_id, c]))
+  const scored = new Map(
+    [...(report?.calibration.samples ?? []), ...(report?.heldout.samples ?? [])].map((s) => [
+      s.sample_id,
+      s,
+    ]),
+  )
+
+  const rows: AssetProvenance[] = []
+  for (const item of produced) {
+    const id = assetIdFromUrl(item.url)
+    if (!id) continue // not an asset URL; nothing can be said about it
+    const c = byId.get(id)
+    const s = scored.get(id)
+    rows.push({
+      asset_id: id,
+      image_url: item.url,
+      prompt: item.caption,
+      split: c?.split ?? null,
+      verdict: c?.verdict ?? null,
+      failure_vector: c?.failure_vector ?? "",
+      clip_score: s?.clip_score ?? null,
+      dino_score: s?.dino_score ?? null,
+      gate_passed: s?.gate_passed ?? null,
+      agrees: s?.agrees ?? null,
+    })
+  }
+  return rows
+}
+
 // --- calibration corpus (owner-only, dev build) -------------------------------------
 // The corpus the gate's thresholds are derived from. These are operator endpoints, not
 // product ones, and the /calibrate route that uses them is stripped from the deployed
