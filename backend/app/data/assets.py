@@ -73,6 +73,15 @@ def list_assets_with_verdicts(limit: int = 200) -> list[dict]:
     The verdict side is deduplicated (latest per asset) using the same SQL every other read
     shares, so a visitor clicking twice cannot make one asset look doubly rejected.
 
+    **TWO KINDS OF HUMAN VERDICT, returned separately and never merged.** A live verdict
+    (`asset_verdicts`) is a visitor judging an asset the product served. A calibration label
+    (`calibration_labels`) is the owner judging a frozen corpus **blind**, to derive the
+    thresholds — 27 of these assets carry one, because the corpus registered existing assets
+    by reference. Both are real judgements of the same image, under different protocols, and
+    only the blind ones are evidence for a threshold. Returning one column would have forced a
+    choice between hiding 27 judgements and misrepresenting their provenance; returning both
+    lets the UI label each for what it is.
+
     **Scores come from two places, and which one is recorded.** Only assets generated since
     Box 5 wired scoring into the GPU borrow have scores in this table — 5 of 32. The other 27
     were scored *offline* when they were registered into the calibration corpus, so their
@@ -103,10 +112,14 @@ def list_assets_with_verdicts(limit: int = 200) -> list[dict]:
         f"       CASE WHEN a.reference_image IS NOT NULL AND a.reference_image != '' "
         f"            THEN 'edit' ELSE 'scratch' END AS mode, "
         f"       v.verdict, v.failure_vector, v.note, v.scores_were_blind, "
-        f"       v.created_at AS judged_at "
+        f"       v.created_at AS judged_at, "
+        f"       l.verdict AS calibration_verdict, "
+        f"       l.failure_vector AS calibration_failure_vector, "
+        f"       l.note AS calibration_note "
         f"FROM `{bq.table_ref('assets')}` a "
         f"LEFT JOIN ({LATEST_VERDICT_SQL}) v ON v.asset_id = a.asset_id "
         f"LEFT JOIN `{bq.table_ref('calibration_samples')}` c ON c.sample_id = a.asset_id "
+        f"LEFT JOIN `{bq.table_ref('calibration_labels')}` l ON l.sample_id = a.asset_id "
         f"ORDER BY a.created_at DESC LIMIT {int(limit)}"
     )
 

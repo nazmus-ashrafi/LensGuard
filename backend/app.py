@@ -163,12 +163,18 @@ def produced_provenance() -> list[dict]:
             "calibration_split": r["calibration_split"] or "",
             # What the MACHINE decided. NULL on every row: the gate is derived, not enforced.
             "gate_passed": r["gate_passed"],
-            # What a HUMAN decided about this served asset. Null if nobody has.
+            # A LIVE human verdict: someone judging an asset the product served them.
             "verdict": r["verdict"],
             "failure_vector": r["failure_vector"] or "",
             "note": r["note"] or "",
             "scores_were_blind": r["scores_were_blind"],
             "judged_at": r["judged_at"].isoformat() if r["judged_at"] else "",
+            # A BLIND calibration label on the same image, from the corpus the thresholds
+            # were fitted to. Kept in its own fields: it is a different protocol and a
+            # different population, and merging the two would misrepresent both.
+            "calibration_verdict": r["calibration_verdict"],
+            "calibration_failure_vector": r["calibration_failure_vector"] or "",
+            "calibration_note": r["calibration_note"] or "",
         }
         for r in assets_data.list_assets_with_verdicts(limit=200)
         if r.get("image_uri")
