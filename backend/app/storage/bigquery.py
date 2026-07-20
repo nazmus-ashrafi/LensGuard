@@ -3,7 +3,7 @@
 The schema lives here in code (not click-ops), so it is versioned and reviewable —
 the same discipline as migrations owning the schema in other projects.
 
-Seven tables:
+Eight tables:
   runs                 training runs — PERMANENT (tiny; the version history)
   assets               generated images — 30-day partition expiry
   failure_pool         rejected assets — 30-day partition expiry
@@ -11,6 +11,7 @@ Seven tables:
   active_version       promotion history — PERMANENT (current active = latest row)
   calibration_samples  the corpus the thresholds were derived from — PERMANENT
   calibration_labels   the blind human verdicts on that corpus — PERMANENT
+  asset_verdicts       live human verdicts on served assets — PERMANENT
 
 Retention on the ephemeral tables is **partition expiration**, not table
 expiration: the tables are partitioned by DATE(created_at), and partitions older
@@ -111,11 +112,33 @@ SCHEMAS: dict[str, list[bigquery.SchemaField]] = {
         _SF("note", "STRING"),
         _SF("created_at", "TIMESTAMP", mode="REQUIRED"),
     ],
+    # --- Box 6: what a human decided about a *served* asset. ---
+    # A third thing, kept apart from the two that already exist and are easy to confuse it
+    # with: `assets.gate_passed` is what the MACHINE decided (NULL, because the gate is not
+    # enforced), `calibration_labels` is a BLIND verdict on a fixed corpus that was mostly
+    # never served. This is a live human verdict on an image the product actually produced.
+    #
+    # `scores_were_blind` records the protocol rather than trusting anyone to remember it.
+    # A verdict given while the CLIP/DINO scores were on screen is anchored to the machine's
+    # opinion, and a threshold later fitted to anchored labels is circular. Only rows where
+    # this is TRUE are eligible for a future derivation corpus.
+    "asset_verdicts": [
+        _SF("verdict_id", "STRING", mode="REQUIRED"),
+        _SF("asset_id", "STRING", mode="REQUIRED"),
+        _SF("verdict", "STRING"),          # ACCEPT | REJECT
+        _SF("failure_vector", "STRING"),   # REJECT only; an accepted failure is a contradiction
+        _SF("note", "STRING"),
+        _SF("owner_session_id", "STRING"),
+        _SF("scores_were_blind", "BOOL"),  # were the scores hidden when this was decided?
+        _SF("created_at", "TIMESTAMP", mode="REQUIRED"),
+    ],
 }
 
 # 30-day partition expiry (rows dropped, table kept). runs + active_version persist.
 # The calibration tables are deliberately NOT partitioned: the corpus and its labels are
 # the evidence behind the shipped thresholds, so they must outlive the retention window.
+# `asset_verdicts` is excluded for the same reason — a blind verdict is potential evidence
+# for a future derivation, and evidence that silently expires is worse than none.
 PARTITIONED = {"assets", "failure_pool", "human_evals"}
 
 
