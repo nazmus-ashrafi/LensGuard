@@ -1,14 +1,13 @@
 import { useEffect, useState } from "react"
 import {
   generate,
-  reject,
   getDataset,
   getCalibrationReport,
   QuotaError,
   type GenerateResult,
   type GenerateStatus,
 } from "@/lib/api"
-import { ScoreHUD } from "@/components/evaluation/ScoreHUD"
+import { VerdictPanel } from "@/components/evaluation/VerdictPanel"
 import { recordGeneration, recordMeasured } from "@/lib/quota"
 import { useAsync } from "@/lib/useAsync"
 import { QuotaMeter } from "@/components/QuotaMeter"
@@ -16,8 +15,6 @@ import {
   MODES,
   DEFAULT_MODE,
   EDIT_MODE,
-  FAILURE_VECTORS,
-  DEFAULT_FAILURE_VECTOR,
   type GenerateMode,
 } from "@/lib/constants"
 import { Markdown } from "@/components/Markdown"
@@ -37,11 +34,11 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 
-const UNGATED_NOTICE = `> ### Scores are measured. The gate is not enforced — on purpose.
+const UNGATED_NOTICE = `> ### You judge it first. Then you see what the machine thought.
 >
-> Every image below is scored on CLIP and DINO, and each score is shown beside the threshold derived from **97 blind human labels**. But no PASS/FAIL verdict is claimed and **nothing is blocked**, because the gate failed its own held-out validation (Youden's J = **-0.052** — no better than chance on data it hadn't seen).
+> Every image is scored on CLIP and DINO — but **the scores stay hidden until you give a verdict**. A judgement made while looking at \`DINO 0.94\` is anchored to the machine's opinion, and a threshold fitted to anchored judgements is circular. Deciding first is what keeps your verdict usable as evidence.
 >
-> We did not re-tune the thresholds to fix that. Re-fitting after seeing the held-out result is precisely the self-deception a held-out split exists to prevent. A gate that cannot show it discriminates has not earned the right to decide anything — so it measures, shows its work, and withholds the verdict.`
+> **And the gate does not decide either.** It failed its own held-out validation (Youden's J = **-0.052** — no better than chance on data it hadn't seen), so **nothing is blocked**: it measures, shows its work, and withholds the verdict. We did not re-tune the thresholds to fix that, because re-fitting after seeing the held-out result is exactly the self-deception a held-out split exists to prevent.`
 
 export function Generate() {
   const references = useAsync(getDataset)
@@ -60,11 +57,6 @@ export function Generate() {
   const [genErrorIsQuota, setGenErrorIsQuota] = useState(false)
   const [result, setResult] = useState<GenerateResult | null>(null)
 
-  const [rejectVector, setRejectVector] = useState(DEFAULT_FAILURE_VECTOR)
-  const [rejectNote, setRejectNote] = useState("")
-  const [rejecting, setRejecting] = useState(false)
-  const [rejectStatus, setRejectStatus] = useState("")
-
   // Default the reference to the first dataset photo once it loads.
   useEffect(() => {
     if (!referenceUrl && references.data && references.data.length > 0) {
@@ -78,7 +70,6 @@ export function Generate() {
   async function onGenerate() {
     setGenError(null)
     setResult(null)
-    setRejectStatus("")
     setGenerating(true)
     try {
       const r = await generate({ prompt, referenceUrl, mode, seed }, setStatus)
@@ -91,24 +82,6 @@ export function Generate() {
       setGenError(err instanceof Error ? err.message : String(err))
     } finally {
       setGenerating(false)
-    }
-  }
-
-  async function onReject() {
-    if (!result?.assetId) return
-    setRejecting(true)
-    try {
-      const message = await reject({
-        assetId: result.assetId,
-        vector: rejectVector,
-        note: rejectNote,
-        version: result.version,
-      })
-      setRejectStatus(message)
-    } catch (err) {
-      setRejectStatus(err instanceof Error ? err.message : String(err))
-    } finally {
-      setRejecting(false)
     }
   }
 
@@ -289,40 +262,22 @@ export function Generate() {
                 The only difference between these two images is the fine-tune.
               </p>
               <p className="text-xs text-muted-foreground">Model version used: {result.version || "—"}</p>
-              <ScoreHUD scores={result.scores} report={calibration.data ?? null} />
             </>
           )}
         </div>
       </div>
 
-      {/* Reject */}
+      {/* The verdict, and only then the scores. The HUD lives inside VerdictPanel now:
+          rendering it here would put DINO on screen before the visitor has decided, which is
+          the anchoring the whole protocol exists to prevent. */}
       {result?.assetId && (
-        <div className="space-y-4 border-t border-border pt-6">
-          <div>
-            <h3 className="text-base font-semibold">Not good enough? Say why.</h3>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Rejections are the point. Individually they are noise; in aggregate they become a
-              specification for the people holding the camera.
-            </p>
-          </div>
-          <RadioGroup value={rejectVector} onValueChange={setRejectVector} className="gap-2">
-            {FAILURE_VECTORS.map((v) => (
-              <label key={v.value} htmlFor={`fv-${v.value}`} className="flex cursor-pointer items-center gap-2">
-                <RadioGroupItem value={v.value} id={`fv-${v.value}`} />
-                <span className="text-sm">{v.label}</span>
-              </label>
-            ))}
-          </RadioGroup>
-          <Textarea
-            placeholder="Note (optional)"
-            value={rejectNote}
-            onChange={(e) => setRejectNote(e.target.value)}
-            rows={2}
+        <div className="border-t border-border pt-6">
+          <VerdictPanel
+            key={result.assetId}
+            assetId={result.assetId}
+            scores={result.scores}
+            report={calibration.data ?? null}
           />
-          <Button variant="destructive" onClick={onReject} disabled={rejecting}>
-            {rejecting ? "Recording…" : "Reject asset to failure pool"}
-          </Button>
-          {rejectStatus && <Markdown className="text-sm">{rejectStatus}</Markdown>}
         </div>
       )}
     </section>

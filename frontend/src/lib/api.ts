@@ -372,80 +372,54 @@ export async function getCalibrationCorpus(): Promise<CorpusSample[]> {
 
 // --- produced assets, with whatever provenance we can honestly attach -----------------
 
-/** One produced asset and everything three endpoints can say about it.
+/** One produced asset and everything the ledger knows about it.
  *
- *  `null` means **not knowable from the current API**, and is rendered as such — never as
- *  a zero, a false, or a blank that reads like an answer. */
+ *  Served whole by the backend's `/produced_provenance`, joined in SQL. This replaced a
+ *  three-endpoint join done in the browser, which could only see what those three endpoints
+ *  happened to expose — and so rendered dashes over scores, verdicts and notes that existed
+ *  in BigQuery the entire time.
+ *
+ *  `null` still means **not knowable**, and is rendered as such — never as a zero, a false,
+ *  or a blank that reads like an answer. */
 export interface AssetProvenance {
   asset_id: string
   image_url: string
   prompt: string
-  /** Which calibration split it landed in, or null if it was never part of the corpus. */
-  split: "CALIBRATION" | "HELDOUT" | null
-  /** A **blind calibration label**, not a live rejection. Null if not in the corpus. */
-  verdict: "ACCEPT" | "REJECT" | null
-  failure_vector: string
+  model_version: string
+  created_at: string
+  /** "edit" or "scratch" — derived from whether a reference photo was used. */
+  mode: string
+  denoise_strength: number | null
   clip_score: number | null
   dino_score: number | null
-  /** What the gate WOULD have said. It is not enforced, so this was never acted on. */
+  lpips_score: number | null
+  /** Where the score came from: scored in the GPU borrow, or offline into the corpus. */
+  score_source: "live_generation" | "calibration_corpus" | null
+  /** Set if this asset is also part of the frozen calibration corpus. */
+  calibration_split: string
+  /** What the MACHINE decided. NULL on every row — the gate is derived, not enforced. */
   gate_passed: boolean | null
-  agrees: boolean | null
+  /** A LIVE verdict: someone judging an asset the product served them. Null if none. */
+  verdict: "ACCEPT" | "REJECT" | null
+  failure_vector: string
+  /** The free-text reason. The most actionable thing in the whole row. */
+  note: string
+  /** Were the scores hidden when this verdict was given? Only blind ones are evidence. */
+  scores_were_blind: boolean | null
+  judged_at: string
+  /** A BLIND calibration label on the same image — the owner judging the frozen corpus with
+   *  scores hidden, to derive the thresholds. Deliberately separate from `verdict`: same
+   *  image, different protocol and population. Merging them would misrepresent both. */
+  calibration_verdict: "ACCEPT" | "REJECT" | null
+  calibration_failure_vector: string
+  calibration_note: string
 }
 
-/** `.../assets/<uuid>.png` -> `<uuid>`.
- *
- *  `/produced` returns only a URL and a caption, so the path is the sole place the asset's
- *  identity survives. Recovering it from there is what lets a produced asset be joined to
- *  its calibration verdict and scores without a new endpoint. */
-function assetIdFromUrl(url: string): string | null {
-  return /\/assets\/([0-9a-f-]{36})\.png/i.exec(url)?.[1] ?? null
-}
-
-/** Everything the model has produced, joined to what is known about each image.
- *
- *  Three endpoints, joined on `sample_id === asset_id` — an identity that holds because the
- *  corpus registered existing assets **by reference** rather than copying them.
- *
- *  🔴 The verdict here is a **blind calibration label**, never a live visitor rejection.
- *  They are different populations and must stay labelled as such wherever this is rendered:
- *  most corpus images were never served to anyone, and no endpoint currently reveals which
- *  assets were rejected live.
- */
-export async function getProducedProvenance(): Promise<AssetProvenance[]> {
-  const [produced, corpus, report] = await Promise.all([
-    getProduced(),
-    getCalibrationCorpus().catch(() => [] as CorpusSample[]),
-    getCalibrationReport().catch(() => null),
-  ])
-
-  const byId = new Map(corpus.map((c) => [c.sample_id, c]))
-  const scored = new Map(
-    [...(report?.calibration.samples ?? []), ...(report?.heldout.samples ?? [])].map((s) => [
-      s.sample_id,
-      s,
-    ]),
-  )
-
-  const rows: AssetProvenance[] = []
-  for (const item of produced) {
-    const id = assetIdFromUrl(item.url)
-    if (!id) continue // not an asset URL; nothing can be said about it
-    const c = byId.get(id)
-    const s = scored.get(id)
-    rows.push({
-      asset_id: id,
-      image_url: item.url,
-      prompt: item.caption,
-      split: c?.split ?? null,
-      verdict: c?.verdict ?? null,
-      failure_vector: c?.failure_vector ?? "",
-      clip_score: s?.clip_score ?? null,
-      dino_score: s?.dino_score ?? null,
-      gate_passed: s?.gate_passed ?? null,
-      agrees: s?.agrees ?? null,
-    })
-  }
-  return rows
+/** Every asset with its scores, its human verdict, and the note that came with it. */
+export async function getAssetProvenance(): Promise<AssetProvenance[]> {
+  const data = await readEndpoint("/produced_provenance")
+  const rows = (Array.isArray(data[0]) ? data[0] : data) as AssetProvenance[]
+  return rows.filter((r) => r.image_url)
 }
 
 // --- calibration corpus (owner-only, dev build) -------------------------------------
@@ -500,6 +474,36 @@ export async function reject(args: RejectArgs): Promise<string> {
     args.note,
     getSessionId(),
     args.version,
+  ])
+  return String((result.data as unknown[])[0] ?? "")
+}
+
+export interface VerdictArgs {
+  assetId: string
+  verdict: "ACCEPT" | "REJECT"
+  failureVector?: string
+  note?: string
+  /** Were the scores hidden when this was decided? See below — do not pass true casually. */
+  scoresWereBlind: boolean
+}
+
+/** Record a human verdict on a generated asset.
+ *
+ *  🔴 `scoresWereBlind` describes what the visitor could actually see at the moment they
+ *  decided, and it is not a formality. A verdict given with `DINO 0.94` on screen is
+ *  anchored to the machine's opinion; a threshold later fitted to anchored labels is
+ *  circular and would look rigorous while meaning nothing. Only blind verdicts are eligible
+ *  as evidence for a future derivation, so this must report reality, never intent.
+ */
+export async function submitVerdict(args: VerdictArgs): Promise<string> {
+  const client = await getClient()
+  const result = await client.predict("/submit_verdict", [
+    args.assetId,
+    args.verdict,
+    args.failureVector ?? "",
+    args.note ?? "",
+    getSessionId(),
+    args.scoresWereBlind,
   ])
   return String((result.data as unknown[])[0] ?? "")
 }
