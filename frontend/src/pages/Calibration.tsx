@@ -1,8 +1,14 @@
-import { getCalibrationReport, type Rate, type SplitResult } from "@/lib/api"
+import {
+  getCalibrationCorpus,
+  getCalibrationReport,
+  type Rate,
+  type SplitResult,
+} from "@/lib/api"
 import { useAsync } from "@/lib/useAsync"
 import { ErrorNote } from "@/components/ErrorNote"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SeparationPlot } from "@/components/evaluation/SeparationPlot"
+import { CorpusGallery } from "@/components/evaluation/CorpusGallery"
 import { METRICS } from "@/lib/constants"
 
 /**
@@ -62,6 +68,9 @@ function ResultRow({
 
 export function Calibration() {
   const report = useAsync(getCalibrationReport)
+  // Fetched alongside the artifact, not derived from it: the corpus carries the recorded
+  // facts (image, prompt, tag) that the artifact deliberately omits.
+  const corpus = useAsync(getCalibrationCorpus)
 
   if (report.loading) return <Skeleton className="h-96 w-full" />
   if (report.error) return <ErrorNote error={report.error} />
@@ -140,6 +149,19 @@ export function Calibration() {
           )
         })}
       </div>
+
+      {/* Additive: the gallery is evidence for the plots above, not a replacement for them.
+          A failure to load it must not take the derivation numbers down with it. */}
+      {corpus.data && corpus.data.length > 0 && (
+        <CorpusGallery samples={corpus.data} report={r} />
+      )}
+      {corpus.error && (
+        <ErrorNote
+          error={corpus.error}
+          title="Couldn't load the corpus images"
+          hint="The derivation figures above are unaffected — they come from the frozen artifact."
+        />
+      )}
 
       <div className="space-y-3">
         <h3 className="text-base font-semibold">What happened on data it had never seen</h3>

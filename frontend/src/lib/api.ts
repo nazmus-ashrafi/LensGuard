@@ -311,6 +311,33 @@ export async function getCalibrationReport(): Promise<CalibrationReport | null> 
   return report && "thresholds" in report ? (report as CalibrationReport) : null
 }
 
+/** One labelled corpus sample: only facts that were RECORDED, never anything derived.
+ *
+ *  The gate outcome and whether it agreed with the human live in the frozen artifact and
+ *  are joined on `sample_id`. That split is deliberate — it is why the gallery could be
+ *  added without re-running the derivation. */
+export interface CorpusSample {
+  sample_id: string
+  mode: string
+  prompt: string
+  split: "CALIBRATION" | "HELDOUT"
+  verdict: "ACCEPT" | "REJECT"
+  /** Empty for an ACCEPT: an accepted failure is a contradiction the backend rejects. */
+  failure_vector: string
+  image_url: string
+}
+
+/** The labelled corpus, as browsable evidence behind the thresholds.
+ *
+ *  Public and read-only. Blindness protected the *labelling*, which is finished and frozen;
+ *  showing the corpus afterwards is how the threshold's provenance becomes checkable
+ *  instead of asserted. */
+export async function getCalibrationCorpus(): Promise<CorpusSample[]> {
+  const data = await readEndpoint("/calibration_corpus")
+  const rows = (Array.isArray(data[0]) ? data[0] : data) as CorpusSample[]
+  return rows.filter((r) => r.image_url)
+}
+
 // --- calibration corpus (owner-only, dev build) -------------------------------------
 // The corpus the gate's thresholds are derived from. These are operator endpoints, not
 // product ones, and the /calibrate route that uses them is stripped from the deployed
