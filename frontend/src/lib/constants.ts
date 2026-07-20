@@ -32,3 +32,37 @@ export const FAILURE_VECTORS: { value: string; label: string }[] = [
   { value: "PROMPT_DRIFT", label: "Prompt drift — it ignored what the prompt asked for" },
   { value: "TEXTURE_ARTIFACT", label: "Texture artifact — the surface looks artificial" },
 ]
+
+// Every metric states what it measures AND what it is blind to. A score shown without its
+// blind spot invites more trust than it has earned, which is the failure this product
+// exists to argue against. Mirrors app/evaluation/metrics.py.
+export const METRICS: {
+  key: "clip" | "dino" | "lpips"
+  label: string
+  measures: string
+  misses: string
+  gated: boolean
+}[] = [
+  {
+    key: "clip",
+    label: "CLIP",
+    measures: "Does the image match the prompt?",
+    misses: "Blind to identity — a beautiful photo of the wrong duck scores well here.",
+    gated: true,
+  },
+  {
+    key: "dino",
+    label: "DINO",
+    measures: "Is it still the same product?",
+    misses: "Blind to the prompt — the right duck in completely the wrong scene scores well here.",
+    gated: true,
+  },
+  {
+    key: "lpips",
+    label: "LPIPS",
+    measures: "How far is it from the source photo? (lower is closer)",
+    misses:
+      "Measures distance to a source image, which does not exist when generating from scratch — so it is reported, never gated.",
+    gated: false,
+  },
+]

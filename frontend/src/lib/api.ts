@@ -138,11 +138,16 @@ export interface GenerateStatus {
   message?: string
 }
 
+/** Measured scores for one asset. A metric absent from this map was NOT measured — which
+ *  is different from scoring zero, and stays different all the way to the screen. */
+export type Scores = Partial<Record<"clip" | "dino" | "lpips", number>>
+
 export interface GenerateResult {
   assetUrl: string | null
   comparisonUrl: string | null
   version: string
   assetId: string
+  scores: Scores
 }
 
 export interface GenerateArgs {
@@ -232,10 +237,81 @@ export async function generate(
   }
 
   onStatus?.({ stage: "complete" })
-  return { assetUrl, comparisonUrl, version, assetId: String(payload[3] ?? "") }
+  return {
+    assetUrl,
+    comparisonUrl,
+    version,
+    assetId: String(payload[3] ?? ""),
+    // Only finite numbers survive. A metric the backend could not measure arrives absent
+    // or null, and must stay absent — rendering it as 0 would claim we measured something
+    // terrible when in fact we measured nothing.
+    scores: Object.fromEntries(
+      Object.entries((payload[4] ?? {}) as Record<string, unknown>).filter(
+        ([, v]) => typeof v === "number" && Number.isFinite(v),
+      ),
+    ) as Scores,
+  }
 }
 
-// --- calibration (owner-only, dev build) -------------------------------------------
+// --- the calibration report (public) ------------------------------------------------
+// How the thresholds were derived, and why they are not enforced. Read from the frozen
+// artifact, never recomputed — a page that re-derives what it displays can drift from
+// what was actually shipped.
+
+/** A proportion with the uncertainty attached. At n=5 the interval is the honest part. */
+export interface Rate {
+  estimate: number | null
+  ci_low: number
+  ci_high: number
+  successes: number
+  n: number
+}
+
+export interface SplitResult {
+  n: number
+  agreement: Rate
+  sensitivity: Rate
+  specificity: Rate
+  youden_j: number | null
+  majority_baseline_agreement: number | null
+  false_accepts: string[]
+  false_rejects: string[]
+  samples: {
+    sample_id: string
+    mode: string
+    human: "ACCEPT" | "REJECT"
+    gate_passed: boolean
+    agrees: boolean
+    clip_score: number
+    dino_score: number
+    lpips_score: number | null
+  }[]
+}
+
+export interface CalibrationReport {
+  version: string
+  created_at: string
+  criterion: string
+  promoted: boolean
+  promotion_rule: string
+  decision: string
+  thresholds: Record<string, number>
+  gated_metrics: string[]
+  reported_metrics: string[]
+  lpips_note: string
+  calibration: SplitResult
+  heldout: SplitResult
+  limitations: string[]
+}
+
+/** The frozen artifact, or null if no derivation has been run. */
+export async function getCalibrationReport(): Promise<CalibrationReport | null> {
+  const data = await readEndpoint("/calibration_report")
+  const report = data[0] as CalibrationReport | Record<string, never> | null
+  return report && "thresholds" in report ? (report as CalibrationReport) : null
+}
+
+// --- calibration corpus (owner-only, dev build) -------------------------------------
 // The corpus the gate's thresholds are derived from. These are operator endpoints, not
 // product ones, and the /calibrate route that uses them is stripped from the deployed
 // bundle — unvetted labels would move the bar the whole product rests on.

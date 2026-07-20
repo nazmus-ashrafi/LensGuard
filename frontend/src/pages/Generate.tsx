@@ -1,5 +1,14 @@
 import { useEffect, useState } from "react"
-import { generate, reject, getDataset, QuotaError, type GenerateResult, type GenerateStatus } from "@/lib/api"
+import {
+  generate,
+  reject,
+  getDataset,
+  getCalibrationReport,
+  QuotaError,
+  type GenerateResult,
+  type GenerateStatus,
+} from "@/lib/api"
+import { ScoreHUD } from "@/components/evaluation/ScoreHUD"
 import { recordGeneration, recordMeasured } from "@/lib/quota"
 import { useAsync } from "@/lib/useAsync"
 import { QuotaMeter } from "@/components/QuotaMeter"
@@ -28,14 +37,17 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 
-const NO_GATE_NOTICE = `> ### ⚠️ Automated scoring is not live yet
+const UNGATED_NOTICE = `> ### Scores are measured. The gate is not enforced — on purpose.
 >
-> LensGuard's gate (CLIP · LPIPS · DINO) isn't built yet, so **no scores are shown here**. The thresholds it needs must be *derived* from a hand-labelled calibration split — never hand-picked — so showing numbers now would mean real metrics judged against an invented bar. That is the exact thing this product exists to argue against, so the gap is stated instead of filled.
+> Every image below is scored on CLIP and DINO, and each score is shown beside the threshold derived from **97 blind human labels**. But no PASS/FAIL verdict is claimed and **nothing is blocked**, because the gate failed its own held-out validation (Youden's J = **-0.052** — no better than chance on data it hadn't seen).
 >
-> **What you can judge today** is the comparison: the same prompt through the fine-tuned model and through the model that never saw this product.`
+> We did not re-tune the thresholds to fix that. Re-fitting after seeing the held-out result is precisely the self-deception a held-out split exists to prevent. A gate that cannot show it discriminates has not earned the right to decide anything — so it measures, shows its work, and withholds the verdict.`
 
 export function Generate() {
   const references = useAsync(getDataset)
+  // The thresholds a score is shown against, read from the frozen artifact rather than
+  // hard-coded here — one source of truth for what was actually derived.
+  const calibration = useAsync(getCalibrationReport)
 
   const [referenceUrl, setReferenceUrl] = useState<string | null>(null)
   const [prompt, setPrompt] = useState("a photo of sks toy on fresh snow")
@@ -103,7 +115,7 @@ export function Generate() {
   return (
     <section className="space-y-6">
       <Markdown className="rounded-md border border-border bg-muted/40 p-4 prose-headings:mt-0">
-        {NO_GATE_NOTICE}
+        {UNGATED_NOTICE}
       </Markdown>
 
       <div className="grid gap-8 lg:grid-cols-2">
@@ -277,6 +289,7 @@ export function Generate() {
                 The only difference between these two images is the fine-tune.
               </p>
               <p className="text-xs text-muted-foreground">Model version used: {result.version || "—"}</p>
+              <ScoreHUD scores={result.scores} report={calibration.data ?? null} />
             </>
           )}
         </div>
