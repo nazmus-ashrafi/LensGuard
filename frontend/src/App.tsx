@@ -4,6 +4,7 @@ import { Model } from "@/pages/Model"
 import { Dataset } from "@/pages/Dataset"
 import { Generate } from "@/pages/Generate"
 import { Failures } from "@/pages/Failures"
+import { Calibration } from "@/pages/Calibration"
 import { Calibrate } from "@/pages/Calibrate"
 
 export default function App() {
@@ -14,6 +15,7 @@ export default function App() {
           <Route index element={<Model />} />
           <Route path="dataset" element={<Dataset />} />
           <Route path="generate" element={<Generate />} />
+          <Route path="calibration" element={<Calibration />} />
           <Route path="failures" element={<Failures />} />
 
           {/* Owner-only. `import.meta.env.DEV` is replaced with a literal at build time and

@@ -5,6 +5,7 @@ const LINKS = [
   { to: "/", label: "The model", end: true },
   { to: "/dataset", label: "Dataset", end: false },
   { to: "/generate", label: "Generate", end: false },
+  { to: "/calibration", label: "Calibration", end: false },
   { to: "/failures", label: "Failure pool", end: false },
 ]
 
