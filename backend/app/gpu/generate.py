@@ -44,9 +44,12 @@ import uuid
 import spaces
 from safetensors.torch import load as load_safetensors
 
+from PIL import Image
+
 from app.config import settings
-from app.data import adapters, assets
+from app.data import adapters, assets, dataset
 from app.data.session import normalize_session_id
+from app.evaluation import metrics
 from app.pipeline import infer, models
 from app.storage.gcs import GCSClient
 
@@ -63,6 +66,20 @@ models.apply_lora(_BUNDLE.unet, settings.lora_rank)
 infer._pipeline(_BUNDLE, lcm=False)
 
 PRODUCT_ADAPTER = "default"  # the name unet.add_adapter() gives our LoRA
+
+# The DINO anchor: one canonical photograph of what the product actually looks like, so
+# "is this still our duck?" can be asked of every generation including from-scratch ones.
+# Fetched at import for the same reason the weights are — a borrow's seconds are the
+# visitor's quota, and they should not be spent re-downloading a fixed 100KB file.
+_MANIFEST = dataset.get_manifest()
+_SUBJECT_REFERENCE = Image.open(
+    io.BytesIO(GCSClient().download_bytes(
+        _MANIFEST["subjects"][_MANIFEST["baseline_subject"]]["image_blobs"][0]
+    ))
+).convert("RGB")
+
+# Same reasoning as the weights above: warmed here so no borrow pays to load them.
+metrics.warm()
 
 EDIT_MODE = "Edit the reference photo"
 SCRATCH_MODE = "Generate from scratch"
@@ -108,6 +125,9 @@ def get_generate_duration(
     estimate = (
         settings.gpu_generate_base_sec
         + 2 * settings.generate_steps * settings.gpu_generate_sec_per_step
+        # Box 5 added scoring to the borrow. Reserving for render alone would let the call
+        # outlive its reservation, and ZeroGPU kills a call that does.
+        + settings.gpu_score_sec
     )
     return min(settings.gpu_generate_duration_sec, math.ceil(estimate))
 
@@ -166,19 +186,38 @@ def generate(prompt: str, reference_image, mode: str = EDIT_MODE,
         _BUNDLE.unet.enable_adapters()
     t_render = time.perf_counter()
 
-    # 3. Persist the asset only. The comparison is a demonstration artifact: uploading
+    # 3. Measure the asset. Still inside the borrow: the eval models are tiny (~0.09GB,
+    #    ~0.2s) and the alternative is a second GPU trip, which costs a queue wait and an
+    #    allocation to save almost nothing.
+    #
+    #    CLIP and DINO only. LPIPS needs torchvision, which is NOT installed on the Space
+    #    (see metrics.py) — and it is not gated anyway, so the choice is between adding a
+    #    heavy dependency for a number that decides nothing, or leaving it NULL here and
+    #    measuring it offline where torchvision exists. NULL means "not measured".
+    scores = {
+        "clip": metrics.clip_score(asset_image, prompt),
+        "dino": metrics.dino_score(asset_image, _SUBJECT_REFERENCE),
+    }
+    t_score = time.perf_counter()
+
+    # 4. Persist the asset only. The comparison is a demonstration artifact: uploading
     #    or scoring it would put the product's name on an image it never claimed to make.
     asset_id = str(uuid.uuid4())
     buffer = io.BytesIO()
     asset_image.save(buffer, format="PNG")
     image_uri = _upload_asset(asset_id, buffer.getvalue())
 
-    # Scores stay None — the gate is Box 5. NULL means "not measured"; a 0.0 would be a
-    # claim that the image is terrible. Absent is not the same as bad.
+    # 🔴 `gate_passed` stays NULL, deliberately, and this is the product decision of Box 5.
     #
-    # The same rule decides the next two: generating from scratch has no reference and no
-    # denoise strength, so both are NULL. Recording 0.75 there would describe an edit that
-    # never happened, in the table that is the record of what we made.
+    # The thresholds are derived and real, but the gate FAILED its held-out validation
+    # (Youden's J = -0.052 — see config.py), so no verdict is claimed. NULL here means
+    # "nobody decided", which is the truth. Writing False would record a rejection we
+    # cannot defend; writing True would record a pass that means nothing. The scores are
+    # measured and shown; the judgement is withheld until a derivation validates.
+    #
+    # The same "absent is not zero" rule decides the next two: generating from scratch has
+    # no reference and no denoise strength, so both are NULL. Recording 0.75 there would
+    # describe an edit that never happened, in the table that is the record of what we made.
     edited = mode != SCRATCH_MODE
     assets.write_asset(
         asset_id=asset_id,
@@ -188,6 +227,11 @@ def generate(prompt: str, reference_image, mode: str = EDIT_MODE,
         reference_image=(getattr(reference_image, "filename", "") or "") if edited else None,
         denoise_strength=settings.denoise_strength if edited else None,
         image_uri=image_uri,
+        clip_score=scores["clip"],
+        dino_score=scores["dino"],
+        # gate_passed is left at its default of None. Not passed at all, rather than
+        # passed as None behind a flag — so that enforcing the gate later requires writing
+        # the decision here on purpose, not flipping a boolean somewhere else.
     )
 
     # Calibration signal for the dynamic reservation: is `duration` safely above real work?
@@ -199,13 +243,14 @@ def generate(prompt: str, reference_image, mode: str = EDIT_MODE,
     # cannot be swallowed. The surrounding app logs normally.
     t_io = time.perf_counter()
     print(
-        f"generate timing: render={t_render - t_start:.1f}s io={t_io - t_render:.1f}s "
+        f"generate timing: render={t_render - t_start:.1f}s "
+        f"score={t_score - t_render:.1f}s io={t_io - t_score:.1f}s "
         f"total={t_io - t_start:.1f}s "
         f"(reserved={get_generate_duration(prompt, reference_image, mode, owner_session_id, seed)}s, "
         f"mode={mode})",
         flush=True,
     )
-    return asset_image, comparison_image, version, asset_id
+    return asset_image, comparison_image, version, asset_id, scores
 
 
 def _upload_asset(asset_id: str, png: bytes) -> str:

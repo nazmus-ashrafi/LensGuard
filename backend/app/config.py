@@ -74,6 +74,9 @@ class Settings(BaseSettings):
     # We keep a ~3.5x margin over that, because undershooting is the one dangerous direction:
     # ZeroGPU kills a call that outlives its reservation.
     gpu_generate_base_sec: int = 6         # measured I/O 1.1s + adapter fetch + allocation variance
+    # CLIP + DINO over one image, with both models already warm (see metrics.warm()). Two
+    # small forward passes; the generous figure covers a cold cache line, not the models.
+    gpu_score_sec: float = 1.5
     gpu_generate_sec_per_step: float = 0.15  # measured 0.055, ~2.7x margin
     gpu_generate_duration_sec: int = 30    # hard ceiling the dynamic estimate is clamped to
 
@@ -83,12 +86,37 @@ class Settings(BaseSettings):
     dino_model: str = "facebook/dino-vits16"           # subject identity vs the reference
     lpips_net: str = "alex"                            # perceptual distance backbone
 
-    # NOTE: clip/lpips/dino_threshold are deliberately ABSENT until they are DERIVED.
-    # They come from a blind hand-labelled calibration split (PRD §5.2.1), never chosen.
-    # The values in .env.example are placeholders; declaring them here would put a
-    # fictional bar one line away from being shipped as a measurement. `evaluation/gate.py`
-    # therefore takes thresholds as an ARGUMENT — it is pure and fully testable without
-    # any threshold existing yet.
+    # --- Derived thresholds. NOT chosen — fitted to 97 blind human labels by maximising
+    # Youden's J on a calibration split frozen before any labelling.
+    # Provenance: gs://<bucket>/calibration/v1/thresholds.json (n=69 calibration,
+    # 11 accept / 58 reject). Do not edit these by hand; re-run scripts/derive_thresholds.py.
+    clip_threshold: float = 0.1813
+    dino_threshold: float = 0.7158
+
+    # 🔴 The gate is DERIVED but NOT ENFORCED, and that is the finding, not an oversight.
+    #
+    # Held-out Youden's J came out at **-0.052** (sensitivity 60% + specificity 34.8% - 1)
+    # against a majority-class baseline of 82.1% agreement. A J at or below zero means the
+    # rule does not discriminate on unseen data. So the scores are computed and shown next
+    # to these thresholds, and no PASS/FAIL verdict is claimed and nothing is blocked.
+    #
+    # The thresholds were NOT re-tuned to rescue that number: re-fitting after seeing the
+    # held-out split is the exact self-deception the split exists to prevent. Enforcing a
+    # gate that failed its own validation would be statistical theatre — a verdict wearing
+    # authority it has not earned — and this product is a claim about measurement.
+    #
+    # Flipping this to True requires a NEW derivation (v2) that validates, not an edit here.
+    gate_enforced: bool = False
+
+    # Owner-only. The blind-labelling endpoints WRITE to the corpus the thresholds are
+    # derived from, so they are registered only where the owner runs the app — never on the
+    # public Space, where anyone could inject labels into the evidence a future v2 would be
+    # fitted to. Read-only provenance (`calibration_report`, `calibration_corpus`) is
+    # unaffected and always public: that is the point of the calibration tab.
+    #
+    # A deliberate kill switch, which AGENTS.md permits, and not a speculative flag: it is
+    # the deployment boundary for the one surface that can corrupt the evidence.
+    calibration_labelling_enabled: bool = False
 
     # --- Weights & Biases (Box 3). Optional: if the key is unset, tracking is a
     # no-op. Tracking failures are logged and swallowed — never fatal to a run. ---
