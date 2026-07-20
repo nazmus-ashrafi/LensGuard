@@ -10,7 +10,9 @@ dependencies = [
     # Model stack. The pipeline is the product; these are not optional.
     "torch>=2.8.0",
     "diffusers>=0.31.0",
-    "transformers>=4.46.0",
+    # >=5: evaluation/metrics.py passes backend="pil" to the image processors, which
+    # only exists in v5. Without it transformers reaches for torchvision.
+    "transformers>=5.0.0",
     "peft>=0.13.0",           # LoRA adapters on the U-Net
     "safetensors>=0.4.5",
     "accelerate>=1.0.0",      # diffusers requires it for model loading
@@ -49,3 +51,9 @@ add-bounds = "exact"
 
 [tool.ruff]
 line-length = 100
+
+[tool.pytest.ini_options]
+# `pytest -m "not integration"` is the fast suite: no network, no GCP, no model download.
+markers = [
+    "integration: needs the network (hub downloads) or a cloud service",
+]

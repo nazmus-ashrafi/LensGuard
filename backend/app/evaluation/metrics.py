@@ -17,6 +17,20 @@ cost of scoring a 100-image corpus. Inside a `@spaces.GPU` borrow the caller sho
 ⚠️ **`lpips` is imported inside its function, never at module scope.** It depends on
 torchvision, which is NOT installed on the Space. A top-level import would make this module
 unimportable there and take the whole app down with it.
+
+⚠️ **Both processors pin `backend="pil"`, and that is load-bearing twice over.**
+
+*It keeps the app alive.* transformers picks a torchvision-backed image processor by
+default, so `AutoImageProcessor.from_pretrained(...)` raised ImportError on the Space and
+— because these are warmed at import — took the whole app down on deploy. Measured, not
+guessed: that is exactly how it failed.
+
+*It keeps the numbers comparable.* Without the pin, the same image is preprocessed by
+torchvision locally (where it is installed) and by PIL on the Space — two resize paths, two
+slightly different scores, one shared set of thresholds. Measured delta is tiny (DINO 7e-6,
+CLIP 1.3e-5, far below any distance that matters here), which is why the frozen corpus did
+not need rescoring. But "tiny today" is not a property to leave to chance in the one module
+whose entire job is producing comparable numbers.
 """
 
 from __future__ import annotations
@@ -48,18 +62,47 @@ def _load_clip():
 
         log.info("loading CLIP: %s", settings.clip_model)
         model = CLIPModel.from_pretrained(settings.clip_model).to(_device()).eval()
-        _clip = (model, CLIPProcessor.from_pretrained(settings.clip_model))
+        _clip = (model, CLIPProcessor.from_pretrained(settings.clip_model, backend="pil"))
     return _clip
+
+
+# DINO ViT-S/16's preprocessing, read from its own preprocessor_config.json rather than
+# assumed: resize to 224x224 bilinear, scale to [0,1], normalise by ImageNet statistics.
+# There is no crop step for this checkpoint.
+_DINO_SIZE = 224
+_IMAGENET_MEAN = (0.485, 0.456, 0.406)
+_IMAGENET_STD = (0.229, 0.224, 0.225)
+
+
+def _to_dino_tensor(image: Image.Image) -> torch.Tensor:
+    """PIL -> (1,3,224,224), normalised exactly as `AutoImageProcessor` would.
+
+    Hand-rolled for the same reason `_to_lpips_tensor` is: **transformers' image processors
+    are gated behind torchvision, which is not installed on the Space.** `AutoImageProcessor`
+    there is a stub that raises on any attribute access — before it ever reads a `backend=`
+    argument — so the class cannot be talked out of it. Since these models warm at import,
+    that ImportError took the entire app down on deploy. Twice.
+
+    This is preprocessing, not a metric: the measurement is still DINO's, and
+    `test_metrics.py` pins this to the real processor's output so it cannot silently drift.
+    """
+    array = np.asarray(
+        image.convert("RGB").resize((_DINO_SIZE, _DINO_SIZE), Image.BILINEAR),
+        dtype=np.float32,
+    ) / 255.0
+    tensor = torch.from_numpy(array).permute(2, 0, 1).unsqueeze(0)
+    mean = torch.tensor(_IMAGENET_MEAN).view(1, 3, 1, 1)
+    std = torch.tensor(_IMAGENET_STD).view(1, 3, 1, 1)
+    return ((tensor - mean) / std).to(_device())
 
 
 def _load_dino():
     global _dino
     if _dino is None:
-        from transformers import AutoImageProcessor, AutoModel
+        from transformers import AutoModel
 
         log.info("loading DINO: %s", settings.dino_model)
-        model = AutoModel.from_pretrained(settings.dino_model).to(_device()).eval()
-        _dino = (model, AutoImageProcessor.from_pretrained(settings.dino_model))
+        _dino = AutoModel.from_pretrained(settings.dino_model).to(_device()).eval()
     return _dino
 
 
@@ -73,8 +116,27 @@ def _load_lpips():
     return _lpips
 
 
+def warm() -> None:
+    """Load the gated metrics' models now, so a GPU borrow never pays for it.
+
+    For the request path (`gpu/generate.py`), which imports this at startup. The models are
+    ~0.09GB together, and the scarce resource on ZeroGPU is the visitor's daily *seconds* —
+    reloading a cached checkpoint inside every borrow would spend their quota on a file
+    read, which is the same reason the 4GB base model loads at import.
+
+    LPIPS is deliberately not warmed: it needs torchvision, absent on the Space, and it
+    gates nothing.
+    """
+    _load_clip()
+    _load_dino()
+
+
 def release() -> None:
-    """Drop the cached models. Call after scoring inside a GPU borrow."""
+    """Drop the cached models.
+
+    For batch work that scores and then moves on — `scripts/build_calibration_corpus.py`.
+    **Not** for the request path: see `warm()`.
+    """
     global _clip, _dino, _lpips
     _clip = _dino = _lpips = None
     gc.collect()
@@ -110,9 +172,8 @@ def dino_score(image: Image.Image, reference: Image.Image) -> float:
     makes this survive a scene change — the whole point of the product. Blind to the
     prompt: our duck in the wrong scene still scores highly. CLIP is what catches that.
     """
-    model, processor = _load_dino()
-    inputs = processor(images=[image, reference], return_tensors="pt")
-    inputs = {k: v.to(_device()) for k, v in inputs.items()}
+    model = _load_dino()
+    inputs = {"pixel_values": torch.cat([_to_dino_tensor(image), _to_dino_tensor(reference)])}
 
     # ⚠️ CLS token from last_hidden_state — NOT pooler_output. Loading this checkpoint warns
     # "those params were newly initialized because missing from the checkpoint": the pooler
