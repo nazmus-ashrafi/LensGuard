@@ -91,11 +91,18 @@ def list_assets_with_verdicts(limit: int = 200) -> list[dict]:
     stop making. `score_source` says which path a number came from rather than blending them
     silently.
 
-    **`mode` is derived, not stored.** `assets` records `reference_image` and
-    `denoise_strength`, set for an edit and NULL for a from-scratch generation, so the mode is
-    recoverable. **`seed` genuinely is not recorded anywhere**, so it is not returned; adding
-    it would mean writing a new column from inside the GPU borrow and every historical row
-    would still be NULL.
+    **`mode` is derived from `denoise_strength`, and that choice is load-bearing.** An edit
+    records the strength it ran at; a from-scratch run records NULL. `reference_image` looks
+    like the more obvious signal and is a trap: it stores an **empty string** for every edit,
+    because `gpu/generate.py` reads `.filename` off the uploaded PIL image and a file arriving
+    over the Gradio API has none. Testing it for non-emptiness labelled every edit as scratch.
+
+    ⚠️ **Which reference photo an edit was made from has never been recorded** — that empty
+    string is the only trace. Recovering it means passing the blob path through `generate`,
+    which touches the GPU borrow, and historical rows are unrecoverable either way.
+
+    **`seed` is not recorded anywhere either**, so it is not returned; adding it would mean
+    writing a new column from inside the borrow and every historical row would still be NULL.
     """
     from app.data.verdicts import LATEST_VERDICT_SQL
 
@@ -109,8 +116,12 @@ def list_assets_with_verdicts(limit: int = 200) -> list[dict]:
         f"            WHEN c.clip_score IS NOT NULL THEN 'calibration_corpus' "
         f"            ELSE NULL END AS score_source, "
         f"       c.split AS calibration_split, "
-        f"       CASE WHEN a.reference_image IS NOT NULL AND a.reference_image != '' "
-        f"            THEN 'edit' ELSE 'scratch' END AS mode, "
+        # denoise_strength, NOT reference_image. An edit records the strength it ran at and
+        # a from-scratch run records NULL, so this is the one field that actually separates
+        # them. reference_image looks like the obvious signal and is not: it stores an EMPTY
+        # STRING for every edit (see below), so testing it for non-emptiness labelled every
+        # edit as scratch.
+        f"       CASE WHEN a.denoise_strength IS NOT NULL THEN 'edit' ELSE 'scratch' END AS mode, "
         f"       v.verdict, v.failure_vector, v.note, v.scores_were_blind, "
         f"       v.created_at AS judged_at, "
         f"       l.verdict AS calibration_verdict, "
