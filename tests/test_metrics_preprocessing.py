@@ -17,13 +17,20 @@ So this file is the tripwire. The equality test is the load-bearing one.
 
 from __future__ import annotations
 
-import numpy as np
 import pytest
-import torch
-from PIL import Image
 
-from lensguard.config import settings
-from lensguard.candidates import metrics
+# The fast suite must stay green with no optional extras installed (AGENTS.md), and
+# everything below needs torch. Skipping is the honest outcome: the tripwire cannot
+# check preprocessing that is not installed, and pretending otherwise would report a
+# pass for a check that never ran.
+pytest.importorskip("torch", reason="needs the [metrics] extra: pip install lensguard[metrics]")
+
+import numpy as np  # noqa: E402  — must follow the importorskip above
+import torch  # noqa: E402
+from PIL import Image  # noqa: E402
+
+from lensguard.config import settings  # noqa: E402
+from lensguard.candidates import metrics  # noqa: E402
 
 
 def _fixture_image(width: int = 320, height: int = 200) -> Image.Image:

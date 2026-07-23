@@ -6,16 +6,43 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
+# The base install must give a stranger a working tool in under a minute: the server,
+# the Studio, the ledger, threshold derivation, the gate, `lensguard demo`, and the
+# Ollama judge. Nothing here is heavy, and nothing here is a model.
+#
+# `torch` is deliberately NOT a core dependency. Settled 2026-07-23 after surveying
+# four comparable projects — transformers (~150k*), label-studio (~20k*), deepeval and
+# promptfoo — none of which ship their heavy dependency as a hard requirement.
+# transformers is the clinching case: scoring is *more* central to it than to us, and it
+# still uses extras["torch"]. The criterion is cost x probability, not centrality.
 dependencies = [
-    # Model stack. Split into the [metrics] extra in the next commit.
+    "fastapi>=0.115.0",           # the local server: Studio + JSON API, one process
+    "uvicorn>=0.32.0",            # the ASGI server fastapi is designed against
+    "typer>=0.15.0",              # the CLI; transformers and deepeval both hard-dep it
+    "pyyaml>=6.0.2",              # lensguard.yaml, which the human authors by hand
+    "pydantic-settings>=2.6.0",   # the single settings source of truth
+]
+
+[project.optional-dependencies]
+# Scoring images. ~2 GB on a cold machine, which is the entire reason it is opt-in:
+# `lensguard demo` ships pre-computed scores and needs none of it, so the ten seconds
+# that earn the install stay ten seconds.
+metrics = [
     "torch>=2.8.0",
     # >=5: candidates/metrics.py passes backend="pil" to the image processors, which
     # only exists in v5. Without it transformers reaches for torchvision.
     "transformers>=5.0.0",
+    "numpy>=2.0.0",
     "pillow>=11.0.0",
     "lpips>=0.1.4",               # perceptual distance (AlexNet backbone)
-    "pydantic-settings>=2.6.0",   # the single settings source of truth
 ]
+# The OpenAI judge. An extra rather than a base dependency even though promptfoo,
+# deepeval and label-studio all hard-dep this SDK: their common path is an API
+# provider, ours is metrics-first with Ollama recommended, so it is genuinely
+# long-tail here. The Ollama judge needs no dependency at all — it is an HTTP POST
+# to localhost:11434 against urllib.request.
+openai = ["openai>=1.60.0"]
+all = ["lensguard[metrics,openai]"]
 
 [dependency-groups]
 dev = [
