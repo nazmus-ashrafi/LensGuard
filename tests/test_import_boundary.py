@@ -54,7 +54,13 @@ RETIRED = {
 
 # Tier 0: consumed by both cli/ and server/, owned by neither. Keeping these importable
 # with zero dependencies is what lets `lensguard demo` run derivation without a model.
+#
+# candidates/availability.py is listed individually rather than by directory: its whole job
+# is answering "is the metrics extra installed?" before anything imports it, so importing a
+# heavy dependency there would defeat the module's purpose. The rest of candidates/ is
+# exempt by design — metrics.py imports torch at module scope and should.
 STDLIB_ONLY_DIRS = ("core", "ledger")
+STDLIB_ONLY_FILES = ("candidates/availability.py",)
 
 # Tier 1: base-install dependencies are fine; extras must be reached from inside a function.
 NO_EXTRAS_AT_MODULE_SCOPE_DIRS = ("server", "cli")
@@ -107,10 +113,12 @@ def _third_party(names: set[str]) -> set[str]:
     }
 
 
-def _sources(*dirs: str) -> list[Path]:
+def _sources(*targets: str) -> list[Path]:
+    """Every .py under each named directory, plus any named file."""
     out: list[Path] = []
-    for d in dirs:
-        out.extend(sorted((PACKAGE / d).rglob("*.py")))
+    for target in targets:
+        path = PACKAGE / target
+        out.extend([path] if path.is_file() else sorted(path.rglob("*.py")))
     return out
 
 
@@ -121,14 +129,17 @@ def _parse(path: Path) -> ast.Module:
 class TestTheLayering:
     """The guard itself, run over the real package."""
 
-    @pytest.mark.parametrize("path", _sources(*STDLIB_ONLY_DIRS), ids=lambda p: p.name)
+    @pytest.mark.parametrize(
+        "path", _sources(*STDLIB_ONLY_DIRS, *STDLIB_ONLY_FILES), ids=lambda p: p.name
+    )
     def test_tier_zero_is_stdlib_only(self, path: Path):
         bad = _third_party(_all_imports(_parse(path)))
         assert not bad, (
             f"{path.relative_to(PACKAGE.parent)} imports {sorted(bad)}. "
-            f"{'/, '.join(STDLIB_ONLY_DIRS)}/ must import nothing but the standard library "
-            "and lensguard itself — that is what lets derivation and the gate run on a base "
-            "install with no model framework present."
+            f"{', '.join(d + '/' for d in STDLIB_ONLY_DIRS)} and "
+            f"{', '.join(STDLIB_ONLY_FILES)} must import nothing but the standard library "
+            "and lensguard itself — that is what lets derivation, the gate and the "
+            "availability check run on a base install with no model framework present."
         )
 
     @pytest.mark.parametrize(
