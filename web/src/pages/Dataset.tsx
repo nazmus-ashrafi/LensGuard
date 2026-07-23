@@ -3,6 +3,7 @@ import { getProject, getSamples, type CorpusSample } from "@/lib/api"
 import { useAsync } from "@/lib/useAsync"
 import { FAILURE_VECTORS } from "@/lib/constants"
 import { Thumb } from "@/components/Thumb"
+import { NoteEditor } from "@/components/NoteEditor"
 import { ErrorNote } from "@/components/ErrorNote"
 import { PaginationControls } from "@/components/PaginationControls"
 import { Button } from "@/components/ui/button"
@@ -38,6 +39,9 @@ export function Dataset() {
   const project = useAsync(getProject)
   const [filter, setFilter] = useState<Filter>("all")
   const [page, setPage] = useState(0)
+  // Notes edited on this screen, laid over the fetched rows. Re-fetching the whole corpus
+  // to reflect one comment would reset the reader's scroll position and page.
+  const [edited, setEdited] = useState<Record<string, string | null>>({})
 
   const candidates = project.data?.candidates ?? []
 
@@ -93,6 +97,7 @@ export function Dataset() {
               <TableHead>Prompt</TableHead>
               <TableHead className="w-28">Split</TableHead>
               <TableHead className="w-32">Human</TableHead>
+              <TableHead className="w-64">Comment</TableHead>
               {candidates.map((c) => (
                 <TableHead key={c} className="w-24 text-right font-mono text-xs">
                   {c}
@@ -102,7 +107,13 @@ export function Dataset() {
           </TableHeader>
           <TableBody>
             {visible.map((s) => (
-              <Row key={s.sample_id} sample={s} candidates={candidates} />
+              <Row
+                key={s.sample_id}
+                sample={s}
+                candidates={candidates}
+                note={s.sample_id in edited ? edited[s.sample_id] : s.note}
+                onNote={(note) => setEdited((e) => ({ ...e, [s.sample_id]: note }))}
+              />
             ))}
           </TableBody>
         </Table>
@@ -113,7 +124,17 @@ export function Dataset() {
   )
 }
 
-function Row({ sample, candidates }: { sample: CorpusSample; candidates: string[] }) {
+function Row({
+  sample,
+  candidates,
+  note,
+  onNote,
+}: {
+  sample: CorpusSample
+  candidates: string[]
+  note: string | null
+  onNote: (note: string | null) => void
+}) {
   return (
     <TableRow>
       <TableCell>
@@ -121,11 +142,6 @@ function Row({ sample, candidates }: { sample: CorpusSample; candidates: string[
       </TableCell>
       <TableCell className="max-w-[22rem]">
         <div className="truncate text-sm">{sample.prompt || <Absent />}</div>
-        {sample.note && (
-          <div className="mt-0.5 truncate text-xs italic text-muted-foreground">
-            “{sample.note}”
-          </div>
-        )}
       </TableCell>
       <TableCell className="text-xs text-muted-foreground">
         {sample.split === "heldout" ? "held-out" : "calibration"}
@@ -144,6 +160,13 @@ function Row({ sample, candidates }: { sample: CorpusSample; candidates: string[
               </div>
             )}
           </div>
+        )}
+      </TableCell>
+      <TableCell className="align-top">
+        {sample.verdict === null ? (
+          <Absent what="judge it first" />
+        ) : (
+          <NoteEditor sampleId={sample.sample_id} note={note} onSaved={onNote} />
         )}
       </TableCell>
       {candidates.map((c) => (

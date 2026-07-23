@@ -182,3 +182,75 @@ class TestDeepLinks:
 
     def test_the_api_is_not_swallowed_by_the_fallback(self, studio):
         assert studio.get("/api/project").json()["name"] == "demo"
+
+
+class TestNotes:
+    """Human comments — written later, on a screen where scores are plainly visible.
+
+    The delicate part is that annotating must not corrupt the blindness record. The verdict
+    was made blind; the note was not; conflating them would put a "these numbers cannot be
+    trusted" banner on a perfectly sound report.
+    """
+
+    def test_a_note_is_stored_and_read_back(self, client):
+        client.post("/api/samples/s0/note", json={"note": "No clouds, but identity holds."})
+        row = next(s for s in client.get("/api/samples").json() if s["sample_id"] == "s0")
+        assert row["note"] == "No clouds, but identity holds."
+
+    def test_annotating_does_not_change_the_verdict(self, client):
+        before = next(s for s in client.get("/api/samples").json() if s["sample_id"] == "s0")
+        client.post("/api/samples/s0/note", json={"note": "a comment"})
+        after = next(s for s in client.get("/api/samples").json() if s["sample_id"] == "s0")
+        assert after["verdict"] == before["verdict"]
+
+    def test_annotating_preserves_the_blindness_record(self, client, project):
+        client.post("/api/samples/s0/note", json={"note": "written while looking at scores"})
+        assert client.get("/api/project").json()["all_labels_blind"] is True, (
+            "a note added later must not flip the blindness flag — the verdict was still "
+            "made blind, and the report would wrongly declare itself circular"
+        )
+
+    def test_the_earlier_note_stays_in_the_history(self, client, project):
+        client.post("/api/samples/s0/note", json={"note": "first"})
+        client.post("/api/samples/s0/note", json={"note": "second"})
+        with db.open_ledger(project / db.DB_FILENAME) as conn:
+            notes = [
+                r["note"]
+                for r in conn.execute(
+                    "SELECT note FROM labels WHERE sample_id='s0' ORDER BY label_id"
+                )
+            ]
+        assert notes[-2:] == ["first", "second"], "labels are append-only; nothing is edited"
+
+    def test_an_empty_note_clears_it(self, client):
+        client.post("/api/samples/s0/note", json={"note": "temporary"})
+        client.post("/api/samples/s0/note", json={"note": "   "})
+        row = next(s for s in client.get("/api/samples").json() if s["sample_id"] == "s0")
+        assert row["note"] is None
+
+    def test_annotating_does_not_invalidate_a_cached_bakeoff(self, client, project):
+        """A comment changes what a human said *about* an image, not what they decided.
+
+        If it invalidated the cache, the next bake-off would re-read the held-out split and
+        record a contamination event for an act that changed no input at all.
+        """
+        client.post("/api/samples/s0/note", json={"note": "a thought"})
+        with db.open_ledger(project / db.DB_FILENAME) as conn:
+            _, cached = bakeoff.run(conn, project / "lensguard.json")
+            assert cached is True
+            assert len(store.holdout_queries(conn)) == 1
+
+    def test_annotating_an_unjudged_sample_says_why(self, tmp_path):
+        with db.open_ledger(tmp_path / db.DB_FILENAME) as conn:
+            store.set_project(conn, "x")
+            store.add_sample(conn, "u1", "calibration", "images/u1.png")
+            conn.commit()
+        response = TestClient(create_app(tmp_path)).post(
+            "/api/samples/u1/note", json={"note": "hi"}
+        )
+        assert response.status_code == 404
+        assert "no verdict yet" in response.json()["detail"]
+
+    def test_an_absurdly_long_note_is_refused(self, client):
+        response = client.post("/api/samples/s0/note", json={"note": "x" * 5000})
+        assert response.status_code == 422

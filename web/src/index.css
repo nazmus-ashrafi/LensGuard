@@ -78,8 +78,11 @@
   --muted-foreground: oklch(0.7122 0 0);
   --accent: oklch(0.3132 0 0);
   --accent-foreground: oklch(0.9851 0 0);
-  --destructive: oklch(0.3123 0.0852 29.7877);
-  --destructive-foreground: oklch(0.9368 0.0045 34.3092);
+  /* Dark-mode red was oklch(0.3123 ...) — lightness 0.31 against a 0.18 background,
+     which is under 2:1 and effectively unreadable. Raised to a genuinely legible red, and
+     the foreground flipped dark so a solid `bg-destructive` button still has contrast. */
+  --destructive: oklch(0.7047 0.1806 24.5);
+  --destructive-foreground: oklch(0.2 0.02 25);
   --border: oklch(0.2809 0 0);
   --input: oklch(0.2603 0 0);
   --ring: oklch(0.8003 0.1821 151.7110);

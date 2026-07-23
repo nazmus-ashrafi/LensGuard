@@ -49,6 +49,13 @@ function Verdict({ entry }: { entry: LeaderboardEntry }) {
   if (!entry.applicable) {
     return <span className="text-xs text-muted-foreground">{entry.skipped_reason}</span>
   }
+  if (entry.composite) {
+    return (
+      <span className="text-xs text-muted-foreground">
+        {entry.heldout.beats_chance ? "beats chance · " : ""}measured, not fitted
+      </span>
+    )
+  }
   if (entry.heldout.beats_chance) {
     return <span className="text-sm font-medium text-emerald-600 dark:text-emerald-400">beats chance</span>
   }
@@ -81,7 +88,8 @@ export function Report() {
   if (!report.data) return null
 
   const r = report.data
-  const usable = r.leaderboard.filter((e) => e.applicable)
+  const usable = r.leaderboard.filter((e) => e.applicable && !e.composite)
+  const combined = r.leaderboard.find((e) => e.composite && e.applicable)
 
   return (
     <section className="space-y-8">
@@ -126,10 +134,20 @@ export function Report() {
           </thead>
           <tbody>
             {r.leaderboard.map((e) => (
-              <tr key={e.candidate} className="border-t border-border align-top">
+              <tr
+                key={e.candidate}
+                className={`border-t border-border align-top ${
+                  e.composite ? "bg-muted/40" : ""
+                }`}
+              >
                 <td className="py-3 pr-4">
                   <span className="font-mono text-sm font-semibold">{e.candidate}</span>
-                  {e.applicable && e.threshold !== null && (
+                  {e.composite && (
+                    <div className="text-xs text-muted-foreground">
+                      {e.components.join(" AND ")}
+                    </div>
+                  )}
+                  {e.applicable && !e.composite && e.threshold !== null && (
                     <div className="text-xs text-muted-foreground">
                       threshold {e.threshold.toFixed(4)}
                     </div>
@@ -157,6 +175,22 @@ export function Report() {
           </tbody>
         </table>
       </div>
+
+      {r.leaderboard.some((e) => e.composite) && (
+        <div className="rounded-md border border-border bg-muted/30 p-4 text-sm">
+          <span className="font-semibold">About “all of them”.</span> That row is the rule a
+          pipeline would actually deploy — an image passes only if{" "}
+          <span className="font-medium">every</span> candidate passes. It is{" "}
+          <span className="font-medium">measured, not fitted</span>: each threshold was
+          chosen to maximise its own candidate's J, and the conjunction of individually
+          optimal thresholds is generally not the best conjunction. Fitting it jointly would
+          mean sweeping a grid of threshold pairs against a handful of accepts, which finds a
+          corner that separates the calibration split perfectly and generalises to nothing.
+          So this number is what <em>this specific rule</em> does — neither the best
+          achievable combined gate nor an estimate of one. It is also excluded from the
+          winner above, because the frozen artifact carries one candidate and one threshold.
+        </div>
+      )}
 
       {/* Placed here, directly beneath the table, and never below the fold: a reader who
           stops after the leaderboard must still have seen these. */}
@@ -241,6 +275,24 @@ export function Report() {
             </div>
           </div>
         ))}
+
+        {combined && (
+          <div className="space-y-1 rounded-md border border-border bg-muted/30 p-4">
+            <div className="flex flex-wrap items-baseline gap-x-3">
+              <h4 className="font-mono text-sm font-semibold">{combined.candidate}</h4>
+              <span className="text-xs text-muted-foreground">
+                {combined.components.join(" AND ")} · calibration{" "}
+                {signed(combined.calibration.youden_j)} → held-out{" "}
+                {signed(combined.heldout.youden_j)}
+              </span>
+            </div>
+            {/* No separation plot: a conjunction has no single axis to plot along. The
+                matrix is the only honest picture of it. */}
+            <div className="pt-3">
+              <ConfusionMatrix samples={r.samples} candidate={combined.candidate} />
+            </div>
+          </div>
+        )}
       </div>
 
       <p className="text-xs text-muted-foreground">

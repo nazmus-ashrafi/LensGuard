@@ -64,7 +64,17 @@ def build_report(conn: sqlite3.Connection, candidates: list[str] | None = None) 
     names = candidates or store.candidates_present(conn)
 
     entries = leaderboard.build(calibration, heldout, names)
-    usable = [e for e in entries if e.applicable and e.heldout.youden_j is not None]
+    combined = leaderboard.composite(entries, calibration, heldout)
+    if combined is not None:
+        entries = [*entries, combined]
+
+    # `chosen` stays a single candidate. The composite is reported, never selected: it was
+    # not fitted as a whole, and `Gate.check()` takes one candidate and one threshold, so
+    # freezing a conjunction would mean an artifact the public API cannot load.
+    usable = [
+        e for e in entries
+        if e.applicable and not e.is_composite and e.heldout.youden_j is not None
+    ]
     winners = [e for e in usable if e.heldout.beats_chance]
     chosen = winners[0] if winners else None
     counts = store.counts(conn)
@@ -84,11 +94,14 @@ def build_report(conn: sqlite3.Connection, candidates: list[str] | None = None) 
         "leaderboard": [
             {
                 "candidate": e.candidate,
-                "threshold": None if e.skipped_reason else e.threshold,
+                # A conjunction has no single threshold — it is its components' thresholds.
+                "threshold": None if (e.skipped_reason or e.is_composite) else e.threshold,
                 "applicable": e.applicable,
                 "skipped_reason": e.skipped_reason,
                 "coverage": e.coverage,
                 "total": e.total,
+                "composite": e.is_composite,
+                "components": e.components,
                 "calibration": _performance_dict(e.calibration),
                 "heldout": _performance_dict(e.heldout),
                 "ties_with": e.ties_with,
@@ -150,9 +163,22 @@ def _gate_decisions(row: dict, entries: list[leaderboard.Entry]) -> dict[str, bo
     at all, and collapsing the two would put it in a confusion-matrix cell it does not
     belong in.
     """
+    by_name = {e.candidate: e for e in entries}
     decisions: dict[str, bool | None] = {}
     for entry in entries:
         if not entry.applicable:
+            continue
+        if entry.is_composite:
+            # The conjunction, so the matrix works for it too — which is the view the demo
+            # app showed. Undefined, not failed, when any component is missing a score.
+            parts = [
+                row.get(f"{c}_score") is not None
+                and row[f"{c}_score"] >= by_name[c].threshold
+                for c in entry.components
+                if row.get(f"{c}_score") is not None
+            ]
+            complete = len(parts) == len(entry.components)
+            decisions[entry.candidate] = all(parts) if complete else None
             continue
         value = row.get(f"{entry.candidate}_score")
         decisions[entry.candidate] = None if value is None else value >= entry.threshold

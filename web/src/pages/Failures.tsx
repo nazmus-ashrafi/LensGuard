@@ -97,7 +97,8 @@ export function Failures() {
       )}
 
       <p className="text-xs text-muted-foreground">
-        Every row here is a human decision. No metric contributed to this page — which is
+        Comments are added on the Dataset screen and appear here beside the tag they belong
+        to. Every row is a human decision — no metric contributed to this page — which is
         the point: it is the ground truth the candidates are being measured against.
       </p>
     </section>
@@ -150,13 +151,23 @@ function TagCard({ tag, sampleIds }: { tag: FailureTag; sampleIds: string[] }) {
       )}
 
       {tag.notes.length > 0 && (
-        <ul className="space-y-1 border-t border-border pt-2">
-          {tag.notes.map((n) => (
-            <li key={n.sample_id} className="text-xs italic text-muted-foreground">
-              “{n.note}”
-            </li>
-          ))}
-        </ul>
+        <div className="space-y-2 border-t border-border pt-3">
+          <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            What the labeller wrote
+          </h4>
+          {/* The tag says which bucket; the comment says what to change. In this repo's own
+              corpus the notes were the most actionable thing the labelling produced. */}
+          <ul className="space-y-2">
+            {tag.notes.map((n) => (
+              <li key={n.sample_id} className="flex items-start gap-2">
+                <Thumb sampleId={n.sample_id} alt={n.note} side="right" />
+                <p className="flex-1 border-l-2 border-border pl-2 text-xs italic leading-relaxed text-foreground/80">
+                  “{n.note}”
+                </p>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </div>
   )

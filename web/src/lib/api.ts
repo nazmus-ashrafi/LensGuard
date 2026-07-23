@@ -35,6 +35,10 @@ export interface LeaderboardEntry {
   heldout: Performance
   /** Candidates whose intervals overlap this one's — they cannot be ordered. */
   ties_with: string[]
+  /** True for the conjunction row: measured, not fitted as a whole. */
+  composite: boolean
+  /** The candidates a composite conjoins. Empty for a real candidate. */
+  components: string[]
 }
 
 export interface Sample {
@@ -174,6 +178,19 @@ export interface FailureSummary {
 export const getReport = () => get<Report>("/api/report")
 export const getProject = () => get<Project>("/api/project")
 export const getSamples = () => get<CorpusSample[]>("/api/samples")
+
+/** Attach or replace a human's comment. Empty clears it. */
+export async function putNote(sampleId: string, note: string): Promise<void> {
+  const response = await fetch(`/api/samples/${encodeURIComponent(sampleId)}/note`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ note }),
+  })
+  if (!response.ok) {
+    const detail = await response.json().then((b) => b?.detail).catch(() => null)
+    throw new ApiError(detail || "Couldn't save that comment.", response.status)
+  }
+}
 export const getFailures = () => get<FailureSummary>("/api/failures")
 
 /** Images are addressed by sample id — the client never names a path. */

@@ -22,11 +22,22 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from lensguard.ledger import db, store
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+
+
+class NoteBody(BaseModel):
+    """A human's comment on one sample.
+
+    Bounded because it is stored verbatim and rendered in a table; a note is a sentence
+    about an image, not a document. Empty clears it.
+    """
+
+    note: str = Field(default="", max_length=2000)
 
 
 def create_app(project_root: Path) -> FastAPI:
@@ -105,6 +116,43 @@ def create_app(project_root: Path) -> FastAPI:
         conn = ledger()
         try:
             return store.failure_summary(conn)
+        finally:
+            conn.close()
+
+    @app.post("/api/samples/{sample_id}/note")
+    def put_note(sample_id: str, body: NoteBody) -> dict:
+        """Attach or replace a human's comment on a sample.
+
+        Labels are append-only, so this writes a **new** row carrying the existing verdict,
+        tag and blindness flag with the new note. The earlier text stays in the history.
+
+        🔴 `scores_were_blind` is carried forward rather than recomputed. A note is usually
+        written later, on the Dataset screen, with scores plainly in view — but the
+        *verdict* was still made blind, and letting an annotation flip that flag would put
+        a "these numbers cannot be trusted" banner on a report that is perfectly sound.
+
+        Notes are also absent from the bake-off's `inputs_hash`, so commenting never
+        invalidates a cached run: it changes what a human said *about* an image, not what
+        they decided.
+        """
+        conn = ledger()
+        try:
+            existing = store.latest_labels(conn).get(sample_id)
+            if existing is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"{sample_id} has no verdict yet, so there is nothing to annotate.",
+                )
+            store.add_label(
+                conn,
+                sample_id,
+                existing["verdict"],
+                scores_were_blind=bool(existing["scores_were_blind"]),
+                failure_tag=existing["failure_tag"],
+                note=body.note.strip() or None,
+            )
+            conn.commit()
+            return {"sample_id": sample_id, "note": body.note.strip() or None}
         finally:
             conn.close()
 
