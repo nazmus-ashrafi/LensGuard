@@ -1,0 +1,235 @@
+"""Rank candidates by how well each one stands in for human judgement.
+
+`derivation.evaluate_split` measures the *combined* gate — every gated metric must pass.
+That is the right question for a promotion decision and the wrong one for a bake-off,
+where each candidate has to be judged on its own. This module answers the second question.
+
+Three rules here exist to stop a true number from being misleading:
+
+1. **A candidate is fitted on calibration and read once on held-out.** The threshold comes
+   from one split, the score from the other, and nothing here can see both at the same time
+   for the same purpose.
+
+2. **Nothing is ranked inside the noise band.** When two intervals overlap, the honest
+   answer is that this much data cannot separate them, and the report says how many more
+   labels would. Ordering them anyway invents a precision the corpus does not have.
+
+3. **The leader's number is an upper bound and says so.** Picking the winner *by* its
+   held-out result is a selection effect; with N candidates on one split the maximum is
+   optimistic by construction.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from lensguard.core.derivation import candidate_thresholds, wilson_interval
+
+
+@dataclass(frozen=True)
+class Performance:
+    """One candidate at one threshold, on one split."""
+
+    n: int
+    accepts: int
+    rejects: int
+    sensitivity: float | None
+    specificity: float | None
+    youden_j: float | None
+    j_low: float | None
+    j_high: float | None
+
+    @property
+    def beats_chance(self) -> bool:
+        """True only when the whole interval sits above zero.
+
+        J at or below zero means no discrimination. A point estimate above zero whose
+        interval straddles it has not shown anything, and saying otherwise is how a
+        coin flip gets promoted.
+        """
+        return self.j_low is not None and self.j_low > 0
+
+
+@dataclass
+class Entry:
+    candidate: str
+    threshold: float
+    calibration: Performance
+    heldout: Performance
+    coverage: int
+    total: int
+    skipped_reason: str | None = None
+    ties_with: list[str] = field(default_factory=list)
+
+    @property
+    def applicable(self) -> bool:
+        return self.skipped_reason is None
+
+
+def _rate(successes: int, n: int) -> float | None:
+    return successes / n if n else None
+
+
+def measure(rows: list[dict], candidate: str, threshold: float) -> Performance:
+    """How one candidate at one threshold agrees with the humans on these rows.
+
+    The J interval is built from the Wilson bounds of its two components rather than by a
+    normal approximation. That is deliberately **conservative** — it is at least as wide as
+    the true interval — because at these sample sizes (five accepts in our own held-out
+    split) a normal approximation on a proportion that can only take six distinct values
+    understates the uncertainty, and understating uncertainty is the one direction this
+    product must never err in.
+    """
+    column = f"{candidate}_score"
+    scored = [r for r in rows if r.get(column) is not None]
+    accepts = [r for r in scored if r["verdict"] == "ACCEPT"]
+    rejects = [r for r in scored if r["verdict"] == "REJECT"]
+
+    sens = _rate(sum(1 for r in accepts if r[column] >= threshold), len(accepts))
+    spec = _rate(sum(1 for r in rejects if r[column] < threshold), len(rejects))
+
+    j = j_low = j_high = None
+    if sens is not None and spec is not None:
+        j = sens + spec - 1
+        s_lo, s_hi = wilson_interval(sum(1 for r in accepts if r[column] >= threshold), len(accepts))
+        p_lo, p_hi = wilson_interval(sum(1 for r in rejects if r[column] < threshold), len(rejects))
+        j_low, j_high = s_lo + p_lo - 1, s_hi + p_hi - 1
+
+    return Performance(
+        n=len(scored),
+        accepts=len(accepts),
+        rejects=len(rejects),
+        sensitivity=sens,
+        specificity=spec,
+        youden_j=j,
+        j_low=j_low,
+        j_high=j_high,
+    )
+
+
+def fit_threshold(rows: list[dict], candidate: str) -> float | None:
+    """The threshold maximising Youden's J on these rows. None if a class is absent.
+
+    Ties break toward the stricter (higher) threshold, matching `derivation.pick_threshold`
+    — ties are common at this sample size and an unstated tie-break is a hidden judgement.
+    """
+    column = f"{candidate}_score"
+    scored = [r for r in rows if r.get(column) is not None]
+    accepts = [r[column] for r in scored if r["verdict"] == "ACCEPT"]
+    rejects = [r[column] for r in scored if r["verdict"] == "REJECT"]
+    if not accepts or not rejects:
+        return None
+
+    best_j, best_threshold = None, None
+    for threshold in candidate_thresholds(accepts + rejects):
+        sens = sum(1 for s in accepts if s >= threshold) / len(accepts)
+        spec = sum(1 for s in rejects if s < threshold) / len(rejects)
+        j = sens + spec - 1
+        if best_j is None or j > best_j or (j == best_j and threshold > best_threshold):
+            best_j, best_threshold = j, threshold
+    return best_threshold
+
+
+def build(
+    calibration: list[dict],
+    heldout: list[dict],
+    candidates: list[str],
+    *,
+    min_coverage: float = 0.5,
+) -> list[Entry]:
+    """Fit each candidate on calibration, read it once on held-out, and rank.
+
+    A candidate that could only score part of the corpus is **reported as skipped with its
+    reason**, never silently ranked on whatever subset it happened to cover — a J computed
+    over a different set of images is not comparable to the others.
+    """
+    total = len(calibration) + len(heldout)
+    entries: list[Entry] = []
+
+    for candidate in candidates:
+        column = f"{candidate}_score"
+        coverage = sum(1 for r in calibration + heldout if r.get(column) is not None)
+        threshold = fit_threshold(calibration, candidate)
+
+        reason = None
+        if coverage == 0:
+            reason = "no scores recorded"
+        elif coverage < total * min_coverage:
+            missing = round(100 * (1 - coverage / total))
+            reason = f"only {coverage}/{total} samples scored — {missing}% of the set has none"
+        elif threshold is None:
+            reason = "calibration split has only one class, so no threshold can be fitted"
+
+        entries.append(
+            Entry(
+                candidate=candidate,
+                threshold=threshold if threshold is not None else float("nan"),
+                calibration=measure(calibration, candidate, threshold or 0.0),
+                heldout=measure(heldout, candidate, threshold or 0.0),
+                coverage=coverage,
+                total=total,
+                skipped_reason=reason,
+            )
+        )
+
+    ranked = sorted(
+        entries,
+        key=lambda e: (e.applicable, e.heldout.youden_j if e.heldout.youden_j is not None else -9),
+        reverse=True,
+    )
+    _mark_ties(ranked)
+    return ranked
+
+
+def _mark_ties(entries: list[Entry]) -> None:
+    """Flag every pair whose held-out intervals overlap — they cannot be ordered."""
+    usable = [e for e in entries if e.applicable and e.heldout.youden_j is not None]
+    for a in usable:
+        for b in usable:
+            if a is b:
+                continue
+            if a.heldout.j_low <= b.heldout.j_high and b.heldout.j_low <= a.heldout.j_high:
+                a.ties_with.append(b.candidate)
+
+
+def selection_effect(entries: list[Entry], n_heldout: int) -> str | None:
+    """The disclosure. None when there was no choice to make.
+
+    With one candidate there is no selection, so claiming one would be theatre in the
+    opposite direction — a warning that fires when nothing happened teaches users to
+    ignore warnings.
+    """
+    usable = [e for e in entries if e.applicable and e.heldout.youden_j is not None]
+    if len(usable) < 2:
+        return None
+    leader = usable[0]
+    return (
+        f"{len(usable)} candidates were scored on the same {n_heldout} held-out images and "
+        f"the leader was chosen by that result. {leader.candidate}'s "
+        f"J = {leader.heldout.youden_j:+.2f} is an upper bound, not an estimate."
+    )
+
+
+def labels_needed_to_separate(entries: list[Entry]) -> int | None:
+    """A rough count of extra labels that would resolve the leader's ties.
+
+    Interval width scales roughly as 1/sqrt(n), so halving it takes about four times the
+    data. Deliberately reported as an order of magnitude, rounded to something a person
+    would actually act on, because pretending to know it precisely would be its own lie.
+    """
+    usable = [e for e in entries if e.applicable and e.heldout.youden_j is not None]
+    if not usable or not usable[0].ties_with:
+        return None
+    leader = usable[0]
+    gaps = [
+        abs(leader.heldout.youden_j - e.heldout.youden_j)
+        for e in usable[1:]
+        if e.candidate in leader.ties_with and e.heldout.youden_j is not None
+    ]
+    closest = min((g for g in gaps if g > 0), default=None)
+    if closest is None:
+        return None
+    width = leader.heldout.j_high - leader.heldout.j_low
+    factor = (width / closest) ** 2
+    needed = leader.heldout.n * (factor - 1)
+    return max(25, int(round(needed / 25) * 25))

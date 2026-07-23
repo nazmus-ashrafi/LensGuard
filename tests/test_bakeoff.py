@@ -1,0 +1,174 @@
+"""The bake-off: the cached-run guard, the holdout counter, and the whole loop.
+
+The guard's correctness is the interesting part. It decides when the held-out split gets
+re-read, so a hash that is too coarse serves a stale number as current, and one that is too
+fine records a contamination event for a re-run that changed nothing. Both failures are
+silent, and both corrupt the one number this product exists to protect.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from lensguard.cli import bakeoff
+from lensguard.ledger import db, store
+
+
+@pytest.fixture
+def project(tmp_path):
+    """A tiny but genuinely separable corpus, labelled and split."""
+    with db.open_ledger(tmp_path / "lensguard.db") as conn:
+        store.set_project(conn, "test")
+        for i in range(12):
+            split = "calibration" if i < 8 else "heldout"
+            accept = i % 2 == 0
+            sid = f"s{i}"
+            store.add_sample(conn, sid, split, f"images/{sid}.png", prompt="p")
+            store.add_score(conn, sid, "good", 0.9 if accept else 0.1)
+            store.add_score(conn, sid, "noise", 0.5)
+            store.add_label(conn, sid, "accept" if accept else "reject", scores_were_blind=True)
+        conn.commit()
+        yield conn, tmp_path
+
+
+def rows_of(conn):
+    return (
+        store.rows_for_split(conn, "calibration"),
+        store.rows_for_split(conn, "heldout"),
+    )
+
+
+class TestInputsHash:
+    def test_identical_inputs_hash_identically(self, project):
+        conn, _ = project
+        cal, ho = rows_of(conn)
+        assert bakeoff.inputs_hash(cal, ho, ["good"]) == bakeoff.inputs_hash(cal, ho, ["good"])
+
+    def test_row_order_does_not_matter(self, project):
+        conn, _ = project
+        cal, ho = rows_of(conn)
+        assert bakeoff.inputs_hash(cal, ho, ["good"]) == bakeoff.inputs_hash(
+            list(reversed(cal)), list(reversed(ho)), ["good"]
+        )
+
+    def test_changing_one_label_changes_the_hash(self, project):
+        conn, _ = project
+        cal, ho = rows_of(conn)
+        before = bakeoff.inputs_hash(cal, ho, ["good"])
+        store.add_label(conn, "s0", "reject", scores_were_blind=True)
+        conn.commit()
+        cal2, ho2 = rows_of(conn)
+        assert bakeoff.inputs_hash(cal2, ho2, ["good"]) != before, (
+            "relabelling one image genuinely changes the answer; a guard that missed it "
+            "would serve a stale number as current"
+        )
+
+    def test_changing_one_score_changes_the_hash(self, project):
+        conn, _ = project
+        cal, ho = rows_of(conn)
+        before = bakeoff.inputs_hash(cal, ho, ["good"])
+        store.add_score(conn, "s0", "good", 0.42)
+        conn.commit()
+        cal2, ho2 = rows_of(conn)
+        assert bakeoff.inputs_hash(cal2, ho2, ["good"]) != before
+
+    def test_adding_a_candidate_changes_the_hash(self, project):
+        conn, _ = project
+        cal, ho = rows_of(conn)
+        assert bakeoff.inputs_hash(cal, ho, ["good"]) != bakeoff.inputs_hash(
+            cal, ho, ["good", "noise"]
+        )
+
+
+class TestTheCachedRunGuard:
+    def test_an_unchanged_rerun_is_served_from_cache(self, project):
+        conn, tmp = project
+        out = tmp / "lensguard.json"
+        _, cached_first = bakeoff.run(conn, out)
+        _, cached_second = bakeoff.run(conn, out)
+        assert cached_first is False
+        assert cached_second is True
+
+    def test_a_cached_rerun_records_no_holdout_query(self, project):
+        conn, tmp = project
+        out = tmp / "lensguard.json"
+        bakeoff.run(conn, out)
+        bakeoff.run(conn, out)
+        assert len(store.holdout_queries(conn)) == 1, (
+            "a re-run that changed nothing must not count against the held-out budget — "
+            "a counter that fires on innocent re-runs is noise, and noisy warnings get "
+            "ignored on the day they matter"
+        )
+
+    def test_changing_a_label_forces_a_real_rerun_and_is_counted(self, project):
+        conn, tmp = project
+        out = tmp / "lensguard.json"
+        bakeoff.run(conn, out)
+        store.add_label(conn, "s1", "accept", scores_were_blind=True)
+        conn.commit()
+        _, cached = bakeoff.run(conn, out)
+        assert cached is False
+        assert len(store.holdout_queries(conn)) == 2, (
+            "this is the case worth counting: a human changed something and re-queried "
+            "the held-out split"
+        )
+
+    def test_force_re_reads_and_is_counted(self, project):
+        conn, tmp = project
+        out = tmp / "lensguard.json"
+        bakeoff.run(conn, out)
+        _, cached = bakeoff.run(conn, out, force=True)
+        assert cached is False
+        assert len(store.holdout_queries(conn)) == 2
+
+
+class TestTheReport:
+    def test_it_ranks_the_separating_candidate_first(self, project):
+        conn, tmp = project
+        report, _ = bakeoff.run(conn, tmp / "lensguard.json")
+        assert report["leaderboard"][0]["candidate"] == "good"
+
+    def test_a_useless_candidate_does_not_beat_chance(self, project):
+        conn, tmp = project
+        report, _ = bakeoff.run(conn, tmp / "lensguard.json")
+        noise = next(r for r in report["leaderboard"] if r["candidate"] == "noise")
+        assert not noise["heldout"]["beats_chance"]
+
+    def test_the_artifact_is_written_and_loadable(self, project):
+        conn, tmp = project
+        out = tmp / "lensguard.json"
+        bakeoff.run(conn, out)
+        written = json.loads(out.read_text())
+        assert written["artifact_version"] == 1
+        assert written["corpus"]["calibration"] == 8
+        assert written["corpus"]["heldout"] == 4
+
+    def test_blindness_is_carried_into_the_report(self, project):
+        conn, tmp = project
+        store.add_label(conn, "s0", "accept", scores_were_blind=False)
+        conn.commit()
+        report, _ = bakeoff.run(conn, tmp / "lensguard.json")
+        assert report["corpus"]["all_labels_blind"] is False
+
+
+class TestRefusals:
+    def test_no_calibration_labels_is_an_error_not_an_empty_report(self, tmp_path):
+        with db.open_ledger(tmp_path / "lensguard.db") as conn:
+            store.set_project(conn, "empty")
+            conn.commit()
+            with pytest.raises(RuntimeError, match="calibration"):
+                bakeoff.run(conn, tmp_path / "lensguard.json")
+
+    def test_no_heldout_labels_is_an_error(self, tmp_path):
+        with db.open_ledger(tmp_path / "lensguard.db") as conn:
+            store.set_project(conn, "cal-only")
+            for i in range(4):
+                store.add_sample(conn, f"s{i}", "calibration", "i.png")
+                store.add_score(conn, f"s{i}", "m", 0.5)
+                store.add_label(conn, f"s{i}", "accept" if i % 2 else "reject",
+                                scores_were_blind=True)
+            conn.commit()
+            with pytest.raises(RuntimeError, match="held-out"):
+                bakeoff.run(conn, tmp_path / "lensguard.json")

@@ -1,0 +1,117 @@
+"""The frozen artifact and the six-line public API.
+
+`Gate` is the only part of this product that runs inside somebody else's pipeline, so its
+failure modes have to be loud. The cases below are the ones where a quiet answer would be
+worse than an exception: a stale artifact from another version, an artifact recording that
+nothing worked, and an image the chosen candidate never scored.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from lensguard.core.artifact import ARTIFACT_VERSION, ArtifactError, Gate, write
+
+
+def payload(**overrides) -> dict:
+    base = {
+        "artifact_version": ARTIFACT_VERSION,
+        "derived_at": "2026-07-23T12:00:00+00:00",
+        "corpus": {"calibration": 69, "heldout": 28},
+        "chosen": {
+            "candidate": "dino",
+            "threshold": 0.7158,
+            "youden_j": 0.61,
+            "j_low": 0.38,
+            "j_high": 0.78,
+            "enforceable": True,
+            "caveat": None,
+        },
+    }
+    base.update(overrides)
+    return base
+
+
+@pytest.fixture
+def artifact_file(tmp_path):
+    path = tmp_path / "lensguard.json"
+    path.write_text(json.dumps(payload()), encoding="utf-8")
+    return path
+
+
+class TestCheck:
+    def test_a_score_above_the_threshold_passes(self, artifact_file):
+        assert Gate.load(artifact_file).check({"dino": 0.9}) == "passed"
+
+    def test_a_score_below_fails(self, artifact_file):
+        assert Gate.load(artifact_file).check({"dino": 0.1}) == "failed"
+
+    def test_exactly_at_the_threshold_passes(self, artifact_file):
+        assert Gate.load(artifact_file).check({"dino": 0.7158}) == "passed", (
+            "the boundary rule must match the one the threshold was fitted under"
+        )
+
+    def test_a_missing_score_is_reported_not_failed(self, artifact_file):
+        assert Gate.load(artifact_file).check({"clip": 0.9}) == "not_scored", (
+            "failing an unscored image would route it to review while claiming the gate "
+            "judged it — a verdict nobody computed"
+        )
+
+    def test_other_candidates_scores_are_ignored(self, artifact_file):
+        assert Gate.load(artifact_file).check({"dino": 0.9, "clip": 0.0}) == "passed"
+
+
+class TestLoad:
+    def test_provenance_travels_with_the_threshold(self, artifact_file):
+        gate = Gate.load(artifact_file)
+        assert gate.candidate == "dino"
+        assert (gate.n_calibration, gate.n_heldout) == (69, 28)
+        assert gate.derived_at.startswith("2026-07-23")
+
+    def test_a_missing_file_says_what_to_run(self, tmp_path):
+        with pytest.raises(ArtifactError, match="bake-off"):
+            Gate.load(tmp_path / "nope.json")
+
+    def test_an_artifact_from_another_version_is_refused(self, tmp_path):
+        path = tmp_path / "old.json"
+        path.write_text(json.dumps(payload(artifact_version=999)), encoding="utf-8")
+        with pytest.raises(ArtifactError, match="different version"):
+            Gate.load(path)
+
+    def test_malformed_json_names_the_file(self, tmp_path):
+        path = tmp_path / "broken.json"
+        path.write_text("{not json", encoding="utf-8")
+        with pytest.raises(ArtifactError, match="not valid JSON"):
+            Gate.load(path)
+
+    def test_an_artifact_where_nothing_beat_chance_refuses_to_load(self, tmp_path):
+        """The most important failure in this file.
+
+        Handing back a gate built on a candidate that failed validation would let a coin
+        flip into somebody's pipeline wearing this product's authority.
+        """
+        path = tmp_path / "nothing.json"
+        path.write_text(json.dumps(payload(chosen=None)), encoding="utf-8")
+        with pytest.raises(ArtifactError, match="finding, not a file to load"):
+            Gate.load(path)
+
+
+class TestWrite:
+    def test_it_refuses_to_overwrite_a_frozen_result(self, tmp_path):
+        path = tmp_path / "lensguard.json"
+        write(path, payload())
+        with pytest.raises(ArtifactError, match="frozen evidence"):
+            write(path, payload())
+
+    def test_force_overwrites_deliberately(self, tmp_path):
+        path = tmp_path / "lensguard.json"
+        write(path, payload())
+        write(path, payload(derived_at="2026-08-01T00:00:00+00:00"), force=True)
+        assert json.loads(path.read_text())["derived_at"].startswith("2026-08")
+
+    def test_a_written_artifact_round_trips(self, tmp_path):
+        path = tmp_path / "lensguard.json"
+        write(path, payload())
+        assert Gate.load(path).threshold == 0.7158

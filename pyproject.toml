@@ -23,6 +23,9 @@ dependencies = [
     "pydantic-settings>=2.6.0",   # the single settings source of truth
 ]
 
+[project.scripts]
+lensguard = "lensguard.cli.main:main"
+
 [project.optional-dependencies]
 # Scoring images. ~2 GB on a cold machine, which is the entire reason it is opt-in:
 # `lensguard demo` ships pre-computed scores and needs none of it, so the ten seconds

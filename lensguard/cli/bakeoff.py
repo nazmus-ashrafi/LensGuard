@@ -1,0 +1,174 @@
+"""Fit every candidate on calibration, read held-out once, freeze the result.
+
+The order here is the methodology, so it is worth naming: thresholds are fitted from the
+calibration split alone, then the held-out split is read **once**, then the artifact is
+frozen. Nothing loops back.
+
+The cached-run guard sits in front of all of it. Scoring is deterministic, so a bake-off
+over identical inputs would reproduce its result exactly — and the only reason to re-run is
+that something changed, which is precisely when re-reading held-out data begins to fit to
+it. So an unchanged re-run returns the stored result and no held-out query is recorded.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+
+from lensguard.core import artifact, leaderboard
+from lensguard.ledger import store
+
+
+def inputs_hash(calibration: list[dict], heldout: list[dict], candidates: list[str]) -> str:
+    """A digest of everything that could change the answer.
+
+    Deliberately covers the labels themselves, not just their count: relabelling one image
+    without touching anything else genuinely changes the result, and a guard that missed
+    that would serve a stale number as though it were current.
+    """
+    material = {
+        "candidates": sorted(candidates),
+        "rows": [
+            [r["sample_id"], r["verdict"], *(
+                f"{k}={r[k]!r}" for k in sorted(r) if k.endswith("_score")
+            )]
+            for r in sorted(calibration + heldout, key=lambda r: r["sample_id"])
+        ],
+    }
+    blob = json.dumps(material, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(blob.encode()).hexdigest()
+
+
+def _performance_dict(p: leaderboard.Performance) -> dict:
+    return {
+        "n": p.n,
+        "accepts": p.accepts,
+        "rejects": p.rejects,
+        "sensitivity": p.sensitivity,
+        "specificity": p.specificity,
+        "youden_j": p.youden_j,
+        "j_low": p.j_low,
+        "j_high": p.j_high,
+        "beats_chance": p.beats_chance,
+    }
+
+
+def build_report(conn: sqlite3.Connection, candidates: list[str] | None = None) -> dict:
+    """Everything the terminal prints and the Studio renders, computed once."""
+    calibration = store.rows_for_split(conn, "calibration")
+    heldout = store.rows_for_split(conn, "heldout")
+    names = candidates or store.candidates_present(conn)
+
+    entries = leaderboard.build(calibration, heldout, names)
+    usable = [e for e in entries if e.applicable and e.heldout.youden_j is not None]
+    winners = [e for e in usable if e.heldout.beats_chance]
+    chosen = winners[0] if winners else None
+    counts = store.counts(conn)
+
+    return {
+        "artifact_version": artifact.ARTIFACT_VERSION,
+        "derived_at": datetime.now(UTC).isoformat(),
+        "project": store.project_name(conn),
+        "corpus": {
+            "total": counts["samples"],
+            "labelled": counts["labelled"],
+            "calibration": len(calibration),
+            "heldout": len(heldout),
+            "verdicts": counts["verdicts"],
+            "all_labels_blind": counts["all_labels_blind"],
+        },
+        "leaderboard": [
+            {
+                "candidate": e.candidate,
+                "threshold": None if e.skipped_reason else e.threshold,
+                "applicable": e.applicable,
+                "skipped_reason": e.skipped_reason,
+                "coverage": e.coverage,
+                "total": e.total,
+                "calibration": _performance_dict(e.calibration),
+                "heldout": _performance_dict(e.heldout),
+                "ties_with": e.ties_with,
+            }
+            for e in entries
+        ],
+        "chosen": (
+            {
+                "candidate": chosen.candidate,
+                "threshold": chosen.threshold,
+                "youden_j": chosen.heldout.youden_j,
+                "j_low": chosen.heldout.j_low,
+                "j_high": chosen.heldout.j_high,
+                "enforceable": True,
+                "caveat": (
+                    f"ties with {', '.join(chosen.ties_with)} at this sample size"
+                    if chosen.ties_with else None
+                ),
+            }
+            if chosen else None
+        ),
+        "honesty": {
+            "selection_effect": leaderboard.selection_effect(entries, len(heldout)),
+            "labels_to_separate": leaderboard.labels_needed_to_separate(entries),
+            # Stated rather than left to be noticed: on a lopsided corpus, a rule that
+            # always answers with the majority class scores well without discriminating.
+            "majority_baseline": (
+                max(counts["verdicts"].values()) / counts["labelled"]
+                if counts["labelled"] and counts["verdicts"] else None
+            ),
+            "no_candidate_beat_chance": not winners,
+        },
+        "samples": [
+            {
+                "sample_id": r["sample_id"],
+                "split": split,
+                "image": r["image"],
+                "prompt": r["prompt"],
+                "verdict": r["verdict"],
+                "failure_tag": r["failure_tag"],
+                "note": r["note"],
+                **{k: v for k, v in r.items() if k.endswith("_score")},
+            }
+            for split, rows in (("calibration", calibration), ("heldout", heldout))
+            for r in rows
+        ],
+    }
+
+
+def run(conn: sqlite3.Connection, out: Path, *, force: bool = False) -> tuple[dict, bool]:
+    """Run the bake-off. Returns `(report, was_cached)`."""
+    calibration = store.rows_for_split(conn, "calibration")
+    heldout = store.rows_for_split(conn, "heldout")
+    if not calibration:
+        raise RuntimeError("no labelled calibration samples — nothing to fit a threshold on")
+    if not heldout:
+        raise RuntimeError("no labelled held-out samples — nothing to validate against")
+
+    names = store.candidates_present(conn)
+    digest = inputs_hash(calibration, heldout, names)
+
+    cached = store.find_run(conn, digest)
+    if cached is not None and not force:
+        return json.loads(cached["metrics"]), True
+
+    run_id = str(uuid.uuid4())
+    store.start_run(conn, run_id, "bake-off", digest, names, len(calibration) + len(heldout))
+    try:
+        report = build_report(conn, names)
+    except Exception as exc:
+        store.fail_run(conn, run_id, str(exc))
+        conn.commit()
+        raise
+
+    report["run_id"] = run_id
+    store.finish_run(conn, run_id, report)
+    # Recorded only on a real read. The guard filtered out the unchanged re-runs above,
+    # so every row here means somebody changed something and asked again.
+    store.record_holdout_query(conn, run_id, digest, len(names), len(heldout))
+    conn.commit()
+
+    artifact.write(out, report, force=True)
+    return report, False

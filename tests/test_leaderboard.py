@@ -1,0 +1,185 @@
+"""Per-candidate ranking — where a wrong answer is confident rather than loud.
+
+Every test here targets a way of producing a number that is arithmetically true and
+substantively misleading: ranking inside the noise band, scoring a candidate on a subset
+of the corpus, or calling something better than chance when its interval straddles zero.
+"""
+
+from __future__ import annotations
+
+from lensguard.core import leaderboard
+
+
+def rows(spec: list[tuple[str, str, dict[str, float]]]) -> list[dict]:
+    """`[(sample_id, verdict, {candidate: score})]` → derivation-shaped rows."""
+    return [
+        {"sample_id": sid, "verdict": verdict, **{f"{c}_score": v for c, v in scores.items()}}
+        for sid, verdict, scores in spec
+    ]
+
+
+def separable(candidate: str = "good", n: int = 20) -> list[dict]:
+    """A candidate that genuinely separates: accepts high, rejects low."""
+    spec = [(f"a{i}", "ACCEPT", {candidate: 0.9}) for i in range(n)]
+    spec += [(f"r{i}", "REJECT", {candidate: 0.1}) for i in range(n)]
+    return rows(spec)
+
+
+class TestMeasure:
+    def test_a_perfect_separator_scores_one(self):
+        p = leaderboard.measure(separable(), "good", 0.5)
+        assert p.sensitivity == 1.0
+        assert p.specificity == 1.0
+        assert p.youden_j == 1.0
+
+    def test_a_useless_candidate_scores_about_zero(self):
+        # Identical scores for both classes: no threshold can separate them.
+        data = rows(
+            [(f"a{i}", "ACCEPT", {"noise": 0.5}) for i in range(10)]
+            + [(f"r{i}", "REJECT", {"noise": 0.5}) for i in range(10)]
+        )
+        p = leaderboard.measure(data, "noise", 0.4)
+        assert p.youden_j == 0.0
+
+    def test_the_boundary_is_inclusive_matching_the_gate(self):
+        data = rows([("a", "ACCEPT", {"m": 0.5}), ("r", "REJECT", {"m": 0.4})])
+        p = leaderboard.measure(data, "m", 0.5)
+        assert p.sensitivity == 1.0, "a score exactly at the threshold must pass"
+
+    def test_unscored_rows_are_excluded_not_counted_as_failures(self):
+        data = rows([("a1", "ACCEPT", {"m": 0.9}), ("a2", "ACCEPT", {})])
+        p = leaderboard.measure(data, "m", 0.5)
+        assert p.n == 1 and p.accepts == 1, (
+            "counting an unscored sample as a miss would penalise a candidate for data "
+            "it was never given"
+        )
+
+    def test_beats_chance_requires_the_whole_interval_above_zero(self):
+        # Two accepts, two rejects, perfectly separated: J = 1.0 but n is tiny, so the
+        # interval reaches well below zero.
+        tiny = rows(
+            [("a1", "ACCEPT", {"m": 0.9}), ("a2", "ACCEPT", {"m": 0.9}),
+             ("r1", "REJECT", {"m": 0.1}), ("r2", "REJECT", {"m": 0.1})]
+        )
+        p = leaderboard.measure(tiny, "m", 0.5)
+        assert p.youden_j == 1.0
+        assert not p.beats_chance, (
+            "a point estimate of 1.0 on four samples has shown nothing; claiming "
+            "otherwise is how a coin flip gets promoted"
+        )
+
+    def test_a_missing_class_yields_no_j_rather_than_zero(self):
+        p = leaderboard.measure(rows([("a", "ACCEPT", {"m": 0.9})]), "m", 0.5)
+        assert p.youden_j is None, "no rejects means specificity is undefined, not zero"
+
+
+class TestFitThreshold:
+    def test_it_finds_a_separating_threshold(self):
+        t = leaderboard.fit_threshold(separable(), "good")
+        assert 0.1 < t <= 0.9
+
+    def test_ties_break_toward_the_stricter_threshold(self):
+        """Overlapping classes, engineered so two thresholds score identically.
+
+        accepts {0.5, 0.9}, rejects {0.1, 0.7} gives candidate thresholds 0.3 / 0.6 / 0.8,
+        scoring J = 0.5 / 0.0 / 0.5. The outer two tie, so the tie-break decides — and it
+        must choose the stricter one, matching `derivation.pick_threshold`. An unstated
+        tie-break is a hidden judgement call, and ties are common at these sample sizes.
+        """
+        data = rows(
+            [("a1", "ACCEPT", {"m": 0.5}), ("a2", "ACCEPT", {"m": 0.9}),
+             ("r1", "REJECT", {"m": 0.1}), ("r2", "REJECT", {"m": 0.7})]
+        )
+        assert leaderboard.fit_threshold(data, "m") == 0.8
+
+    def test_the_tie_break_agrees_with_derivation(self):
+        """The two fitters must not disagree — they choose the same gate.
+
+        `derivation.pick_threshold` fits the combined gate and `fit_threshold` fits one
+        candidate. Given the same rows for one metric they have to land on the same number,
+        or the leaderboard would report a threshold the artifact does not carry.
+        """
+        from lensguard.core import derivation
+
+        data = rows(
+            [("a1", "ACCEPT", {"clip": 0.5}), ("a2", "ACCEPT", {"clip": 0.9}),
+             ("r1", "REJECT", {"clip": 0.1}), ("r2", "REJECT", {"clip": 0.7})]
+        )
+        theirs = derivation.pick_threshold(derivation.sweep(data, "clip"))["threshold"]
+        assert leaderboard.fit_threshold(data, "clip") == theirs
+
+    def test_one_class_only_returns_none(self):
+        assert leaderboard.fit_threshold(rows([("a", "ACCEPT", {"m": 1})]), "m") is None
+
+
+class TestBuildSkipsRatherThanMisleads:
+    def test_a_partially_scored_candidate_is_skipped_with_a_reason(self):
+        cal = rows(
+            [(f"a{i}", "ACCEPT", {"full": 0.9, **({"sparse": 0.9} if i == 0 else {})})
+             for i in range(10)]
+            + [(f"r{i}", "REJECT", {"full": 0.1}) for i in range(10)]
+        )
+        ho = rows([("h1", "ACCEPT", {"full": 0.9}), ("h2", "REJECT", {"full": 0.1})])
+
+        entries = {e.candidate: e for e in leaderboard.build(cal, ho, ["full", "sparse"])}
+        assert entries["sparse"].skipped_reason is not None
+        assert "1/22" in entries["sparse"].skipped_reason
+        assert entries["full"].applicable
+
+    def test_a_candidate_with_no_scores_at_all_is_skipped(self):
+        cal = separable()
+        entries = {e.candidate: e for e in leaderboard.build(cal, cal, ["good", "absent"])}
+        assert entries["absent"].skipped_reason == "no scores recorded"
+
+    def test_skipped_candidates_sort_below_usable_ones(self):
+        cal = separable()
+        ranked = leaderboard.build(cal, cal, ["absent", "good"])
+        assert ranked[0].candidate == "good"
+
+    def test_ranking_is_by_held_out_not_calibration(self):
+        # `sharp` fits calibration perfectly but collapses on held-out; `steady` is
+        # mediocre on both. Ranking on calibration would put sharp first.
+        cal = rows(
+            [(f"a{i}", "ACCEPT", {"sharp": 0.9, "steady": 0.7}) for i in range(10)]
+            + [(f"r{i}", "REJECT", {"sharp": 0.1, "steady": 0.3}) for i in range(10)]
+        )
+        ho = rows(
+            [(f"a{i}", "ACCEPT", {"sharp": 0.1, "steady": 0.7}) for i in range(10)]
+            + [(f"r{i}", "REJECT", {"sharp": 0.9, "steady": 0.3}) for i in range(10)]
+        )
+        ranked = leaderboard.build(cal, ho, ["sharp", "steady"])
+        assert ranked[0].candidate == "steady", (
+            "ranking on the split the thresholds were fitted to is the exact "
+            "self-deception the held-out split exists to prevent"
+        )
+
+
+class TestTiesAndHonesty:
+    def test_overlapping_intervals_are_marked_both_ways(self):
+        cal = rows(
+            [(f"a{i}", "ACCEPT", {"x": 0.9, "y": 0.85}) for i in range(10)]
+            + [(f"r{i}", "REJECT", {"x": 0.1, "y": 0.15}) for i in range(10)]
+        )
+        ranked = leaderboard.build(cal, cal, ["x", "y"])
+        assert ranked[0].ties_with == [ranked[1].candidate]
+        assert ranked[1].ties_with == [ranked[0].candidate]
+
+    def test_selection_effect_is_disclosed_when_there_was_a_choice(self):
+        cal = rows(
+            [(f"a{i}", "ACCEPT", {"x": 0.9, "y": 0.8}) for i in range(10)]
+            + [(f"r{i}", "REJECT", {"x": 0.1, "y": 0.2}) for i in range(10)]
+        )
+        note = leaderboard.selection_effect(leaderboard.build(cal, cal, ["x", "y"]), 20)
+        assert note is not None and "upper bound" in note
+
+    def test_no_selection_effect_is_claimed_for_a_single_candidate(self):
+        cal = separable()
+        note = leaderboard.selection_effect(leaderboard.build(cal, cal, ["good"]), 20)
+        assert note is None, (
+            "with one candidate there was no choice; a warning that fires when nothing "
+            "happened teaches users to ignore warnings"
+        )
+
+    def test_labels_needed_is_reported_only_when_leaders_actually_tie(self):
+        cal = separable()
+        assert leaderboard.labels_needed_to_separate(leaderboard.build(cal, cal, ["good"])) is None
