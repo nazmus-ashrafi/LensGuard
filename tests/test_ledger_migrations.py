@@ -1,0 +1,145 @@
+"""The migration runner — the thing standing between a release and someone's labels.
+
+The ledger holds verdicts that took ~25 minutes of unpaid human effort and cannot be
+regenerated. A migration that half-applies, or that bumps the version stamp without
+running its statements, corrupts the one artifact in this product that has no backup.
+
+So the rollback behaviour is not assumed here; it is provoked with a deliberately broken
+migration and asserted. A guard nobody has watched fail is a guess.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+
+import pytest
+
+from lensguard.ledger import db
+from lensguard.ledger.schema import LATEST_VERSION
+
+
+@pytest.fixture
+def ledger(tmp_path):
+    with db.open_ledger(tmp_path / "lensguard.db") as conn:
+        yield conn
+
+
+class TestAFreshLedger:
+    def test_is_stamped_at_the_latest_version(self, ledger):
+        assert db.user_version(ledger) == LATEST_VERSION
+        assert db.is_current(ledger)
+
+    def test_has_every_table(self, ledger):
+        names = {
+            r["name"]
+            for r in ledger.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        assert {
+            "project", "samples", "scores", "labels", "runs", "holdout_queries"
+        } <= names
+
+    def test_creates_missing_parent_directories(self, tmp_path):
+        # `lensguard prepare` writes into a project subdirectory that may not exist yet.
+        with db.open_ledger(tmp_path / "nested" / "deeper" / "lensguard.db") as conn:
+            assert db.is_current(conn)
+
+
+class TestMigrationIsSafeToRepeat:
+    def test_a_second_run_applies_nothing(self, ledger):
+        assert db.migrate(ledger) == []
+
+    def test_reopening_an_existing_ledger_preserves_data(self, tmp_path):
+        path = tmp_path / "lensguard.db"
+        with db.open_ledger(path) as conn:
+            conn.execute(
+                "INSERT INTO samples VALUES ('s1','calibration','a.png','p',NULL,'2026-01-01')"
+            )
+            conn.commit()
+        with db.open_ledger(path) as conn:
+            assert conn.execute("SELECT COUNT(*) c FROM samples").fetchone()["c"] == 1
+
+
+class TestAFailedMigrationLeavesNothingBehind:
+    """Provoked, not assumed — this is the behaviour the user's labels depend on."""
+
+    def test_a_broken_statement_rolls_back_the_whole_step(self, tmp_path, monkeypatch):
+        good = "CREATE TABLE should_not_survive (x INTEGER)"
+        broken = "CREATE TABLE oops (this is not valid sql"
+        monkeypatch.setattr(db, "MIGRATIONS", [(1, [good, broken])])
+
+        conn = sqlite3.connect(tmp_path / "lensguard.db")
+        with pytest.raises(sqlite3.OperationalError):
+            db.migrate(conn)
+
+        tables = {
+            r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        assert "should_not_survive" not in tables, (
+            "the first statement committed even though a later one failed — a partially "
+            "migrated ledger is exactly what must never happen"
+        )
+        assert db.user_version(conn) == 0, (
+            "the version stamp advanced past a migration that did not apply; the file now "
+            "lies about its own shape"
+        )
+        conn.close()
+
+    def test_a_later_migration_failing_keeps_the_earlier_one(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(
+            db,
+            "MIGRATIONS",
+            [(1, ["CREATE TABLE kept (x INTEGER)"]), (2, ["NOT VALID SQL"])],
+        )
+        conn = sqlite3.connect(tmp_path / "lensguard.db")
+        with pytest.raises(sqlite3.OperationalError):
+            db.migrate(conn)
+
+        tables = {
+            r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        assert "kept" in tables, "a completed migration must not be undone by a later failure"
+        assert db.user_version(conn) == 1
+        conn.close()
+
+
+class TestTheSchemaEnforcesWhatItClaims:
+    def test_split_is_constrained(self, ledger):
+        with pytest.raises(sqlite3.IntegrityError):
+            ledger.execute(
+                "INSERT INTO samples VALUES ('s','trainingish','a.png',NULL,NULL,'2026-01-01')"
+            )
+
+    def test_verdict_is_constrained_but_allows_null_for_an_undo(self, ledger):
+        ledger.execute(
+            "INSERT INTO samples VALUES ('s','calibration','a.png',NULL,NULL,'2026-01-01')"
+        )
+        # NULL is a real value here: it is how an undo reads back as "no verdict"
+        # without destroying the history of what was decided.
+        ledger.execute(
+            "INSERT INTO labels (sample_id, verdict, scores_were_blind, created_at) "
+            "VALUES ('s', NULL, 1, '2026-01-01')"
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            ledger.execute(
+                "INSERT INTO labels (sample_id, verdict, scores_were_blind, created_at) "
+                "VALUES ('s', 'maybe', 1, '2026-01-01')"
+            )
+
+    def test_a_score_cannot_reference_a_missing_sample(self, ledger):
+        with pytest.raises(sqlite3.IntegrityError):
+            ledger.execute(
+                "INSERT INTO scores VALUES ('ghost','clip',0.5,'2026-01-01')"
+            )
+
+    def test_one_score_per_sample_per_candidate(self, ledger):
+        ledger.execute(
+            "INSERT INTO samples VALUES ('s','calibration','a.png',NULL,NULL,'2026-01-01')"
+        )
+        ledger.execute("INSERT INTO scores VALUES ('s','clip',0.5,'2026-01-01')")
+        with pytest.raises(sqlite3.IntegrityError):
+            ledger.execute("INSERT INTO scores VALUES ('s','clip',0.9,'2026-01-01')")
+
+    def test_the_project_table_holds_exactly_one_row(self, ledger):
+        ledger.execute("INSERT INTO project VALUES (1,'demo','2026-01-01')")
+        with pytest.raises(sqlite3.IntegrityError):
+            ledger.execute("INSERT INTO project VALUES (2,'other','2026-01-01')")

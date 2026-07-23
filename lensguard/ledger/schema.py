@@ -1,0 +1,110 @@
+"""The ledger's schema, as an ordered list of migrations.
+
+Adding a migration: append a new `(version, statements)` pair. **Never edit an existing
+one** — someone's database has already applied it, and rewriting history here means their
+file and this list disagree about what happened.
+
+Two shapes worth understanding before adding tables.
+
+**Scores are long, not wide.** `scores(sample_id, candidate, value)` — one row per pair —
+rather than a column per metric. The demo app used `clip_score` / `dino_score` columns,
+which is exactly why adding SigLIP to it would have required a schema change. Candidates
+are a plugin layer; the store must not need migrating every time someone writes one.
+
+**Labels are append-only, latest wins.** A relabel appends; it does not update. An undo
+appends a row with `verdict = NULL`, which reads back as "no verdict" while leaving the
+history intact. Nothing a human decided is ever destroyed, which matters because those
+decisions are the most expensive thing in the product and cannot be regenerated.
+"""
+
+from __future__ import annotations
+
+# (version, [statements]). Applied in order, each inside its own transaction.
+MIGRATIONS: list[tuple[int, list[str]]] = [
+    (
+        1,
+        [
+            # One project per database file, so the row is pinned to id = 1. A CHECK
+            # constraint is cheaper than remembering the convention.
+            """
+            CREATE TABLE project (
+                id          INTEGER PRIMARY KEY CHECK (id = 1),
+                name        TEXT NOT NULL,
+                created_at  TEXT NOT NULL
+            )
+            """,
+            # `split` is written once, at import, and never recomputed. A split that can
+            # be recomputed is a split that can be re-computed until the answer improves.
+            """
+            CREATE TABLE samples (
+                sample_id   TEXT PRIMARY KEY,
+                split       TEXT NOT NULL CHECK (split IN ('calibration', 'heldout')),
+                image       TEXT NOT NULL,
+                prompt      TEXT,
+                reference   TEXT,
+                created_at  TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE scores (
+                sample_id   TEXT NOT NULL REFERENCES samples(sample_id),
+                candidate   TEXT NOT NULL,
+                value       REAL NOT NULL,
+                scored_at   TEXT NOT NULL,
+                PRIMARY KEY (sample_id, candidate)
+            )
+            """,
+            # `scores_were_blind` records whether any score existed for this sample when
+            # the human decided. It is the auditable form of the product's central claim,
+            # which is why it is a stored fact and not an assertion in a docstring.
+            """
+            CREATE TABLE labels (
+                label_id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                sample_id          TEXT NOT NULL REFERENCES samples(sample_id),
+                verdict            TEXT CHECK (verdict IN ('accept', 'reject') OR verdict IS NULL),
+                failure_tag        TEXT,
+                note               TEXT,
+                scores_were_blind  INTEGER NOT NULL,
+                created_at         TEXT NOT NULL
+            )
+            """,
+            "CREATE INDEX idx_labels_sample ON labels(sample_id, label_id)",
+            # `inputs_hash` is the cached-run guard's identity: a digest of everything
+            # that could change the answer. A run whose hash matches a succeeded run
+            # returns that result rather than re-reading held-out data.
+            # `metrics` is deliberately schemaless — new statistics land without a migration.
+            """
+            CREATE TABLE runs (
+                run_id           TEXT PRIMARY KEY,
+                kind             TEXT NOT NULL,
+                status           TEXT NOT NULL,
+                inputs_hash      TEXT NOT NULL,
+                candidates       TEXT NOT NULL,
+                metrics          TEXT NOT NULL,
+                progress_done    INTEGER NOT NULL DEFAULT 0,
+                progress_total   INTEGER NOT NULL DEFAULT 0,
+                started_at       TEXT NOT NULL,
+                finished_at      TEXT,
+                error            TEXT
+            )
+            """,
+            "CREATE INDEX idx_runs_hash ON runs(inputs_hash, status)",
+            # The contamination counter. One row per read of the held-out split, written
+            # only when the cached-run guard did NOT serve the result — so a row means a
+            # human changed something and then re-queried the exam, which is the only
+            # count worth showing. See docs/oss/open-questions.md.
+            """
+            CREATE TABLE holdout_queries (
+                id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_id         TEXT NOT NULL REFERENCES runs(run_id),
+                inputs_hash    TEXT NOT NULL,
+                n_candidates   INTEGER NOT NULL,
+                n_heldout      INTEGER NOT NULL,
+                queried_at     TEXT NOT NULL
+            )
+            """,
+        ],
+    ),
+]
+
+LATEST_VERSION = MIGRATIONS[-1][0]
