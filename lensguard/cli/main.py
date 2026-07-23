@@ -99,6 +99,38 @@ def bake_off(
         _print_report(report, cached=cached, out=out, conn=conn)
 
 
+@app.command("studio")
+def studio(
+    project: Annotated[Path, typer.Argument(help="Project directory.")] = Path("."),
+    port: Annotated[int | None, typer.Option("--port", help="Preferred port.")] = None,
+    no_browser: Annotated[bool, typer.Option("--no-browser")] = False,
+) -> None:
+    """Open the Studio on this project's report.
+
+    Reading is never computing: the Studio shows the last bake-off's stored result and
+    cannot start a new one, so opening or refreshing it can never re-read held-out data.
+    """
+    from lensguard.server.run import serve  # noqa: PLC0415 — keeps `--help` fast
+
+    ledger = project / db.DB_FILENAME
+    if not ledger.exists():
+        typer.secho(
+            f"no ledger at {ledger}. Run `lensguard import` in that directory first.",
+            fg=typer.colors.RED,
+        )
+        raise typer.Exit(1)
+
+    with db.open_ledger(ledger) as conn:
+        if store.latest_run(conn) is None:
+            typer.secho(
+                "  ⓘ No bake-off has been run yet, so the report will be empty.\n"
+                "    Run `lensguard bake-off` to produce one.",
+                fg=typer.colors.YELLOW,
+            )
+
+    serve(project, port=port, open_browser=not no_browser)
+
+
 def _print_report(report: dict, *, cached: bool, out: Path, conn) -> None:
     corpus = report["corpus"]
 

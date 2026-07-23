@@ -51,6 +51,9 @@ all = ["lensguard[metrics,openai]"]
 dev = [
     "pytest>=8.3.0",
     "ruff>=0.7.0",
+    # FastAPI's TestClient is built on httpx; it is the supported way to exercise
+    # routes without binding a port.
+    "httpx>=0.28.0",
 ]
 
 [build-system]

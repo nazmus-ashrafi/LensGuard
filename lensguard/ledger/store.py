@@ -238,6 +238,28 @@ def record_holdout_query(
     )
 
 
+def latest_run(conn: sqlite3.Connection, kind: str = "bake-off") -> sqlite3.Row | None:
+    """The most recent succeeded run of this kind.
+
+    This is what the Studio reads. It deliberately **returns a stored result and never
+    computes one**: opening the report in a browser, or refreshing it, must not be capable
+    of re-reading the held-out split. Running a bake-off is an explicit act, not a
+    side effect of looking.
+    """
+    return conn.execute(
+        "SELECT * FROM runs WHERE kind = ? AND status = 'succeeded' "
+        "ORDER BY started_at DESC LIMIT 1",
+        (kind,),
+    ).fetchone()
+
+
+def image_path_for(conn: sqlite3.Connection, sample_id: str) -> str | None:
+    row = conn.execute(
+        "SELECT image FROM samples WHERE sample_id = ?", (sample_id,)
+    ).fetchone()
+    return row["image"] if row else None
+
+
 def holdout_queries(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     """Every held-out read ever made, oldest first. The contamination counter."""
     return list(conn.execute("SELECT * FROM holdout_queries ORDER BY id"))
