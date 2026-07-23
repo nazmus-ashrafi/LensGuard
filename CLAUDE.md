@@ -12,8 +12,7 @@ agent working this repo. Everything below is Claude-specific.
 - Auto memory (`~/.claude/projects/.../memory/`) is **Claude-only and
   machine-local**. Codex and Antigravity cannot see it. Any decision that matters
   belongs in `NEXT.md` or `docs/`, not only in memory.
-- Use plan mode for anything touching `backend/app/pipeline/` or
-  `backend/app/evaluation/` — the training loop and the gate are the two places
-  where a plausible-looking bug is silent and expensive.
-- `/code-review` before committing changes to the pipeline, the gate, or the run
-  state machine.
+- Use plan mode for anything touching `lensguard/core/` or `lensguard/candidates/` —
+  the derivation and the gate are where a plausible-looking bug is silent and
+  expensive, and a wrong candidate score poisons every number downstream of it.
+- `/code-review` before committing changes to `core/`, `candidates/`, or the ledger.

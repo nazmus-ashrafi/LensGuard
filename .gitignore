@@ -60,6 +60,25 @@ seed_out/
 # Baseline training output (adapter + samples); the real adapter lives in GCS
 baseline_out/
 
+# --- The graveyard (root graveyard/ ONLY — note the leading slash) ----------------
+# Code from the ZeroGPU/Gradio demo app that the OSS does not carry: the Gradio
+# entrypoint, the training pipeline, the GCS/BigQuery writers, the Space deploy
+# scripts, check_drift.py. Kept locally as an implementation reference for the day
+# generation and GPU compute return (v2), NOT as shipped code.
+#
+# The authoritative copy is git history — every one of these files is committed at
+# 191a5ba and under the tag `known-good-2026-07-20b`. This folder is a convenience,
+# not the record. It also holds a live GCP key, which is reason enough never to track it.
+/graveyard/
+
+# --- The built React bundle (package data, produced by `vite build`) --------------
+# Generated at release time from web/. Tracked output would drift from its source and
+# bloat every diff; the wheel gets it via hatch's `artifacts` glob, not via git.
+# No .gitkeep placeholder: vite's emptyOutDir deletes the whole directory each build,
+# so anything git puts here is destroyed the next time someone runs `pnpm build`.
+# A fresh clone has no lensguard/static/ until the bundle is built. That is correct.
+/lensguard/static/
+
 # --- The rule workshop (root rules/ ONLY — note the leading slash) ---------------
 # Where thinking gets converted into deterministic, machine-checked rules. Private
 # while the approach is being worked out; a rule that matures and earns a mention in
