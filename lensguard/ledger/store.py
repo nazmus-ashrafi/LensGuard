@@ -238,6 +238,71 @@ def record_holdout_query(
     )
 
 
+def all_samples(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Every sample with its latest label and every score, labelled or not.
+
+    Unlike `rows_for_split` this keeps the unlabelled ones. Browsing a corpus is a
+    different job from fitting a threshold on it, and a sample nobody has judged is a fact
+    worth showing rather than a row to drop.
+    """
+    labels = latest_labels(conn)
+    scores: dict[str, dict[str, float]] = {}
+    for r in conn.execute("SELECT sample_id, candidate, value FROM scores"):
+        scores.setdefault(r["sample_id"], {})[r["candidate"]] = r["value"]
+
+    out = []
+    for s in conn.execute("SELECT * FROM samples ORDER BY split, sample_id"):
+        label = labels.get(s["sample_id"])
+        out.append({
+            "sample_id": s["sample_id"],
+            "split": s["split"],
+            "image": s["image"],
+            "prompt": s["prompt"],
+            # None, not "unlabelled": a missing verdict is an absence, and inventing a
+            # third category would let it be counted alongside the real two.
+            "verdict": (label["verdict"].upper() if label and label["verdict"] else None),
+            "failure_tag": label["failure_tag"] if label else None,
+            "note": label["note"] if label else None,
+            "scores": scores.get(s["sample_id"], {}),
+        })
+    return out
+
+
+def failure_summary(conn: sqlite3.Connection) -> dict[str, Any]:
+    """What the rejections say the dataset is missing.
+
+    Aggregated over the *latest* label per sample, so a verdict that was changed counts
+    once, under whatever the human last decided.
+    """
+    labels = latest_labels(conn)
+    rejected = [r for r in labels.values() if r["verdict"] == "reject"]
+
+    tags: dict[str, dict[str, Any]] = {}
+    untagged = 0
+    for row in rejected:
+        tag = row["failure_tag"]
+        if not tag:
+            untagged += 1
+            continue
+        entry = tags.setdefault(tag, {"tag": tag, "count": 0, "notes": []})
+        entry["count"] += 1
+        if row["note"]:
+            entry["notes"].append({"sample_id": row["sample_id"], "note": row["note"]})
+
+    total = len(rejected)
+    ranked = sorted(tags.values(), key=lambda t: (-t["count"], t["tag"]))
+    for entry in ranked:
+        entry["share"] = entry["count"] / total if total else None
+
+    return {
+        "labelled": sum(1 for r in labels.values() if r["verdict"]),
+        "rejected": total,
+        "accepted": sum(1 for r in labels.values() if r["verdict"] == "accept"),
+        "untagged": untagged,
+        "tags": ranked,
+    }
+
+
 def latest_run(conn: sqlite3.Connection, kind: str = "bake-off") -> sqlite3.Row | None:
     """The most recent succeeded run of this kind.
 

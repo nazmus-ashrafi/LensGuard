@@ -45,6 +45,8 @@ export interface Sample {
   verdict: "ACCEPT" | "REJECT"
   failure_tag: string | null
   note: string | null
+  /** What each candidate's frozen threshold decided. null = it never scored this sample. */
+  gate: Record<string, boolean | null>
   /** `<candidate>_score` keys, absent when that candidate did not score this sample. */
   [key: string]: unknown
 }
@@ -141,8 +143,38 @@ async function get<T>(path: string): Promise<T> {
   return response.json() as Promise<T>
 }
 
+/** One row of the corpus, labelled or not. Independent of any derivation. */
+export interface CorpusSample {
+  sample_id: string
+  split: "calibration" | "heldout"
+  image: string
+  prompt: string | null
+  /** null when nobody has judged it — an absence, not a third verdict. */
+  verdict: "ACCEPT" | "REJECT" | null
+  failure_tag: string | null
+  note: string | null
+  scores: Record<string, number>
+}
+
+export interface FailureTag {
+  tag: string
+  count: number
+  share: number | null
+  notes: { sample_id: string; note: string }[]
+}
+
+export interface FailureSummary {
+  labelled: number
+  rejected: number
+  accepted: number
+  untagged: number
+  tags: FailureTag[]
+}
+
 export const getReport = () => get<Report>("/api/report")
 export const getProject = () => get<Project>("/api/project")
+export const getSamples = () => get<CorpusSample[]>("/api/samples")
+export const getFailures = () => get<FailureSummary>("/api/failures")
 
 /** Images are addressed by sample id — the client never names a path. */
 export const imageUrl = (sampleId: string) => `/api/images/${encodeURIComponent(sampleId)}`

@@ -130,12 +130,33 @@ def build_report(conn: sqlite3.Connection, candidates: list[str] | None = None) 
                 "verdict": r["verdict"],
                 "failure_tag": r["failure_tag"],
                 "note": r["note"],
+                # What each candidate's frozen threshold would have decided, computed here
+                # rather than in the browser. A page that re-derives what it displays can
+                # drift from the statistics printed beside it, and a confusion matrix that
+                # contradicts the sensitivity above it discredits both.
+                "gate": _gate_decisions(r, entries),
                 **{k: v for k, v in r.items() if k.endswith("_score")},
             }
             for split, rows in (("calibration", calibration), ("heldout", heldout))
             for r in rows
         ],
     }
+
+
+def _gate_decisions(row: dict, entries: list[leaderboard.Entry]) -> dict[str, bool | None]:
+    """`{candidate: passed}` for this sample. None where the candidate did not score it.
+
+    None rather than False: an unscored sample was not judged and failed, it was not judged
+    at all, and collapsing the two would put it in a confusion-matrix cell it does not
+    belong in.
+    """
+    decisions: dict[str, bool | None] = {}
+    for entry in entries:
+        if not entry.applicable:
+            continue
+        value = row.get(f"{entry.candidate}_score")
+        decisions[entry.candidate] = None if value is None else value >= entry.threshold
+    return decisions
 
 
 def run(conn: sqlite3.Connection, out: Path, *, force: bool = False) -> tuple[dict, bool]:

@@ -82,6 +82,32 @@ def create_app(project_root: Path) -> FastAPI:
         finally:
             conn.close()
 
+    @app.get("/api/samples")
+    def get_samples() -> list[dict]:
+        """The whole corpus, labelled or not.
+
+        Deliberately independent of `/api/report`: browsing what you have is a different
+        job from reading a derivation, and it must work before any bake-off has been run.
+        """
+        conn = ledger()
+        try:
+            return store.all_samples(conn)
+        finally:
+            conn.close()
+
+    @app.get("/api/failures")
+    def get_failures() -> dict:
+        """What the rejections say the dataset is missing.
+
+        Also independent of a bake-off — the failure pool is human judgement, and it is
+        readable the moment labelling starts rather than after a derivation validates.
+        """
+        conn = ledger()
+        try:
+            return store.failure_summary(conn)
+        finally:
+            conn.close()
+
     @app.get("/api/images/{sample_id}")
     def get_image(sample_id: str) -> FileResponse:
         conn = ledger()

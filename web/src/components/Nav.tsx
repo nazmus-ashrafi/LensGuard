@@ -2,7 +2,11 @@ import { NavLink } from "react-router-dom"
 import { cn } from "@/lib/utils"
 
 // Label arrives with P3.4. Listing it now would be a link to nothing.
-const LINKS = [{ to: "/", label: "Report", end: true }]
+const LINKS = [
+  { to: "/", label: "Report", end: true },
+  { to: "/dataset", label: "Dataset", end: false },
+  { to: "/failures", label: "Failure pool", end: false },
+]
 
 export function Nav() {
   return (

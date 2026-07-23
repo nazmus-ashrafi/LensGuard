@@ -1,14 +1,15 @@
 import { BrowserRouter, Routes, Route } from "react-router-dom"
 import { Layout } from "@/components/Layout"
 import { Report } from "@/pages/Report"
+import { Dataset } from "@/pages/Dataset"
+import { Failures } from "@/pages/Failures"
 
 /**
- * Two screens in v1 — Report and Label — because they are the two that cannot be a CLI.
- * The Label screen lands with P3.4; until then the Studio is a report viewer.
+ * Three screens read the ledger; the Label screen that writes to it lands with P3.4.
  *
- * The demo app's pages (Model / Dataset / Generate / Failures / Calibration) were skins
- * over a Gradio backend that no longer exists, and are removed rather than left routed to
- * a transport that is gone.
+ * The demo app's Model and Generate pages are gone rather than routed: there is no promoted
+ * model and no generation in v1, so both would be a nav item leading to an explanation of
+ * why there is nothing there.
  */
 export default function App() {
   return (
@@ -17,6 +18,8 @@ export default function App() {
         <Route element={<Layout />}>
           <Route index element={<Report />} />
           <Route path="report" element={<Report />} />
+          <Route path="dataset" element={<Dataset />} />
+          <Route path="failures" element={<Failures />} />
         </Route>
       </Routes>
     </BrowserRouter>

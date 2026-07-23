@@ -3,6 +3,7 @@ import { useAsync } from "@/lib/useAsync"
 import { ErrorNote } from "@/components/ErrorNote"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SeparationPlot } from "@/components/evaluation/SeparationPlot"
+import { ConfusionMatrix } from "@/components/evaluation/ConfusionMatrix"
 
 /**
  * Which candidate can stand in for human judgement — and whether any of them can.
@@ -235,6 +236,9 @@ export function Report() {
               candidate={e.candidate}
               threshold={e.threshold ?? 0}
             />
+            <div className="pt-4">
+              <ConfusionMatrix samples={r.samples} candidate={e.candidate} />
+            </div>
           </div>
         ))}
       </div>

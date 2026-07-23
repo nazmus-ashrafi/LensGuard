@@ -1,0 +1,165 @@
+import { useMemo, useState } from "react"
+import { getProject, getSamples, type CorpusSample } from "@/lib/api"
+import { useAsync } from "@/lib/useAsync"
+import { FAILURE_VECTORS } from "@/lib/constants"
+import { Thumb } from "@/components/Thumb"
+import { ErrorNote } from "@/components/ErrorNote"
+import { PaginationControls } from "@/components/PaginationControls"
+import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/skeleton"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+
+/**
+ * The corpus: every sample, what a human said about it, and what each candidate scored it.
+ *
+ * Read straight from the ledger and deliberately independent of any derivation — browsing
+ * what you have is a different job from reading a report, and it works before a bake-off
+ * has ever been run.
+ *
+ * **A blank cell means nobody judged it, or nothing scored it.** That is a fact about the
+ * corpus rather than a gap in the plumbing, and keeping the two distinguishable is most of
+ * why this screen exists.
+ */
+
+const PAGE_SIZE = 15
+const TAG_LABEL = new Map(FAILURE_VECTORS.map((v) => [v.value, v.label.split(" — ")[0]]))
+
+type Filter = "all" | "accept" | "reject" | "unlabelled"
+
+export function Dataset() {
+  const samples = useAsync(getSamples)
+  const project = useAsync(getProject)
+  const [filter, setFilter] = useState<Filter>("all")
+  const [page, setPage] = useState(0)
+
+  const candidates = project.data?.candidates ?? []
+
+  const rows = useMemo(() => {
+    const all = samples.data ?? []
+    if (filter === "all") return all
+    if (filter === "unlabelled") return all.filter((s) => s.verdict === null)
+    return all.filter((s) => s.verdict === filter.toUpperCase())
+  }, [samples.data, filter])
+
+  if (samples.loading) return <Skeleton className="h-96 w-full" />
+  if (samples.error) return <ErrorNote error={samples.error} />
+
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE))
+  const current = Math.min(page, pages - 1)
+  const visible = rows.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE)
+
+  return (
+    <section className="space-y-5">
+      <header className="space-y-2">
+        <h2 className="text-lg font-semibold">Dataset</h2>
+        <p className="max-w-prose text-sm text-muted-foreground">
+          Every image in the corpus, its blind human verdict, and what each candidate scored
+          it. The split was fixed before any labelling and stored, so it could not be
+          reshaped once the outcomes were visible.
+        </p>
+      </header>
+
+      <div className="flex flex-wrap items-center gap-2">
+        {(["all", "accept", "reject", "unlabelled"] as Filter[]).map((f) => (
+          <Button
+            key={f}
+            size="sm"
+            variant={filter === f ? "secondary" : "ghost"}
+            onClick={() => {
+              setFilter(f)
+              setPage(0)
+            }}
+          >
+            {f === "all" ? "All" : f === "unlabelled" ? "Not yet judged" : `${f}ed`}
+          </Button>
+        ))}
+        <span className="ml-auto text-xs text-muted-foreground">
+          {rows.length} of {samples.data?.length ?? 0}
+        </span>
+      </div>
+
+      <div className="overflow-x-auto">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-14" />
+              <TableHead>Prompt</TableHead>
+              <TableHead className="w-28">Split</TableHead>
+              <TableHead className="w-32">Human</TableHead>
+              {candidates.map((c) => (
+                <TableHead key={c} className="w-24 text-right font-mono text-xs">
+                  {c}
+                </TableHead>
+              ))}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {visible.map((s) => (
+              <Row key={s.sample_id} sample={s} candidates={candidates} />
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+
+      <PaginationControls current={current} pageCount={pages} onChange={setPage} />
+    </section>
+  )
+}
+
+function Row({ sample, candidates }: { sample: CorpusSample; candidates: string[] }) {
+  return (
+    <TableRow>
+      <TableCell>
+        <Thumb sampleId={sample.sample_id} alt={sample.prompt ?? sample.sample_id} side="right" />
+      </TableCell>
+      <TableCell className="max-w-[22rem]">
+        <div className="truncate text-sm">{sample.prompt || <Absent />}</div>
+        {sample.note && (
+          <div className="mt-0.5 truncate text-xs italic text-muted-foreground">
+            “{sample.note}”
+          </div>
+        )}
+      </TableCell>
+      <TableCell className="text-xs text-muted-foreground">
+        {sample.split === "heldout" ? "held-out" : "calibration"}
+      </TableCell>
+      <TableCell>
+        {sample.verdict === null ? (
+          <Absent what="not yet judged" />
+        ) : sample.verdict === "ACCEPT" ? (
+          <span className="text-sm text-emerald-600 dark:text-emerald-400">accepted</span>
+        ) : (
+          <div className="space-y-0.5">
+            <span className="text-sm text-destructive">rejected</span>
+            {sample.failure_tag && (
+              <div className="text-[11px] leading-tight text-muted-foreground">
+                {TAG_LABEL.get(sample.failure_tag) ?? sample.failure_tag}
+              </div>
+            )}
+          </div>
+        )}
+      </TableCell>
+      {candidates.map((c) => (
+        <TableCell key={c} className="text-right font-mono text-xs tabular-nums">
+          {c in sample.scores ? (
+            sample.scores[c].toFixed(4)
+          ) : (
+            // Distinct from a score of zero, which would be a measurement.
+            <Absent what="not scored" />
+          )}
+        </TableCell>
+      ))}
+    </TableRow>
+  )
+}
+
+function Absent({ what = "—" }: { what?: string }) {
+  return <span className="text-xs text-muted-foreground/60">{what}</span>
+}
