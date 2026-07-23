@@ -2,6 +2,9 @@
 name = "lensguard"
 version = "0.1.0"
 description = "A bake-off harness that tells you which image-quality metric can stand in for human judgement on your own data — and when none of them can."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     # The Space itself. Gradio IS the server (no FastAPI — the mount breaks ZeroGPU),
