@@ -205,7 +205,13 @@ Multiple agents work this repo in turns. Continuity comes from git and one file.
   decision that was made and should not be relitigated.
 - **Read `NEXT.md` first**, before planning anything.
 - **Commit your work.** A turn that ends with uncommitted changes hands the next
-  agent a mess. Small, focused commits.
+  agent a mess.
+- **Commits are prefixed with the task and scoped to it: `P0.4: <what changed>`.**
+  A task is the *scope* of a commit series, not the unit — **one task normally
+  produces several small, focused commits**, each doing one thing. Split by what
+  changed, not by what is convenient to stage. Work that belongs to no task
+  (control-plane edits, doc rewrites) uses a plain prefix like `docs:` rather
+  than borrowing a task number it did not do.
 - **After every `git push`, wait and then `git pull --rebase origin main`.** A GitHub
   Action timestamps each pushed commit (OpenTimestamps) and commits the proof back
   into `ots-proofs/` on `main`. That means `origin/main` moves ahead of you after
