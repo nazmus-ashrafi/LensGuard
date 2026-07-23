@@ -1,0 +1,243 @@
+"""Typed reads and writes over the ledger. Plain SQL, no abstraction over it.
+
+Every query here is small enough to read in one sitting, which is the point: what the
+product measures should be legible from what it stores, without an ORM in between.
+
+The one non-obvious query is `latest_labels`. Labels are append-only, so a sample can
+carry several rows and the most recent one wins — including when that row's verdict is
+NULL, which is how an undo reads back as "no verdict" without destroying the history of
+what was decided.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import UTC, datetime
+from typing import Any
+
+SPLITS = ("calibration", "heldout")
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+# --- writes ---------------------------------------------------------------------
+
+def set_project(conn: sqlite3.Connection, name: str) -> None:
+    conn.execute(
+        "INSERT INTO project (id, name, created_at) VALUES (1, ?, ?) "
+        "ON CONFLICT(id) DO UPDATE SET name = excluded.name",
+        (name, _now()),
+    )
+
+
+def add_sample(
+    conn: sqlite3.Connection,
+    sample_id: str,
+    split: str,
+    image: str,
+    prompt: str | None = None,
+    reference: str | None = None,
+) -> None:
+    if split not in SPLITS:
+        raise ValueError(f"unknown split {split!r}; expected one of {SPLITS}")
+    conn.execute(
+        "INSERT INTO samples (sample_id, split, image, prompt, reference, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (sample_id, split, image, prompt, reference, _now()),
+    )
+
+
+def add_score(conn: sqlite3.Connection, sample_id: str, candidate: str, value: float) -> None:
+    conn.execute(
+        "INSERT INTO scores (sample_id, candidate, value, scored_at) VALUES (?, ?, ?, ?) "
+        "ON CONFLICT(sample_id, candidate) DO UPDATE SET "
+        "  value = excluded.value, scored_at = excluded.scored_at",
+        (sample_id, candidate, value, _now()),
+    )
+
+
+def add_label(
+    conn: sqlite3.Connection,
+    sample_id: str,
+    verdict: str | None,
+    *,
+    scores_were_blind: bool,
+    failure_tag: str | None = None,
+    note: str | None = None,
+) -> None:
+    """Append a verdict. `verdict=None` is an undo: it supersedes without erasing."""
+    conn.execute(
+        "INSERT INTO labels (sample_id, verdict, failure_tag, note, scores_were_blind, "
+        "created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (sample_id, verdict, failure_tag, note, int(scores_were_blind), _now()),
+    )
+
+
+# --- reads ----------------------------------------------------------------------
+
+def project_name(conn: sqlite3.Connection) -> str | None:
+    row = conn.execute("SELECT name FROM project WHERE id = 1").fetchone()
+    return row["name"] if row else None
+
+
+def candidates_present(conn: sqlite3.Connection) -> list[str]:
+    """Candidates that have at least one score, in a stable order."""
+    return [r["candidate"] for r in conn.execute(
+        "SELECT DISTINCT candidate FROM scores ORDER BY candidate"
+    )]
+
+
+def coverage(conn: sqlite3.Connection) -> dict[str, int]:
+    """How many samples each candidate actually scored.
+
+    Surfaced rather than assumed: a candidate that could only score part of the corpus
+    (LPIPS without a source image, a text metric without a prompt) must be reported as
+    partial, never silently averaged over whatever it happened to cover.
+    """
+    return {
+        r["candidate"]: r["n"]
+        for r in conn.execute(
+            "SELECT candidate, COUNT(*) AS n FROM scores GROUP BY candidate ORDER BY candidate"
+        )
+    }
+
+
+def latest_labels(conn: sqlite3.Connection) -> dict[str, sqlite3.Row]:
+    """The winning label per sample — the highest `label_id`, undo included."""
+    return {
+        r["sample_id"]: r
+        for r in conn.execute(
+            "SELECT l.* FROM labels l JOIN ("
+            "  SELECT sample_id, MAX(label_id) AS label_id FROM labels GROUP BY sample_id"
+            ") m ON l.label_id = m.label_id"
+        )
+    }
+
+
+def rows_for_split(conn: sqlite3.Connection, split: str) -> list[dict[str, Any]]:
+    """Labelled samples in one split, shaped for `core.derivation`.
+
+    Scores are stored long (one row per sample/candidate) and widened here into the
+    `{candidate}_score` keys derivation reads. The widening lives at this boundary
+    deliberately: the store stays plugin-shaped, so a new candidate needs no migration.
+
+    Unlabelled samples are excluded — there is nothing to compare a score against.
+    """
+    labels = latest_labels(conn)
+    scores: dict[str, dict[str, float]] = {}
+    for r in conn.execute("SELECT sample_id, candidate, value FROM scores"):
+        scores.setdefault(r["sample_id"], {})[r["candidate"]] = r["value"]
+
+    rows = []
+    for s in conn.execute(
+        "SELECT * FROM samples WHERE split = ? ORDER BY sample_id", (split,)
+    ):
+        label = labels.get(s["sample_id"])
+        if label is None or label["verdict"] is None:
+            continue
+        row: dict[str, Any] = {
+            "sample_id": s["sample_id"],
+            "prompt": s["prompt"],
+            "image": s["image"],
+            # derivation compares against uppercase ACCEPT / REJECT; the ledger stores
+            # lowercase. One translation, at one boundary.
+            "verdict": label["verdict"].upper(),
+            "failure_tag": label["failure_tag"],
+            "note": label["note"],
+        }
+        for candidate, value in scores.get(s["sample_id"], {}).items():
+            row[f"{candidate}_score"] = value
+        rows.append(row)
+    return rows
+
+
+def counts(conn: sqlite3.Connection) -> dict[str, Any]:
+    """Headline numbers for the project chip and the report header."""
+    total = conn.execute("SELECT COUNT(*) AS n FROM samples").fetchone()["n"]
+    labels = latest_labels(conn)
+    labelled = sum(1 for row in labels.values() if row["verdict"] is not None)
+    by_split = {
+        r["split"]: r["n"]
+        for r in conn.execute("SELECT split, COUNT(*) AS n FROM samples GROUP BY split")
+    }
+    verdicts: dict[str, int] = {}
+    for row in labels.values():
+        if row["verdict"]:
+            verdicts[row["verdict"]] = verdicts.get(row["verdict"], 0) + 1
+    blind = all(row["scores_were_blind"] for row in labels.values()) if labels else True
+    return {
+        "samples": total,
+        "labelled": labelled,
+        "splits": by_split,
+        "verdicts": verdicts,
+        "all_labels_blind": blind,
+    }
+
+
+# --- runs -----------------------------------------------------------------------
+
+def find_run(conn: sqlite3.Connection, inputs_hash: str) -> sqlite3.Row | None:
+    """A succeeded run over identical inputs — the cached-run guard's lookup.
+
+    The pipeline is deterministic, so a matching run would reproduce its result exactly.
+    Returning it instead of recomputing is not only a speed-up: re-running is only ever
+    motivated by something having changed, which is precisely when re-reading held-out
+    data starts to fit to it.
+    """
+    return conn.execute(
+        "SELECT * FROM runs WHERE inputs_hash = ? AND status = 'succeeded' "
+        "ORDER BY started_at DESC LIMIT 1",
+        (inputs_hash,),
+    ).fetchone()
+
+
+def start_run(
+    conn: sqlite3.Connection, run_id: str, kind: str, inputs_hash: str,
+    candidates: list[str], total: int,
+) -> None:
+    conn.execute(
+        "INSERT INTO runs (run_id, kind, status, inputs_hash, candidates, metrics, "
+        "progress_done, progress_total, started_at) VALUES (?, ?, 'running', ?, ?, '{}', 0, ?, ?)",
+        (run_id, kind, inputs_hash, json.dumps(candidates), total, _now()),
+    )
+
+
+def finish_run(conn: sqlite3.Connection, run_id: str, metrics: dict[str, Any]) -> None:
+    conn.execute(
+        "UPDATE runs SET status = 'succeeded', metrics = ?, finished_at = ?, "
+        "progress_done = progress_total WHERE run_id = ?",
+        (json.dumps(metrics), _now(), run_id),
+    )
+
+
+def fail_run(conn: sqlite3.Connection, run_id: str, error: str) -> None:
+    conn.execute(
+        "UPDATE runs SET status = 'failed', error = ?, finished_at = ? WHERE run_id = ?",
+        (error, _now(), run_id),
+    )
+
+
+def record_holdout_query(
+    conn: sqlite3.Connection, run_id: str, inputs_hash: str,
+    n_candidates: int, n_heldout: int,
+) -> None:
+    """Log one read of the held-out split.
+
+    Called only when the cached-run guard did NOT serve the result, so a row here means a
+    human changed something and then re-queried the held-out data. That is the only count
+    worth showing — a tally that also fired on innocent re-runs would be noise, and noisy
+    warnings get ignored including on the day they matter.
+    """
+    conn.execute(
+        "INSERT INTO holdout_queries (run_id, inputs_hash, n_candidates, n_heldout, "
+        "queried_at) VALUES (?, ?, ?, ?, ?)",
+        (run_id, inputs_hash, n_candidates, n_heldout, _now()),
+    )
+
+
+def holdout_queries(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Every held-out read ever made, oldest first. The contamination counter."""
+    return list(conn.execute("SELECT * FROM holdout_queries ORDER BY id"))

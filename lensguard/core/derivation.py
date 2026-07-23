@@ -142,7 +142,10 @@ def evaluate_split(rows: list[dict], thresholds: dict[str, float]) -> dict:
         result = gate.evaluate(scores, thresholds)
         results.append({
             "sample_id": row["sample_id"],
-            "mode": row["mode"],
+            # Optional: `mode` (edit vs from-scratch generation) was a demo-app concept
+            # and means nothing to a user pointing this at their own folder. Carried
+            # through when present because it is useful in the report, never required.
+            "mode": row.get("mode"),
             "human": row["verdict"],
             "gate_passed": result.passed,
             "agrees": result.passed == (row["verdict"] == "ACCEPT"),
