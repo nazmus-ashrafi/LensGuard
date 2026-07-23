@@ -60,6 +60,13 @@ seed_out/
 # Baseline training output (adapter + samples); the real adapter lives in GCS
 baseline_out/
 
+# --- Local corpora (root data/ ONLY — note the leading slash) ---------------------
+# The demo corpus exported from the old app's cloud: 97 images (~40 MB) plus the CSV of
+# labels and scores. Too heavy to track, and P7.3 will decide what actually ships in the
+# wheel (leaning: a manifest + scores, images fetched on first `lensguard demo` run).
+# Regenerate with graveyard/tools/export_demo_corpus.py.
+/data/
+
 # --- The graveyard (root graveyard/ ONLY — note the leading slash) ----------------
 # Code from the ZeroGPU/Gradio demo app that the OSS does not carry: the Gradio
 # entrypoint, the training pipeline, the GCS/BigQuery writers, the Space deploy
