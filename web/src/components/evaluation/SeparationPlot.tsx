@@ -8,7 +8,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts"
-import type { SplitResult } from "@/lib/api"
+import { scoreOf, type Sample } from "@/lib/api"
 
 /**
  * Every sample in the corpus as one dot, positioned by its score, split into the row a
@@ -20,15 +20,17 @@ import type { SplitResult } from "@/lib/api"
  * flatter and a scatter cannot.
  */
 export function SeparationPlot({
-  split,
-  metric,
+  samples,
+  candidate,
   threshold,
 }: {
-  split: SplitResult
-  metric: "clip" | "dino"
+  samples: Sample[]
+  candidate: string
   threshold: number
 }) {
-  const key = `${metric}_score` as "clip_score" | "dino_score"
+  // A candidate that did not score a sample is absent from the plot rather than drawn at
+  // zero — an invented dot would imply a measurement nobody made.
+  const scored = samples.filter((s) => scoreOf(s, candidate) !== null)
 
   // Jitter the y position so identical scores don't hide behind each other. Deterministic
   // from the sample_id: a re-render must not reshuffle the dots, or the reader sees motion
@@ -37,9 +39,14 @@ export function SeparationPlot({
     ((id.split("").reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7) % 100) / 100 - 0.5) * 0.55
 
   const points = (verdict: "ACCEPT" | "REJECT", row: number) =>
-    split.samples
-      .filter((s) => s.human === verdict)
-      .map((s) => ({ x: s[key], y: row + jitter(s.sample_id), id: s.sample_id, mode: s.mode }))
+    scored
+      .filter((s) => s.verdict === verdict)
+      .map((s) => ({
+        x: scoreOf(s, candidate) as number,
+        y: row + jitter(s.sample_id),
+        id: s.sample_id,
+        prompt: s.prompt ?? "",
+      }))
 
   const accepts = points("ACCEPT", 1)
   const rejects = points("REJECT", 0)
@@ -58,7 +65,7 @@ export function SeparationPlot({
               domain={[Math.min(...all) - pad, Math.max(...all) + pad]}
               tickFormatter={(v: number) => v.toFixed(2)}
               className="text-xs"
-              label={{ value: `${metric.toUpperCase()} score →`, position: "insideBottom", offset: -12 }}
+              label={{ value: `${candidate} score →`, position: "insideBottom", offset: -12 }}
             />
             <YAxis
               type="number"
@@ -76,11 +83,11 @@ export function SeparationPlot({
               // jitter and must never be shown as if it were data.
               content={({ active, payload }) => {
                 if (!active || !payload?.length) return null
-                const p = payload[0].payload as { x: number; mode: string }
+                const p = payload[0].payload as { x: number; prompt: string }
                 return (
                   <div className="rounded border border-border bg-background px-2 py-1 text-xs shadow-sm">
                     <span className="font-mono tabular-nums">{p.x.toFixed(4)}</span>
-                    <span className="ml-2 text-muted-foreground">{p.mode}</span>
+                    <span className="ml-2 max-w-[220px] truncate text-muted-foreground">{p.prompt}</span>
                   </div>
                 )
               }}
@@ -98,7 +105,7 @@ export function SeparationPlot({
         </ResponsiveContainer>
       </div>
       <p className="text-xs text-muted-foreground">
-        Each dot is one real image ({split.samples.length} shown). Vertical position is only
+        Each dot is one real image ({scored.length} shown). Vertical position is only
         spread to stop dots overlapping — it carries no meaning. If the two rows overlap across
         the threshold line, this metric cannot separate what a human could.
       </p>

@@ -1,7 +1,6 @@
 import { Outlet } from "react-router-dom"
 import { Nav } from "@/components/Nav"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { env } from "@/lib/env"
 
 export function Layout() {
   return (
@@ -10,7 +9,9 @@ export function Layout() {
       <header className="flex flex-col gap-3 border-b border-border py-5 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-xl font-semibold text-foreground">LensGuard</h1>
-          <p className="text-sm text-muted-foreground">A visual asset quality gate.</p>
+          <p className="text-sm text-muted-foreground">
+            Which metric can stand in for human judgement — and whether any can.
+          </p>
         </div>
         <Nav />
       </header>
@@ -20,8 +21,7 @@ export function Layout() {
       </main>
 
       <footer className="border-t border-border py-4 text-xs text-muted-foreground">
-        Backend: <code className="font-mono">{env.SPACE_ID}</code> · generated assets and
-        rejections expire after 30 days.
+        Running locally. Nothing on this page left your machine.
       </footer>
       </div>
     </TooltipProvider>

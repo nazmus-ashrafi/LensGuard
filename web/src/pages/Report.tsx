@@ -1,0 +1,254 @@
+import { getProject, getReport, type LeaderboardEntry, type Performance } from "@/lib/api"
+import { useAsync } from "@/lib/useAsync"
+import { ErrorNote } from "@/components/ErrorNote"
+import { Skeleton } from "@/components/ui/skeleton"
+import { SeparationPlot } from "@/components/evaluation/SeparationPlot"
+
+/**
+ * Which candidate can stand in for human judgement — and whether any of them can.
+ *
+ * Every number here is read from the frozen artifact, never recomputed in the browser: a
+ * page that re-derives what it displays can drift from what was actually frozen, and then
+ * the page and the record disagree about what was measured.
+ *
+ * The honesty blocks are deliberately placed **above** the per-candidate detail rather than
+ * in a footer. A reader who stops after the leaderboard must still have seen them, because
+ * the leaderboard on its own is exactly the misleading artifact this product exists to
+ * criticise elsewhere.
+ */
+
+function signed(value: number | null | undefined) {
+  return value === null || value === undefined ? "—" : `${value >= 0 ? "+" : ""}${value.toFixed(2)}`
+}
+
+function pct(value: number | null | undefined) {
+  return value === null || value === undefined ? "—" : `${(value * 100).toFixed(0)}%`
+}
+
+/** The interval drawn, so its width is obvious rather than something to compute. */
+function IntervalBar({ p }: { p: Performance }) {
+  if (p.j_low === null || p.j_high === null) return null
+  // J runs -1..1; map to 0..100%.
+  const toPct = (j: number) => ((Math.max(-1, Math.min(1, j)) + 1) / 2) * 100
+  const left = toPct(p.j_low)
+  const width = Math.max(1.5, toPct(p.j_high) - left)
+  return (
+    <div className="relative mt-1 h-1.5 w-full max-w-[180px] rounded bg-muted">
+      {/* Zero is the line that matters: an interval crossing it has shown nothing. */}
+      <div className="absolute left-1/2 h-1.5 w-px bg-foreground/40" />
+      <div
+        className={`absolute h-1.5 rounded ${p.beats_chance ? "bg-emerald-500" : "bg-foreground/45"}`}
+        style={{ left: `${left}%`, width: `${width}%` }}
+      />
+    </div>
+  )
+}
+
+function Verdict({ entry }: { entry: LeaderboardEntry }) {
+  if (!entry.applicable) {
+    return <span className="text-xs text-muted-foreground">{entry.skipped_reason}</span>
+  }
+  if (entry.heldout.beats_chance) {
+    return <span className="text-sm font-medium text-emerald-600 dark:text-emerald-400">beats chance</span>
+  }
+  if (entry.ties_with.length > 0) {
+    return (
+      <span className="text-sm text-amber-600 dark:text-amber-400">
+        ties {entry.ties_with.join(", ")}
+      </span>
+    )
+  }
+  return (
+    <span className="text-sm font-medium text-destructive">no better than chance</span>
+  )
+}
+
+export function Report() {
+  const report = useAsync(getReport)
+  const project = useAsync(getProject)
+
+  if (report.loading) return <Skeleton className="h-96 w-full" />
+  if (report.error) {
+    return (
+      <ErrorNote
+        error={report.error}
+        title="No report yet"
+        hint="Run `lensguard bake-off` in the project directory, then reload."
+      />
+    )
+  }
+  if (!report.data) return null
+
+  const r = report.data
+  const usable = r.leaderboard.filter((e) => e.applicable)
+
+  return (
+    <section className="space-y-8">
+      <header className="space-y-2">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h2 className="text-lg font-semibold">{r.project ?? "Report"}</h2>
+          <span className="text-sm text-muted-foreground">
+            {r.corpus.labelled} labelled · {r.corpus.calibration} calibration /{" "}
+            {r.corpus.heldout} held-out
+          </span>
+          <span className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground">
+            frozen {r.derived_at.slice(0, 10)}
+          </span>
+        </div>
+        <p className="max-w-prose text-sm text-muted-foreground">
+          Each candidate's threshold was fitted on the calibration split alone, then read{" "}
+          <span className="font-medium text-foreground">once</span> on held-out data it had
+          never seen. Youden's J is sensitivity + specificity − 1, so{" "}
+          <span className="font-medium text-foreground">zero means no discrimination</span>.
+        </p>
+      </header>
+
+      {!r.corpus.all_labels_blind && (
+        <div className="rounded-md border border-destructive/50 bg-destructive/5 p-4 text-sm">
+          <span className="font-semibold">Some labels were made with a score visible.</span> A
+          verdict anchored to the machine's opinion makes the threshold fitted from it
+          circular. These numbers cannot be trusted.
+        </div>
+      )}
+
+      {/* The leaderboard. */}
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[620px] text-left">
+          <thead>
+            <tr className="text-xs uppercase tracking-wide text-muted-foreground">
+              <th className="pb-2 pr-4 font-medium">Candidate</th>
+              <th className="pb-2 pr-4 font-medium">Held-out J</th>
+              <th className="pb-2 pr-4 font-medium">95% CI</th>
+              <th className="pb-2 pr-4 font-medium">Sens / Spec</th>
+              <th className="pb-2 font-medium">Verdict</th>
+            </tr>
+          </thead>
+          <tbody>
+            {r.leaderboard.map((e) => (
+              <tr key={e.candidate} className="border-t border-border align-top">
+                <td className="py-3 pr-4">
+                  <span className="font-mono text-sm font-semibold">{e.candidate}</span>
+                  {e.applicable && e.threshold !== null && (
+                    <div className="text-xs text-muted-foreground">
+                      threshold {e.threshold.toFixed(4)}
+                    </div>
+                  )}
+                </td>
+                <td className="py-3 pr-4">
+                  <span className="font-mono text-sm font-semibold tabular-nums">
+                    {e.applicable ? signed(e.heldout.youden_j) : "—"}
+                  </span>
+                  {e.applicable && <IntervalBar p={e.heldout} />}
+                </td>
+                <td className="py-3 pr-4 font-mono text-xs tabular-nums text-muted-foreground">
+                  {e.applicable ? `${signed(e.heldout.j_low)} – ${signed(e.heldout.j_high)}` : "—"}
+                </td>
+                <td className="py-3 pr-4 font-mono text-xs tabular-nums text-muted-foreground">
+                  {e.applicable
+                    ? `${pct(e.heldout.sensitivity)} / ${pct(e.heldout.specificity)}`
+                    : `${e.coverage}/${e.total} scored`}
+                </td>
+                <td className="py-3">
+                  <Verdict entry={e} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Placed here, directly beneath the table, and never below the fold: a reader who
+          stops after the leaderboard must still have seen these. */}
+      <div className="space-y-3">
+        {r.honesty.selection_effect && (
+          <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-4 text-sm">
+            <span className="font-semibold">⚠ Selection effect.</span>{" "}
+            {r.honesty.selection_effect}
+          </div>
+        )}
+        {r.honesty.labels_to_separate && (
+          <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-4 text-sm">
+            <span className="font-semibold">⚠ Cannot separate the leaders.</span> Their
+            intervals overlap at this sample size, so ordering them would invent a precision
+            this corpus does not have. About{" "}
+            <span className="font-medium">{r.honesty.labels_to_separate} more labels</span>{" "}
+            would resolve it.
+          </div>
+        )}
+        {r.holdout_queries.length > 1 && (
+          <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-4 text-sm">
+            <span className="font-semibold">⚠ The held-out split has been read</span>{" "}
+            {r.holdout_queries.length} times under different inputs. Only the first reading
+            was unbiased; each later one was taken after seeing the previous result.
+          </div>
+        )}
+        {r.honesty.majority_baseline !== null && (
+          <p className="text-xs text-muted-foreground">
+            Always answering with the majority class would agree{" "}
+            {pct(r.honesty.majority_baseline)} of the time. That is why this reports J and
+            not accuracy — on a corpus this lopsided, accuracy flatters any rule.
+          </p>
+        )}
+      </div>
+
+      {/* The decision, stated plainly. */}
+      {r.honesty.no_candidate_beat_chance ? (
+        <div className="space-y-2 rounded-md border border-destructive/50 bg-destructive/5 p-4">
+          <h3 className="text-base font-semibold">No candidate beat chance on held-out data</h3>
+          <p className="text-sm">
+            That is a finding, not a failure. None of these can stand in for human judgement
+            on this corpus, and shipping one anyway would be a verdict wearing authority it
+            has not earned.
+          </p>
+        </div>
+      ) : (
+        r.chosen && (
+          <div className="space-y-2 rounded-md border border-emerald-500/40 bg-emerald-500/5 p-4">
+            <h3 className="text-base font-semibold">
+              {r.chosen.candidate} at {r.chosen.threshold.toFixed(4)}
+            </h3>
+            {r.chosen.caveat && <p className="text-sm text-muted-foreground">{r.chosen.caveat}</p>}
+          </div>
+        )
+      )}
+
+      {/* Per-candidate evidence. */}
+      <div className="space-y-3">
+        <h3 className="text-base font-semibold">Does each candidate separate the classes?</h3>
+        <p className="max-w-prose text-sm text-muted-foreground">
+          Every sample as one real dot — nothing bucketed, smoothed or averaged. Shown on the
+          calibration split, which is the data each threshold was fitted to, i.e. the
+          candidate's best case. If the two rows overlap across the line, it cannot separate
+          what a human could.
+        </p>
+        {usable.map((e) => (
+          <div key={e.candidate} className="space-y-1 rounded-md border border-border p-4">
+            <div className="flex flex-wrap items-baseline gap-x-3">
+              <h4 className="font-mono text-sm font-semibold">{e.candidate}</h4>
+              <span className="text-xs text-muted-foreground">
+                calibration J {signed(e.calibration.youden_j)} → held-out{" "}
+                {signed(e.heldout.youden_j)}
+              </span>
+            </div>
+            <SeparationPlot
+              samples={r.samples.filter((s) => s.split === "calibration")}
+              candidate={e.candidate}
+              threshold={e.threshold ?? 0}
+            />
+          </div>
+        ))}
+      </div>
+
+      <p className="text-xs text-muted-foreground">
+        {project.data && (
+          <>
+            Project at <code className="font-mono">{project.data.root}</code>.{" "}
+          </>
+        )}
+        Artifact v{r.artifact_version}, derived {r.derived_at.slice(0, 10)}. The split was
+        assigned before any labelling and stored, so it could not be reshaped once the
+        outcomes were visible.
+      </p>
+    </section>
+  )
+}
