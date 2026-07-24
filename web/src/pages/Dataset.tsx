@@ -90,16 +90,30 @@ export function Dataset() {
       </div>
 
       <div className="overflow-x-auto">
-        <Table>
+        {/* table-fixed so the columns share the available width and long text wraps inside
+            its cell instead of stretching the table off-screen — which is what pushed the
+            leftmost image column out of view. Scores get a fixed slice; prompt and comment
+            take the rest. */}
+        <Table className="table-fixed">
+          <colgroup>
+            <col className="w-16" />
+            <col className="w-[28%]" />
+            <col className="w-24" />
+            <col className="w-28" />
+            <col className="w-[30%]" />
+            {candidates.map((c) => (
+              <col key={c} className="w-20" />
+            ))}
+          </colgroup>
           <TableHeader>
             <TableRow>
-              <TableHead className="w-14" />
+              <TableHead />
               <TableHead>Prompt</TableHead>
-              <TableHead className="w-28">Split</TableHead>
-              <TableHead className="w-32">Human</TableHead>
-              <TableHead className="w-64">Comment</TableHead>
+              <TableHead>Split</TableHead>
+              <TableHead>Human</TableHead>
+              <TableHead>Comment</TableHead>
               {candidates.map((c) => (
-                <TableHead key={c} className="w-24 text-right font-mono text-xs">
+                <TableHead key={c} className="text-right font-mono text-xs">
                   {c}
                 </TableHead>
               ))}
@@ -137,16 +151,18 @@ function Row({
 }) {
   return (
     <TableRow>
-      <TableCell>
+      <TableCell className="align-top">
         <Thumb sampleId={sample.sample_id} alt={sample.prompt ?? sample.sample_id} side="right" />
       </TableCell>
-      <TableCell className="max-w-[22rem]">
-        <div className="truncate text-sm">{sample.prompt || <Absent />}</div>
+      {/* whitespace-normal + break-words override TableCell's default nowrap, so a long
+          prompt wraps within its column instead of widening the table. */}
+      <TableCell className="align-top whitespace-normal break-words text-sm">
+        {sample.prompt || <Absent />}
       </TableCell>
-      <TableCell className="text-xs text-muted-foreground">
+      <TableCell className="align-top text-xs text-muted-foreground">
         {sample.split === "heldout" ? "held-out" : "calibration"}
       </TableCell>
-      <TableCell>
+      <TableCell className="align-top">
         {sample.verdict === null ? (
           <Absent what="not yet judged" />
         ) : sample.verdict === "ACCEPT" ? (
@@ -155,14 +171,14 @@ function Row({
           <div className="space-y-0.5">
             <span className="text-sm text-destructive">rejected</span>
             {sample.failure_tag && (
-              <div className="text-[11px] leading-tight text-muted-foreground">
+              <div className="whitespace-normal text-[11px] leading-tight text-muted-foreground">
                 {TAG_LABEL.get(sample.failure_tag) ?? sample.failure_tag}
               </div>
             )}
           </div>
         )}
       </TableCell>
-      <TableCell className="align-top">
+      <TableCell className="align-top whitespace-normal break-words">
         {sample.verdict === null ? (
           <Absent what="judge it first" />
         ) : (
@@ -170,12 +186,12 @@ function Row({
         )}
       </TableCell>
       {candidates.map((c) => (
-        <TableCell key={c} className="text-right font-mono text-xs tabular-nums">
+        <TableCell key={c} className="align-top text-right font-mono text-xs tabular-nums">
           {c in sample.scores ? (
             sample.scores[c].toFixed(4)
           ) : (
             // Distinct from a score of zero, which would be a measurement.
-            <Absent what="not scored" />
+            <Absent what="—" />
           )}
         </TableCell>
       ))}
