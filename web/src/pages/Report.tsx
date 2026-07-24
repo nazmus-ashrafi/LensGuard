@@ -256,6 +256,37 @@ export function Report() {
           candidate's best case. If the two rows overlap across the line, it cannot separate
           what a human could.
         </p>
+        {/* The composite comes first and is styled apart: it is the rule a pipeline would
+            actually deploy, so it is the row a reader should meet before the parts it is
+            built from. A primary-tinted border and ground set it off from the individual
+            candidates without competing with the green/red verdict colours. */}
+        {combined && (
+          <div className="space-y-1 rounded-md border-2 border-primary/50 bg-primary/5 p-4">
+            <div className="flex flex-wrap items-baseline gap-x-3">
+              <h4 className="font-mono text-sm font-semibold text-primary">
+                {combined.candidate}
+              </h4>
+              <span className="rounded bg-primary/15 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+                the rule you'd deploy
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {combined.components.join(" AND ")} · calibration{" "}
+                {signed(combined.calibration.youden_j)} → held-out{" "}
+                {signed(combined.heldout.youden_j)}
+              </span>
+            </div>
+            <p className="max-w-prose pt-1 text-xs text-muted-foreground">
+              An image passes only if every candidate passes. Measured, not fitted — see the
+              note under the leaderboard.
+            </p>
+            {/* No separation plot: a conjunction has no single axis to plot along. The
+                matrix is the only honest picture of it. */}
+            <div className="pt-3">
+              <ConfusionMatrix samples={r.samples} candidate={combined.candidate} />
+            </div>
+          </div>
+        )}
+
         {usable.map((e) => (
           <div key={e.candidate} className="space-y-1 rounded-md border border-border p-4">
             <div className="flex flex-wrap items-baseline gap-x-3">
@@ -275,24 +306,6 @@ export function Report() {
             </div>
           </div>
         ))}
-
-        {combined && (
-          <div className="space-y-1 rounded-md border border-border bg-muted/30 p-4">
-            <div className="flex flex-wrap items-baseline gap-x-3">
-              <h4 className="font-mono text-sm font-semibold">{combined.candidate}</h4>
-              <span className="text-xs text-muted-foreground">
-                {combined.components.join(" AND ")} · calibration{" "}
-                {signed(combined.calibration.youden_j)} → held-out{" "}
-                {signed(combined.heldout.youden_j)}
-              </span>
-            </div>
-            {/* No separation plot: a conjunction has no single axis to plot along. The
-                matrix is the only honest picture of it. */}
-            <div className="pt-3">
-              <ConfusionMatrix samples={r.samples} candidate={combined.candidate} />
-            </div>
-          </div>
-        )}
       </div>
 
       <p className="text-xs text-muted-foreground">
