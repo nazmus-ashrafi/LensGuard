@@ -112,6 +112,10 @@ def build_report(conn: sqlite3.Connection, candidates: list[str] | None = None) 
             {
                 "candidate": chosen.candidate,
                 "threshold": chosen.threshold,
+                # Frozen with the threshold: without it, `Gate.check()` in a user's own
+                # pipeline would evaluate a distance backwards and pass exactly the images
+                # it should block.
+                "higher_is_better": leaderboard.higher_is_better(chosen.candidate),
                 "youden_j": chosen.heldout.youden_j,
                 "j_low": chosen.heldout.j_low,
                 "j_high": chosen.heldout.j_high,
@@ -172,8 +176,9 @@ def _gate_decisions(row: dict, entries: list[leaderboard.Entry]) -> dict[str, bo
             # The conjunction, so the matrix works for it too — which is the view the demo
             # app showed. Undefined, not failed, when any component is missing a score.
             parts = [
-                row.get(f"{c}_score") is not None
-                and row[f"{c}_score"] >= by_name[c].threshold
+                leaderboard.passes(
+                    row[f"{c}_score"], by_name[c].threshold, leaderboard.higher_is_better(c)
+                )
                 for c in entry.components
                 if row.get(f"{c}_score") is not None
             ]
@@ -181,7 +186,13 @@ def _gate_decisions(row: dict, entries: list[leaderboard.Entry]) -> dict[str, bo
             decisions[entry.candidate] = all(parts) if complete else None
             continue
         value = row.get(f"{entry.candidate}_score")
-        decisions[entry.candidate] = None if value is None else value >= entry.threshold
+        decisions[entry.candidate] = (
+            None
+            if value is None
+            else leaderboard.passes(
+                value, entry.threshold, leaderboard.higher_is_better(entry.candidate)
+            )
+        )
     return decisions
 
 

@@ -37,6 +37,9 @@ class Gate:
 
     candidate: str
     threshold: float
+    #: False for a distance like LPIPS, where a LOW score is good. Frozen with the threshold
+    #: because a gate evaluated in the wrong direction passes exactly what it should block.
+    higher_is_better: bool
     youden_j: float | None
     j_low: float | None
     j_high: float | None
@@ -75,6 +78,9 @@ class Gate:
         return cls(
             candidate=chosen["candidate"],
             threshold=chosen["threshold"],
+            # Defaults True only so an artifact written before this field existed still
+            # loads; every artifact this build writes carries it explicitly.
+            higher_is_better=chosen.get("higher_is_better", True),
             youden_j=chosen.get("youden_j"),
             j_low=chosen.get("j_low"),
             j_high=chosen.get("j_high"),
@@ -95,7 +101,8 @@ class Gate:
         value = scores.get(self.candidate)
         if value is None:
             return "not_scored"
-        return "passed" if value >= self.threshold else "failed"
+        cleared = value >= self.threshold if self.higher_is_better else value <= self.threshold
+        return "passed" if cleared else "failed"
 
 
 def write(path: Path, payload: dict[str, Any], *, force: bool = False) -> None:

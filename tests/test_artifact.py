@@ -23,6 +23,7 @@ def payload(**overrides) -> dict:
         "chosen": {
             "candidate": "dino",
             "threshold": 0.7158,
+            "higher_is_better": True,
             "youden_j": 0.61,
             "j_low": 0.38,
             "j_high": 0.78,
@@ -115,3 +116,45 @@ class TestWrite:
         path = tmp_path / "lensguard.json"
         write(path, payload())
         assert Gate.load(path).threshold == 0.7158
+
+
+class TestDirection:
+    """A gate evaluated in the wrong direction passes exactly what it should block.
+
+    The artifact carries `higher_is_better` alongside the threshold so a distance metric
+    like LPIPS is enforced correctly inside a user's own pipeline — the one place this
+    product runs where nobody is watching.
+    """
+
+    def distance_gate(self, tmp_path):
+        path = tmp_path / "lpips.json"
+        chosen = {
+            "candidate": "lpips",
+            "threshold": 0.30,
+            "higher_is_better": False,
+            "youden_j": 0.7,
+            "j_low": 0.5,
+            "j_high": 0.85,
+            "enforceable": True,
+            "caveat": None,
+        }
+        path.write_text(json.dumps(payload(chosen=chosen)), encoding="utf-8")
+        return Gate.load(path)
+
+    def test_a_low_distance_passes(self, tmp_path):
+        assert self.distance_gate(tmp_path).check({"lpips": 0.05}) == "passed"
+
+    def test_a_high_distance_fails(self, tmp_path):
+        assert self.distance_gate(tmp_path).check({"lpips": 0.90}) == "failed"
+
+    def test_exactly_at_the_threshold_passes_either_direction(self, tmp_path):
+        assert self.distance_gate(tmp_path).check({"lpips": 0.30}) == "passed"
+
+    def test_an_older_artifact_without_the_field_defaults_to_higher_is_better(self, tmp_path):
+        chosen = dict(payload()["chosen"])
+        del chosen["higher_is_better"]
+        path = tmp_path / "old.json"
+        path.write_text(json.dumps(payload(chosen=chosen)), encoding="utf-8")
+        gate = Gate.load(path)
+        assert gate.higher_is_better is True
+        assert gate.check({"dino": 0.9}) == "passed"

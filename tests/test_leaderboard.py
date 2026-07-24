@@ -183,3 +183,77 @@ class TestTiesAndHonesty:
     def test_labels_needed_is_reported_only_when_leaders_actually_tie(self):
         cal = separable()
         assert leaderboard.labels_needed_to_separate(leaderboard.build(cal, cal, ["good"])) is None
+
+
+class TestMetricDirection:
+    """A distance metric must not be scored as though higher were better.
+
+    Until 2026-07-24 every comparison was hardcoded `score >= threshold`. A perfectly
+    separable LPIPS column therefore reported J = 0.0 — "no better than chance" — for a
+    metric that separates the classes exactly. It was never caught because LPIPS is skipped
+    on coverage in our own corpus (20 of 97 scored), so nothing exercised it.
+
+    A confidently wrong number is the one output this product exists to prevent, so the
+    regression is pinned in both directions.
+    """
+
+    def inverted(self, n: int = 10) -> list[dict]:
+        """LPIPS is a perceptual distance: accepts are CLOSE (low), rejects are far (high)."""
+        spec = [(f"a{i}", "ACCEPT", {"lpips": 0.05}) for i in range(n)]
+        spec += [(f"r{i}", "REJECT", {"lpips": 0.80}) for i in range(n)]
+        return rows(spec)
+
+    def test_a_separable_distance_metric_scores_one_not_zero(self):
+        data = self.inverted()
+        t = leaderboard.fit_threshold(data, "lpips")
+        p = leaderboard.measure(data, "lpips", t)
+        assert p.youden_j == 1.0, (
+            "a distance metric that separates the classes perfectly was reported as no "
+            "better than chance — the direction is being ignored"
+        )
+        assert p.sensitivity == 1.0 and p.specificity == 1.0
+
+    def test_a_similarity_metric_is_unaffected(self):
+        p = leaderboard.measure(separable("good"), "good", 0.5)
+        assert p.youden_j == 1.0
+
+    def test_direction_lookup(self):
+        assert leaderboard.higher_is_better("clip")
+        assert leaderboard.higher_is_better("dino")
+        assert not leaderboard.higher_is_better("lpips")
+
+    def test_the_boundary_is_inclusive_in_both_directions(self):
+        assert leaderboard.passes(0.5, 0.5, ascending=True)
+        assert leaderboard.passes(0.5, 0.5, ascending=False), (
+            "a score exactly at the threshold must pass whichever way the metric runs"
+        )
+        assert not leaderboard.passes(0.6, 0.5, ascending=False)
+        assert not leaderboard.passes(0.4, 0.5, ascending=True)
+
+    def test_ties_break_toward_stricter_which_is_LOWER_for_a_distance(self):
+        # Mirror of the similarity case: accepts {0.5, 0.1}, rejects {0.9, 0.3} inverted.
+        data = rows(
+            [("a1", "ACCEPT", {"lpips": 0.5}), ("a2", "ACCEPT", {"lpips": 0.1}),
+             ("r1", "REJECT", {"lpips": 0.9}), ("r2", "REJECT", {"lpips": 0.3})]
+        )
+        t = leaderboard.fit_threshold(data, "lpips")
+        assert t == 0.2, (
+            "for a distance, the stricter threshold is the LOWER one — harder to pass"
+        )
+
+    def test_a_composite_mixing_a_similarity_and_a_distance(self):
+        """The conjunction must apply each component's own direction."""
+        data = rows(
+            [(f"a{i}", "ACCEPT", {"good": 0.9, "lpips": 0.05}) for i in range(10)]
+            + [(f"r{i}", "REJECT", {"good": 0.1, "lpips": 0.80}) for i in range(10)]
+        )
+        thresholds = {
+            "good": leaderboard.fit_threshold(data, "good"),
+            "lpips": leaderboard.fit_threshold(data, "lpips"),
+        }
+        perf, coverage = leaderboard.measure_composite(data, thresholds)
+        assert coverage == 20
+        assert perf.youden_j == 1.0, (
+            "one shared comparison rule would score the distance backwards and drag the "
+            "whole conjunction to chance"
+        )

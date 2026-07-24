@@ -72,6 +72,30 @@ class Entry:
         return bool(self.components)
 
 
+# Candidates where a LOWER score is better. LPIPS is a perceptual *distance*: 0.0 means
+# identical, so an accept scores low.
+#
+# ⚠️ This map is a stopgap. Direction belongs on the candidate contract (`higher_is_better`,
+# task P1.3) so a plugin author declares it rather than editing this file. It lives here
+# because the alternative — assuming higher-is-better for everything, as the code did until
+# 2026-07-24 — makes a perfectly separable inverted metric report J = 0.0, "no better than
+# chance". A confidently wrong number is the one output this product must never produce.
+LOWER_IS_BETTER = frozenset({"lpips"})
+
+
+def higher_is_better(candidate: str) -> bool:
+    return candidate not in LOWER_IS_BETTER
+
+
+def passes(value: float, threshold: float, ascending: bool) -> bool:
+    """Would this score clear the gate?
+
+    The boundary is inclusive in both directions — a score exactly at the threshold passes —
+    so the rule a threshold was fitted under is the rule that ships.
+    """
+    return value >= threshold if ascending else value <= threshold
+
+
 def _rate(successes: int, n: int) -> float | None:
     return successes / n if n else None
 
@@ -87,18 +111,21 @@ def measure(rows: list[dict], candidate: str, threshold: float) -> Performance:
     product must never err in.
     """
     column = f"{candidate}_score"
+    ascending = higher_is_better(candidate)
     scored = [r for r in rows if r.get(column) is not None]
     accepts = [r for r in scored if r["verdict"] == "ACCEPT"]
     rejects = [r for r in scored if r["verdict"] == "REJECT"]
 
-    sens = _rate(sum(1 for r in accepts if r[column] >= threshold), len(accepts))
-    spec = _rate(sum(1 for r in rejects if r[column] < threshold), len(rejects))
+    hits = sum(1 for r in accepts if passes(r[column], threshold, ascending))
+    correct_rejects = sum(1 for r in rejects if not passes(r[column], threshold, ascending))
+    sens = _rate(hits, len(accepts))
+    spec = _rate(correct_rejects, len(rejects))
 
     j = j_low = j_high = None
     if sens is not None and spec is not None:
         j = sens + spec - 1
-        s_lo, s_hi = wilson_interval(sum(1 for r in accepts if r[column] >= threshold), len(accepts))
-        p_lo, p_hi = wilson_interval(sum(1 for r in rejects if r[column] < threshold), len(rejects))
+        s_lo, s_hi = wilson_interval(hits, len(accepts))
+        p_lo, p_hi = wilson_interval(correct_rejects, len(rejects))
         j_low, j_high = s_lo + p_lo - 1, s_hi + p_hi - 1
 
     return Performance(
@@ -116,10 +143,13 @@ def measure(rows: list[dict], candidate: str, threshold: float) -> Performance:
 def fit_threshold(rows: list[dict], candidate: str) -> float | None:
     """The threshold maximising Youden's J on these rows. None if a class is absent.
 
-    Ties break toward the stricter (higher) threshold, matching `derivation.pick_threshold`
-    — ties are common at this sample size and an unstated tie-break is a hidden judgement.
+    Ties break toward the **stricter** threshold, matching `derivation.pick_threshold` — ties
+    are common at this sample size and an unstated tie-break is a hidden judgement. Note that
+    "stricter" flips with direction: for a higher-is-better metric it is the *higher*
+    threshold, for a distance it is the *lower* one. Both mean "harder to pass".
     """
     column = f"{candidate}_score"
+    ascending = higher_is_better(candidate)
     scored = [r for r in rows if r.get(column) is not None]
     accepts = [r[column] for r in scored if r["verdict"] == "ACCEPT"]
     rejects = [r[column] for r in scored if r["verdict"] == "REJECT"]
@@ -128,10 +158,14 @@ def fit_threshold(rows: list[dict], candidate: str) -> float | None:
 
     best_j, best_threshold = None, None
     for threshold in candidate_thresholds(accepts + rejects):
-        sens = sum(1 for s in accepts if s >= threshold) / len(accepts)
-        spec = sum(1 for s in rejects if s < threshold) / len(rejects)
+        sens = sum(1 for s in accepts if passes(s, threshold, ascending)) / len(accepts)
+        spec = sum(1 for s in rejects if not passes(s, threshold, ascending)) / len(rejects)
         j = sens + spec - 1
-        if best_j is None or j > best_j or (j == best_j and threshold > best_threshold):
+        stricter = (
+            best_threshold is not None
+            and (threshold > best_threshold if ascending else threshold < best_threshold)
+        )
+        if best_j is None or j > best_j or (j == best_j and stricter):
             best_j, best_threshold = j, threshold
     return best_threshold
 
@@ -202,20 +236,26 @@ def measure_composite(
     columns = [f"{c}_score" for c in thresholds]
     scored = [r for r in rows if all(r.get(col) is not None for col in columns)]
 
-    def passes(row: dict) -> bool:
-        return all(row[f"{c}_score"] >= t for c, t in thresholds.items())
+    def all_pass(row: dict) -> bool:
+        # Each component keeps its own direction — a conjunction of a similarity and a
+        # distance is perfectly legitimate and must not be evaluated with one rule.
+        return all(
+            passes(row[f"{c}_score"], t, higher_is_better(c)) for c, t in thresholds.items()
+        )
 
     accepts = [r for r in scored if r["verdict"] == "ACCEPT"]
     rejects = [r for r in scored if r["verdict"] == "REJECT"]
 
-    sens = _rate(sum(1 for r in accepts if passes(r)), len(accepts))
-    spec = _rate(sum(1 for r in rejects if not passes(r)), len(rejects))
+    hits = sum(1 for r in accepts if all_pass(r))
+    correct_rejects = sum(1 for r in rejects if not all_pass(r))
+    sens = _rate(hits, len(accepts))
+    spec = _rate(correct_rejects, len(rejects))
 
     j = j_low = j_high = None
     if sens is not None and spec is not None:
         j = sens + spec - 1
-        s_lo, s_hi = wilson_interval(sum(1 for r in accepts if passes(r)), len(accepts))
-        p_lo, p_hi = wilson_interval(sum(1 for r in rejects if not passes(r)), len(rejects))
+        s_lo, s_hi = wilson_interval(hits, len(accepts))
+        p_lo, p_hi = wilson_interval(correct_rejects, len(rejects))
         j_low, j_high = s_lo + p_lo - 1, s_hi + p_hi - 1
 
     return (
