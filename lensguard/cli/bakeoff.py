@@ -53,7 +53,45 @@ def _performance_dict(p: leaderboard.Performance) -> dict:
         "youden_j": p.youden_j,
         "j_low": p.j_low,
         "j_high": p.j_high,
+        "sens_low": p.sens_low,
+        "sens_high": p.sens_high,
+        "spec_low": p.spec_low,
+        "spec_high": p.spec_high,
         "beats_chance": p.beats_chance,
+    }
+
+
+def _roc(entry: leaderboard.Entry, calibration: list[dict]) -> dict | None:
+    """The calibration staircase plus the single held-out point.
+
+    None for a skipped candidate and for the composite — a conjunction has no single score
+    axis to sweep along, so it has no curve. The held-out side is one point by construction:
+    the chosen threshold, read once.
+    """
+    if not entry.applicable or entry.is_composite:
+        return None
+    curve = leaderboard.roc_points(calibration, entry.candidate)
+    if not curve:
+        return None
+    cal, held = entry.calibration, entry.heldout
+    return {
+        "curve": curve,
+        # Where the fitted threshold sits on the curve above.
+        "chosen": {
+            "fpr": None if cal.specificity is None else 1 - cal.specificity,
+            "tpr": cal.sensitivity,
+            "threshold": entry.threshold,
+        },
+        # One dot, with an interval on each axis — five held-out accepts cannot support a
+        # point estimate presented without one.
+        "heldout": {
+            "fpr": None if held.specificity is None else 1 - held.specificity,
+            "tpr": held.sensitivity,
+            "fpr_low": None if held.spec_high is None else 1 - held.spec_high,
+            "fpr_high": None if held.spec_low is None else 1 - held.spec_low,
+            "tpr_low": held.sens_low,
+            "tpr_high": held.sens_high,
+        },
     }
 
 
@@ -104,6 +142,7 @@ def build_report(conn: sqlite3.Connection, candidates: list[str] | None = None) 
                 "components": e.components,
                 "calibration": _performance_dict(e.calibration),
                 "heldout": _performance_dict(e.heldout),
+                "roc": _roc(e, calibration),
                 "ties_with": e.ties_with,
             }
             for e in entries

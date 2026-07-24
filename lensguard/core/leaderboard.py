@@ -38,6 +38,12 @@ class Performance:
     youden_j: float | None
     j_low: float | None
     j_high: float | None
+    #: Wilson bounds on each component, kept rather than folded away into the J interval —
+    #: the ROC dot needs error bars on both axes or it implies a precision it does not have.
+    sens_low: float | None = None
+    sens_high: float | None = None
+    spec_low: float | None = None
+    spec_high: float | None = None
 
     @property
     def beats_chance(self) -> bool:
@@ -122,6 +128,7 @@ def measure(rows: list[dict], candidate: str, threshold: float) -> Performance:
     spec = _rate(correct_rejects, len(rejects))
 
     j = j_low = j_high = None
+    s_lo = s_hi = p_lo = p_hi = None
     if sens is not None and spec is not None:
         j = sens + spec - 1
         s_lo, s_hi = wilson_interval(hits, len(accepts))
@@ -137,7 +144,45 @@ def measure(rows: list[dict], candidate: str, threshold: float) -> Performance:
         youden_j=j,
         j_low=j_low,
         j_high=j_high,
+        sens_low=s_lo,
+        sens_high=s_hi,
+        spec_low=p_lo,
+        spec_high=p_hi,
     )
+
+
+def roc_points(rows: list[dict], candidate: str) -> list[dict]:
+    """Every operating point this candidate can actually reach on these rows.
+
+    One entry per achievable threshold: `(fpr, tpr, threshold, youden_j)`. This is the
+    *calibration* curve — the set of trade-offs we swept before choosing one.
+
+    🔴 There is deliberately no held-out curve. Sweeping thresholds on held-out data is the
+    self-deception the split exists to prevent, so held-out contributes exactly one point:
+    the chosen threshold, read once. The asymmetry of the picture is the methodology.
+
+    Points are the real achievable ones and nothing between them is invented — at n≈70 with
+    11 accepts this is a staircase of roughly a dozen steps, and drawing it as a smooth
+    curve would imply a resolution the corpus does not have.
+    """
+    column = f"{candidate}_score"
+    ascending = higher_is_better(candidate)
+    scored = [r for r in rows if r.get(column) is not None]
+    accepts = [r[column] for r in scored if r["verdict"] == "ACCEPT"]
+    rejects = [r[column] for r in scored if r["verdict"] == "REJECT"]
+    if not accepts or not rejects:
+        return []
+
+    points = []
+    for threshold in candidate_thresholds(accepts + rejects):
+        tpr = sum(1 for s in accepts if passes(s, threshold, ascending)) / len(accepts)
+        fpr = sum(1 for s in rejects if passes(s, threshold, ascending)) / len(rejects)
+        points.append(
+            {"fpr": fpr, "tpr": tpr, "threshold": threshold, "youden_j": tpr - fpr}
+        )
+    # Left-to-right so the staircase draws in order; ties on fpr resolved by tpr.
+    points.sort(key=lambda p: (p["fpr"], p["tpr"]))
+    return points
 
 
 def fit_threshold(rows: list[dict], candidate: str) -> float | None:

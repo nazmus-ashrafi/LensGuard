@@ -4,6 +4,7 @@ import { ErrorNote } from "@/components/ErrorNote"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SeparationPlot } from "@/components/evaluation/SeparationPlot"
 import { ConfusionMatrix } from "@/components/evaluation/ConfusionMatrix"
+import { RocCurve } from "@/components/evaluation/RocCurve"
 
 /**
  * Which candidate can stand in for human judgement — and whether any of them can.
@@ -296,11 +297,18 @@ export function Report() {
                 {signed(e.heldout.youden_j)}
               </span>
             </div>
-            <SeparationPlot
-              samples={r.samples.filter((s) => s.split === "calibration")}
-              candidate={e.candidate}
-              threshold={e.threshold ?? 0}
-            />
+            {e.roc && (
+              <div className="pt-2">
+                <RocCurve roc={e.roc} candidate={e.candidate} />
+              </div>
+            )}
+            <div className="pt-6">
+              <SeparationPlot
+                samples={r.samples.filter((s) => s.split === "calibration")}
+                candidate={e.candidate}
+                threshold={e.threshold ?? 0}
+              />
+            </div>
             <div className="pt-4">
               <ConfusionMatrix samples={r.samples} candidate={e.candidate} />
             </div>

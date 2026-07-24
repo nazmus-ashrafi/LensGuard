@@ -19,8 +19,37 @@ export interface Performance {
   youden_j: number | null
   j_low: number | null
   j_high: number | null
+  /** Wilson bounds on each component — the ROC dot's error bars. */
+  sens_low: number | null
+  sens_high: number | null
+  spec_low: number | null
+  spec_high: number | null
   /** True only when the whole interval sits above zero — not just the point estimate. */
   beats_chance: boolean
+}
+
+/** One achievable operating point on the calibration sweep. */
+export interface RocPoint {
+  fpr: number
+  tpr: number
+  threshold: number
+  youden_j: number
+}
+
+export interface Roc {
+  /** The calibration staircase — every trade-off we swept before choosing one. */
+  curve: RocPoint[]
+  /** Where the fitted threshold landed on that curve. */
+  chosen: { fpr: number | null; tpr: number | null; threshold: number }
+  /** Held-out is ONE point by construction, with an interval on each axis. */
+  heldout: {
+    fpr: number | null
+    tpr: number | null
+    fpr_low: number | null
+    fpr_high: number | null
+    tpr_low: number | null
+    tpr_high: number | null
+  }
 }
 
 export interface LeaderboardEntry {
@@ -33,6 +62,8 @@ export interface LeaderboardEntry {
   total: number
   calibration: Performance
   heldout: Performance
+  /** null for a skipped candidate and for the composite, which has no score axis. */
+  roc: Roc | null
   /** Candidates whose intervals overlap this one's — they cannot be ordered. */
   ties_with: string[]
   /** True for the conjunction row: measured, not fitted as a whole. */

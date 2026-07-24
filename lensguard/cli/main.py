@@ -52,7 +52,8 @@ def import_corpus(
             fg=typer.colors.RED,
         )
         raise typer.Exit(1)
-
+        
+    # database is created before the CSV is read
     with db.open_ledger(ledger) as conn:
         try:
             summary = importer.load(conn, csv_path, project=project)
