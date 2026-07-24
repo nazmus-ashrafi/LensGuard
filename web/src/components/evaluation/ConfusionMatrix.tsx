@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import type { Sample } from "@/lib/api"
+import { reportSampleDetails, type Sample } from "@/lib/api"
 import { Thumb } from "@/components/Thumb"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -114,7 +114,12 @@ export function ConfusionMatrix({
           <div className="flex flex-wrap gap-2">
             {selected.map((s) => (
               <div key={s.sample_id} className="w-11">
-                <Thumb sampleId={s.sample_id} alt={s.prompt ?? s.sample_id} side="right" />
+                <Thumb
+                  sampleId={s.sample_id}
+                  alt={s.prompt ?? s.sample_id}
+                  side="right"
+                  details={reportSampleDetails(s)}
+                />
               </div>
             ))}
           </div>

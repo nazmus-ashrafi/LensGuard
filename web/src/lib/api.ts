@@ -196,6 +196,53 @@ export const getFailures = () => get<FailureSummary>("/api/failures")
 /** Images are addressed by sample id — the client never names a path. */
 export const imageUrl = (sampleId: string) => `/api/images/${encodeURIComponent(sampleId)}`
 
+/** Everything the image hover card shows, normalised from either sample shape. */
+export interface SampleDetails {
+  prompt: string | null
+  split: "calibration" | "heldout"
+  verdict: "ACCEPT" | "REJECT" | null
+  failureTag: string | null
+  note: string | null
+  /** One per candidate that scored it. `passed` is null unless a bake-off has run. */
+  scores: { candidate: string; value: number; passed: boolean | null }[]
+}
+
+/** From the ledger-shaped row the Dataset and Failure screens hold. */
+export function corpusSampleDetails(s: CorpusSample): SampleDetails {
+  return {
+    prompt: s.prompt,
+    split: s.split,
+    verdict: s.verdict,
+    failureTag: s.failure_tag,
+    note: s.note,
+    scores: Object.entries(s.scores)
+      .map(([candidate, value]) => ({ candidate, value, passed: null }))
+      .sort((a, b) => a.candidate.localeCompare(b.candidate)),
+  }
+}
+
+/** From the report-shaped sample, which carries per-candidate gate decisions too. */
+export function reportSampleDetails(s: Sample): SampleDetails {
+  const scores = Object.keys(s)
+    .filter((k) => k.endsWith("_score"))
+    .map((k) => ({
+      candidate: k.slice(0, -"_score".length),
+      value: s[k] as number,
+      // The frozen gate's decision, computed server-side. null = never scored it.
+      passed: s.gate?.[k.slice(0, -"_score".length)] ?? null,
+    }))
+    .filter((x) => typeof x.value === "number")
+    .sort((a, b) => a.candidate.localeCompare(b.candidate))
+  return {
+    prompt: s.prompt,
+    split: s.split,
+    verdict: s.verdict,
+    failureTag: s.failure_tag,
+    note: s.note,
+    scores,
+  }
+}
+
 /** `clip_score` → number | null, without leaking the key convention into components. */
 export function scoreOf(sample: Sample, candidate: string): number | null {
   const value = sample[`${candidate}_score`]

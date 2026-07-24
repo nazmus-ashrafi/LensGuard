@@ -1,4 +1,10 @@
-import { getFailures, getSamples, type FailureTag } from "@/lib/api"
+import {
+  corpusSampleDetails,
+  getFailures,
+  getSamples,
+  type CorpusSample,
+  type FailureTag,
+} from "@/lib/api"
 import { useAsync } from "@/lib/useAsync"
 import { FAILURE_VECTORS } from "@/lib/constants"
 import { Thumb } from "@/components/Thumb"
@@ -33,10 +39,13 @@ export function Failures() {
   if (!failures.data) return null
 
   const f = failures.data
-  const byTag = new Map<string, string[]>()
+  // Full sample objects, so a thumbnail's hover card can show scores, verdict and note —
+  // the failure summary carries only counts and text.
+  const byId = new Map((samples.data ?? []).map((s) => [s.sample_id, s]))
+  const byTag = new Map<string, CorpusSample[]>()
   for (const s of samples.data ?? []) {
     if (s.verdict === "REJECT" && s.failure_tag) {
-      byTag.set(s.failure_tag, [...(byTag.get(s.failure_tag) ?? []), s.sample_id])
+      byTag.set(s.failure_tag, [...(byTag.get(s.failure_tag) ?? []), s])
     }
   }
 
@@ -84,7 +93,12 @@ export function Failures() {
 
       <div className="space-y-3">
         {f.tags.map((tag) => (
-          <TagCard key={tag.tag} tag={tag} sampleIds={byTag.get(tag.tag) ?? []} />
+          <TagCard
+            key={tag.tag}
+            tag={tag}
+            samples={byTag.get(tag.tag) ?? []}
+            byId={byId}
+          />
         ))}
       </div>
 
@@ -105,7 +119,15 @@ export function Failures() {
   )
 }
 
-function TagCard({ tag, sampleIds }: { tag: FailureTag; sampleIds: string[] }) {
+function TagCard({
+  tag,
+  samples,
+  byId,
+}: {
+  tag: FailureTag
+  samples: CorpusSample[]
+  byId: Map<string, CorpusSample>
+}) {
   const meta = TAG_META.get(tag.tag)
   const share = tag.share === null ? 0 : tag.share
 
@@ -137,14 +159,20 @@ function TagCard({ tag, sampleIds }: { tag: FailureTag; sampleIds: string[] }) {
         <div className="h-1.5 rounded bg-destructive/70" style={{ width: `${share * 100}%` }} />
       </div>
 
-      {sampleIds.length > 0 && (
+      {samples.length > 0 && (
         <div className="flex flex-wrap gap-2">
-          {sampleIds.slice(0, 24).map((id) => (
-            <Thumb key={id} sampleId={id} alt={tag.tag} side="right" />
+          {samples.slice(0, 24).map((s) => (
+            <Thumb
+              key={s.sample_id}
+              sampleId={s.sample_id}
+              alt={s.prompt ?? tag.tag}
+              side="right"
+              details={corpusSampleDetails(s)}
+            />
           ))}
-          {sampleIds.length > 24 && (
+          {samples.length > 24 && (
             <span className="self-center text-xs text-muted-foreground">
-              +{sampleIds.length - 24} more
+              +{samples.length - 24} more
             </span>
           )}
         </div>
@@ -158,14 +186,22 @@ function TagCard({ tag, sampleIds }: { tag: FailureTag; sampleIds: string[] }) {
           {/* The tag says which bucket; the comment says what to change. In this repo's own
               corpus the notes were the most actionable thing the labelling produced. */}
           <ul className="space-y-2">
-            {tag.notes.map((n) => (
-              <li key={n.sample_id} className="flex items-start gap-2">
-                <Thumb sampleId={n.sample_id} alt={n.note} side="right" />
-                <p className="flex-1 border-l-2 border-border pl-2 text-xs italic leading-relaxed text-foreground/80">
-                  “{n.note}”
-                </p>
-              </li>
-            ))}
+            {tag.notes.map((n) => {
+              const sample = byId.get(n.sample_id)
+              return (
+                <li key={n.sample_id} className="flex items-start gap-2">
+                  <Thumb
+                    sampleId={n.sample_id}
+                    alt={n.note}
+                    side="right"
+                    details={sample ? corpusSampleDetails(sample) : undefined}
+                  />
+                  <p className="flex-1 border-l-2 border-border pl-2 text-xs italic leading-relaxed text-foreground/80">
+                    “{n.note}”
+                  </p>
+                </li>
+              )
+            })}
           </ul>
         </div>
       )}

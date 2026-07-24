@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { getProject, getSamples, type CorpusSample } from "@/lib/api"
+import { corpusSampleDetails, getProject, getSamples, type CorpusSample } from "@/lib/api"
 import { useAsync } from "@/lib/useAsync"
 import { FAILURE_VECTORS } from "@/lib/constants"
 import { Thumb } from "@/components/Thumb"
@@ -152,7 +152,12 @@ function Row({
   return (
     <TableRow>
       <TableCell className="align-top">
-        <Thumb sampleId={sample.sample_id} alt={sample.prompt ?? sample.sample_id} side="right" />
+        <Thumb
+          sampleId={sample.sample_id}
+          alt={sample.prompt ?? sample.sample_id}
+          side="right"
+          details={corpusSampleDetails(sample)}
+        />
       </TableCell>
       {/* whitespace-normal + break-words override TableCell's default nowrap, so a long
           prompt wraps within its column instead of widening the table. */}
