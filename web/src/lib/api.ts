@@ -78,6 +78,8 @@ export interface Sample {
   image: string
   /** The img2img origin image path, or "" / null when the corpus recorded none. */
   reference: string | null
+  /** Provenance the corpus carried — generation model, seed, source, raw rating. */
+  metadata: Record<string, string>
   prompt: string | null
   verdict: "ACCEPT" | "REJECT"
   failure_tag: string | null
@@ -187,6 +189,8 @@ export interface CorpusSample {
   image: string
   /** The img2img origin image path, or "" / null when the corpus recorded none. */
   reference: string | null
+  /** Provenance the corpus carried — generation model, seed, source, raw rating. */
+  metadata: Record<string, string>
   prompt: string | null
   /** null when nobody has judged it — an absence, not a third verdict. */
   verdict: "ACCEPT" | "REJECT" | null
@@ -242,6 +246,8 @@ export interface SampleDetails {
   note: string | null
   /** True when an img2img origin image exists to show beside the generated one. */
   hasReference: boolean
+  /** Provenance the corpus carried — generation model, seed, source, raw rating. */
+  metadata: Record<string, string>
   /** One per candidate that scored it. `passed` is null unless a bake-off has run. */
   scores: { candidate: string; value: number; passed: boolean | null }[]
 }
@@ -258,6 +264,7 @@ export function corpusSampleDetails(s: CorpusSample): SampleDetails {
     failureTag: s.failure_tag,
     note: s.note,
     hasReference: hasRef(s.reference),
+    metadata: s.metadata,
     scores: Object.entries(s.scores)
       .map(([candidate, value]) => ({ candidate, value, passed: null }))
       .sort((a, b) => a.candidate.localeCompare(b.candidate)),
@@ -283,6 +290,7 @@ export function reportSampleDetails(s: Sample): SampleDetails {
     failureTag: s.failure_tag,
     note: s.note,
     hasReference: hasRef(s.reference),
+    metadata: s.metadata,
     scores,
   }
 }

@@ -25,6 +25,13 @@ from lensguard.ledger import store
 REQUIRED = ("sample_id", "split", "image", "verdict")
 SCORE_SUFFIX = "_score"
 
+# Columns the importer reads as first-class fields. Everything else that is not a
+# `<name>_score` column is swept into the sample's `metadata` provenance blob, so a corpus
+# can carry the generation model, seed, source, or a raw rating without a schema change.
+RESERVED = frozenset(
+    {"sample_id", "split", "image", "reference", "prompt", "verdict", "failure_tag", "note"}
+)
+
 
 class CorpusError(Exception):
     """The CSV cannot be loaded, with a reason a human can act on."""
@@ -80,6 +87,13 @@ def load(conn: sqlite3.Connection, csv_path: Path, *, project: str) -> dict:
                 f"{', '.join(store.SPLITS)}"
             )
 
+        metadata = {
+            col: value.strip()
+            for col, value in row.items()
+            if col not in RESERVED
+            and not col.endswith(SCORE_SUFFIX)
+            and (value or "").strip()
+        }
         store.add_sample(
             conn,
             sample_id,
@@ -87,6 +101,7 @@ def load(conn: sqlite3.Connection, csv_path: Path, *, project: str) -> dict:
             image=(row.get("image") or "").strip(),
             prompt=(row.get("prompt") or "").strip() or None,
             reference=(row.get("reference") or "").strip() or None,
+            metadata=metadata or None,
         )
 
         for candidate, column in candidates.items():

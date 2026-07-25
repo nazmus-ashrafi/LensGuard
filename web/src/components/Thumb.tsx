@@ -76,7 +76,8 @@ function Framed({ src, alt, label }: { src: string; alt: string; label: string }
 }
 
 function Details({ details }: { details: SampleDetails }) {
-  const { prompt, split, verdict, failureTag, note, scores } = details
+  const { prompt, split, verdict, failureTag, note, scores, metadata } = details
+  const provenance = Object.entries(metadata)
   return (
     <div className="space-y-2.5 text-xs">
       {prompt && <p className="leading-snug text-foreground">{prompt}</p>}
@@ -119,6 +120,22 @@ function Details({ details }: { details: SampleDetails }) {
                   gate {s.passed ? "pass" : "fail"}
                 </span>
               )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {provenance.length > 0 && (
+        <div className="space-y-1 border-t border-border pt-2">
+          <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+            Provenance
+          </div>
+          {provenance.map(([key, value]) => (
+            <div key={key} className="flex items-baseline gap-2">
+              <span className="font-mono text-[11px] text-muted-foreground">{key}</span>
+              <span className="ml-auto truncate font-mono text-[11px] text-foreground" title={value}>
+                {value}
+              </span>
             </div>
           ))}
         </div>

@@ -52,7 +52,7 @@ class TestMigrationIsSafeToRepeat:
         path = tmp_path / "lensguard.db"
         with db.open_ledger(path) as conn:
             conn.execute(
-                "INSERT INTO samples VALUES ('s1','calibration','a.png','p',NULL,'2026-01-01')"
+                "INSERT INTO samples VALUES ('s1','calibration','a.png','p',NULL,'2026-01-01',NULL)"
             )
             conn.commit()
         with db.open_ledger(path) as conn:
@@ -102,16 +102,43 @@ class TestAFailedMigrationLeavesNothingBehind:
         conn.close()
 
 
+class TestUpgradingAnExistingLedger:
+    """A v1 ledger — someone's labels — must gain new columns without losing a row."""
+
+    def test_metadata_column_is_added_and_old_rows_survive(self, tmp_path, monkeypatch):
+        path = tmp_path / "lensguard.db"
+        # Build a ledger stamped at v1 only (before the metadata column existed).
+        v1 = next(m for m in db.MIGRATIONS if m[0] == 1)
+        monkeypatch.setattr(db, "MIGRATIONS", [v1])
+        with db.open_ledger(path) as conn:
+            conn.execute(
+                "INSERT INTO samples VALUES ('s1','calibration','a.png','p',NULL,'2026-01-01')"
+            )
+            conn.commit()
+            assert db.user_version(conn) == 1
+            assert "metadata" not in {r[1] for r in conn.execute("PRAGMA table_info(samples)")}
+
+        # Now open with the full migration list — the upgrade must run in place.
+        monkeypatch.undo()
+        with db.open_ledger(path) as conn:
+            assert db.user_version(conn) == LATEST_VERSION
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(samples)")}
+            assert "metadata" in cols
+            row = conn.execute("SELECT * FROM samples WHERE sample_id = 's1'").fetchone()
+            assert row is not None, "the pre-existing label row must survive the upgrade"
+            assert row["metadata"] is None, "an upgraded row has no provenance until re-imported"
+
+
 class TestTheSchemaEnforcesWhatItClaims:
     def test_split_is_constrained(self, ledger):
         with pytest.raises(sqlite3.IntegrityError):
             ledger.execute(
-                "INSERT INTO samples VALUES ('s','trainingish','a.png',NULL,NULL,'2026-01-01')"
+                "INSERT INTO samples VALUES ('s','trainingish','a.png',NULL,NULL,'2026-01-01',NULL)"
             )
 
     def test_verdict_is_constrained_but_allows_null_for_an_undo(self, ledger):
         ledger.execute(
-            "INSERT INTO samples VALUES ('s','calibration','a.png',NULL,NULL,'2026-01-01')"
+            "INSERT INTO samples VALUES ('s','calibration','a.png',NULL,NULL,'2026-01-01',NULL)"
         )
         # NULL is a real value here: it is how an undo reads back as "no verdict"
         # without destroying the history of what was decided.
@@ -133,7 +160,7 @@ class TestTheSchemaEnforcesWhatItClaims:
 
     def test_one_score_per_sample_per_candidate(self, ledger):
         ledger.execute(
-            "INSERT INTO samples VALUES ('s','calibration','a.png',NULL,NULL,'2026-01-01')"
+            "INSERT INTO samples VALUES ('s','calibration','a.png',NULL,NULL,'2026-01-01',NULL)"
         )
         ledger.execute("INSERT INTO scores VALUES ('s','clip',0.5,'2026-01-01')")
         with pytest.raises(sqlite3.IntegrityError):

@@ -105,6 +105,16 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
             """,
         ],
     ),
+    (
+        2,
+        [
+            # Schemaless per-sample provenance: a JSON blob of whatever extra facts a corpus
+            # carried about an image — the generation model, seed, source, a raw pre-binarised
+            # rating. Deliberately not columns: like `runs.metrics`, new provenance lands
+            # without a migration, and it is display-only, so it never enters `inputs_hash`.
+            "ALTER TABLE samples ADD COLUMN metadata TEXT",
+        ],
+    ),
 ]
 
 LATEST_VERSION = MIGRATIONS[-1][0]

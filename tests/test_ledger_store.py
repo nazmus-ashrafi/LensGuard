@@ -25,6 +25,26 @@ def sample(conn, sid, split="calibration", **scores):
         store.add_score(conn, sid, candidate, value)
 
 
+class TestProvenanceMetadata:
+    """The schemaless per-sample blob — generation model, seed, source, raw rating."""
+
+    def test_it_round_trips_through_both_read_paths(self, conn):
+        store.add_sample(
+            conn, "s1", "calibration", "images/s1.png",
+            metadata={"method": "ip_adapter", "seed": "42"},
+        )
+        store.add_label(conn, "s1", "accept", scores_were_blind=True)
+        assert store.all_samples(conn)[0]["metadata"] == {"method": "ip_adapter", "seed": "42"}
+        assert store.rows_for_split(conn, "calibration")[0]["metadata"] == {
+            "method": "ip_adapter", "seed": "42",
+        }
+
+    def test_no_metadata_reads_as_an_empty_dict_not_none(self, conn):
+        # An absent blob and an empty one are the same absence — the UI iterates it either way.
+        store.add_sample(conn, "s1", "calibration", "images/s1.png")
+        assert store.all_samples(conn)[0]["metadata"] == {}
+
+
 class TestLabelsAreAppendOnlyAndLatestWins:
     def test_a_relabel_supersedes_without_deleting(self, conn):
         sample(conn, "s1", clip=0.5)

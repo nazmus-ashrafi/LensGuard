@@ -40,14 +40,22 @@ def add_sample(
     image: str,
     prompt: str | None = None,
     reference: str | None = None,
+    metadata: dict[str, str] | None = None,
 ) -> None:
     if split not in SPLITS:
         raise ValueError(f"unknown split {split!r}; expected one of {SPLITS}")
     conn.execute(
-        "INSERT INTO samples (sample_id, split, image, prompt, reference, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (sample_id, split, image, prompt, reference, _now()),
+        "INSERT INTO samples (sample_id, split, image, prompt, reference, metadata, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (sample_id, split, image, prompt, reference,
+         json.dumps(metadata) if metadata else None, _now()),
     )
+
+
+def _metadata(row: sqlite3.Row) -> dict[str, str]:
+    """A sample's provenance blob, or `{}` — an absent column and an empty one read alike."""
+    raw = row["metadata"]
+    return json.loads(raw) if raw else {}
 
 
 def add_score(conn: sqlite3.Connection, sample_id: str, candidate: str, value: float) -> None:
@@ -143,6 +151,7 @@ def rows_for_split(conn: sqlite3.Connection, split: str) -> list[dict[str, Any]]
             "prompt": s["prompt"],
             "image": s["image"],
             "reference": s["reference"],
+            "metadata": _metadata(s),
             # derivation compares against uppercase ACCEPT / REJECT; the ledger stores
             # lowercase. One translation, at one boundary.
             "verdict": label["verdict"].upper(),
@@ -259,6 +268,7 @@ def all_samples(conn: sqlite3.Connection) -> list[dict[str, Any]]:
             "split": s["split"],
             "image": s["image"],
             "reference": s["reference"],
+            "metadata": _metadata(s),
             "prompt": s["prompt"],
             # None, not "unlabelled": a missing verdict is an absence, and inventing a
             # third category would let it be counted alongside the real two.
