@@ -156,16 +156,9 @@ def create_app(project_root: Path) -> FastAPI:
         finally:
             conn.close()
 
-    @app.get("/api/images/{sample_id}")
-    def get_image(sample_id: str) -> FileResponse:
-        conn = ledger()
-        try:
-            relative = store.image_path_for(conn, sample_id)
-        finally:
-            conn.close()
+    def _serve(sample_id: str, relative: str | None) -> FileResponse:
         if relative is None:
-            raise HTTPException(status_code=404, detail=f"No sample {sample_id!r}.")
-
+            raise HTTPException(status_code=404, detail=f"No image for {sample_id!r}.")
         path = (project_root / relative).resolve()
         # The id came from the ledger, not the client, so this should be unreachable —
         # which is exactly why it is checked. A stored path is still data, and data that
@@ -178,6 +171,23 @@ def create_app(project_root: Path) -> FastAPI:
                 detail=f"{relative} is recorded for {sample_id} but is not on disk.",
             )
         return FileResponse(path)
+
+    @app.get("/api/images/{sample_id}")
+    def get_image(sample_id: str) -> FileResponse:
+        conn = ledger()
+        try:
+            return _serve(sample_id, store.image_path_for(conn, sample_id))
+        finally:
+            conn.close()
+
+    @app.get("/api/images/{sample_id}/reference")
+    def get_reference(sample_id: str) -> FileResponse:
+        """The img2img origin image. 404s cleanly for a corpus that recorded none."""
+        conn = ledger()
+        try:
+            return _serve(sample_id, store.reference_path_for(conn, sample_id))
+        finally:
+            conn.close()
 
     _mount_studio(app)
     return app

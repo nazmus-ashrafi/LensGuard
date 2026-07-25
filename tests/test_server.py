@@ -125,6 +125,44 @@ class TestImages:
         assert TestClient(create_app(project)).get("/api/images/s0").status_code == 403
 
 
+class TestReferenceImage:
+    """The img2img origin image, served beside the generated one on the report card."""
+
+    def _add_reference(self, project, sample_id: str) -> None:
+        (project / "references").mkdir(exist_ok=True)
+        (project / "references" / f"{sample_id}.jpg").write_bytes(b"\xff\xd8\xff ref")
+        with db.open_ledger(project / db.DB_FILENAME) as conn:
+            conn.execute(
+                "UPDATE samples SET reference = ? WHERE sample_id = ?",
+                (f"references/{sample_id}.jpg", sample_id),
+            )
+            conn.commit()
+
+    def test_a_reference_is_served_when_the_corpus_recorded_one(self, project):
+        self._add_reference(project, "s0")
+        response = TestClient(create_app(project)).get("/api/images/s0/reference")
+        assert response.status_code == 200
+        assert response.content.startswith(b"\xff\xd8\xff")
+
+    def test_no_reference_is_a_clean_404_not_a_500(self, client):
+        # The base fixture records no reference; a corpus without one must degrade, not error.
+        assert client.get("/api/images/s0/reference").status_code == 404
+
+    def test_the_samples_payload_carries_the_reference_flag(self, project):
+        self._add_reference(project, "s0")
+        samples = {s["sample_id"]: s for s in TestClient(create_app(project)).get("/api/samples").json()}
+        assert samples["s0"]["reference"] == "references/s0.jpg"
+        assert samples["s1"]["reference"] is None, "an unset reference is an absence, not ''"
+
+    def test_a_reference_escaping_the_project_is_refused(self, project):
+        with db.open_ledger(project / db.DB_FILENAME) as conn:
+            conn.execute(
+                "UPDATE samples SET reference = '../../../../etc/passwd' WHERE sample_id = 's0'"
+            )
+            conn.commit()
+        assert TestClient(create_app(project)).get("/api/images/s0/reference").status_code == 403
+
+
 class TestNoLedger:
     def test_every_route_says_what_to_run(self, tmp_path):
         client = TestClient(create_app(tmp_path))

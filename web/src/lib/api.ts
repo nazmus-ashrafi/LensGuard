@@ -76,6 +76,8 @@ export interface Sample {
   sample_id: string
   split: "calibration" | "heldout"
   image: string
+  /** The img2img origin image path, or "" / null when the corpus recorded none. */
+  reference: string | null
   prompt: string | null
   verdict: "ACCEPT" | "REJECT"
   failure_tag: string | null
@@ -183,6 +185,8 @@ export interface CorpusSample {
   sample_id: string
   split: "calibration" | "heldout"
   image: string
+  /** The img2img origin image path, or "" / null when the corpus recorded none. */
+  reference: string | null
   prompt: string | null
   /** null when nobody has judged it — an absence, not a third verdict. */
   verdict: "ACCEPT" | "REJECT" | null
@@ -226,6 +230,8 @@ export const getFailures = () => get<FailureSummary>("/api/failures")
 
 /** Images are addressed by sample id — the client never names a path. */
 export const imageUrl = (sampleId: string) => `/api/images/${encodeURIComponent(sampleId)}`
+export const referenceUrl = (sampleId: string) =>
+  `/api/images/${encodeURIComponent(sampleId)}/reference`
 
 /** Everything the image hover card shows, normalised from either sample shape. */
 export interface SampleDetails {
@@ -234,9 +240,14 @@ export interface SampleDetails {
   verdict: "ACCEPT" | "REJECT" | null
   failureTag: string | null
   note: string | null
+  /** True when an img2img origin image exists to show beside the generated one. */
+  hasReference: boolean
   /** One per candidate that scored it. `passed` is null unless a bake-off has run. */
   scores: { candidate: string; value: number; passed: boolean | null }[]
 }
+
+/** True for a non-empty reference path; "" and null are the same absence. */
+const hasRef = (reference: string | null) => Boolean(reference)
 
 /** From the ledger-shaped row the Dataset and Failure screens hold. */
 export function corpusSampleDetails(s: CorpusSample): SampleDetails {
@@ -246,6 +257,7 @@ export function corpusSampleDetails(s: CorpusSample): SampleDetails {
     verdict: s.verdict,
     failureTag: s.failure_tag,
     note: s.note,
+    hasReference: hasRef(s.reference),
     scores: Object.entries(s.scores)
       .map(([candidate, value]) => ({ candidate, value, passed: null }))
       .sort((a, b) => a.candidate.localeCompare(b.candidate)),
@@ -270,6 +282,7 @@ export function reportSampleDetails(s: Sample): SampleDetails {
     verdict: s.verdict,
     failureTag: s.failure_tag,
     note: s.note,
+    hasReference: hasRef(s.reference),
     scores,
   }
 }

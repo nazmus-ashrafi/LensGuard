@@ -142,6 +142,7 @@ def rows_for_split(conn: sqlite3.Connection, split: str) -> list[dict[str, Any]]
             "sample_id": s["sample_id"],
             "prompt": s["prompt"],
             "image": s["image"],
+            "reference": s["reference"],
             # derivation compares against uppercase ACCEPT / REJECT; the ledger stores
             # lowercase. One translation, at one boundary.
             "verdict": label["verdict"].upper(),
@@ -257,6 +258,7 @@ def all_samples(conn: sqlite3.Connection) -> list[dict[str, Any]]:
             "sample_id": s["sample_id"],
             "split": s["split"],
             "image": s["image"],
+            "reference": s["reference"],
             "prompt": s["prompt"],
             # None, not "unlabelled": a missing verdict is an absence, and inventing a
             # third category would let it be counted alongside the real two.
@@ -323,6 +325,18 @@ def image_path_for(conn: sqlite3.Connection, sample_id: str) -> str | None:
         "SELECT image FROM samples WHERE sample_id = ?", (sample_id,)
     ).fetchone()
     return row["image"] if row else None
+
+
+def reference_path_for(conn: sqlite3.Connection, sample_id: str) -> str | None:
+    """The img2img origin image for a sample, or None when the corpus recorded none.
+
+    Empty string and NULL both read back as None: a corpus with no reference column and
+    one that left this row blank are the same absence, and the server serves neither.
+    """
+    row = conn.execute(
+        "SELECT reference FROM samples WHERE sample_id = ?", (sample_id,)
+    ).fetchone()
+    return (row["reference"] or None) if row else None
 
 
 def holdout_queries(conn: sqlite3.Connection) -> list[sqlite3.Row]:

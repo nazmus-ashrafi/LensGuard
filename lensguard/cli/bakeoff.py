@@ -182,6 +182,7 @@ def build_report(conn: sqlite3.Connection, candidates: list[str] | None = None) 
                 "sample_id": r["sample_id"],
                 "split": split,
                 "image": r["image"],
+                "reference": r["reference"],
                 "prompt": r["prompt"],
                 "verdict": r["verdict"],
                 "failure_tag": r["failure_tag"],

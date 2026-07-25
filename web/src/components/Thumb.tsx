@@ -1,4 +1,4 @@
-import { imageUrl, type SampleDetails } from "@/lib/api"
+import { imageUrl, referenceUrl, type SampleDetails } from "@/lib/api"
 import { FAILURE_VECTORS } from "@/lib/constants"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
 
@@ -30,6 +30,7 @@ export function Thumb({
   details?: SampleDetails
 }) {
   const src = imageUrl(sampleId)
+  const withReference = details?.hasReference ?? false
   return (
     <HoverCard openDelay={120} closeDelay={80}>
       <HoverCardTrigger asChild>
@@ -42,11 +43,35 @@ export function Thumb({
       </HoverCardTrigger>
       {/* Opens away from the row's own data — that data is what the reader is comparing the
           image against, so covering it defeats the point of the preview. */}
-      <HoverCardContent side={side} align="center" className="w-80 space-y-3 p-3">
-        <img src={src} alt={alt} className="max-h-56 w-full rounded object-contain" />
+      <HoverCardContent
+        side={side}
+        align="center"
+        className={`space-y-3 p-3 ${withReference ? "w-[26rem]" : "w-80"}`}
+      >
+        {withReference ? (
+          // Reference beside generated: for an img2img metric the score *is* a statement
+          // about this pair, so showing only the output would hide what it measured.
+          <div className="grid grid-cols-2 gap-2">
+            <Framed src={referenceUrl(sampleId)} alt={`reference for ${alt}`} label="reference" />
+            <Framed src={src} alt={alt} label="generated" />
+          </div>
+        ) : (
+          <img src={src} alt={alt} className="max-h-56 w-full rounded object-contain" />
+        )}
         {details && <Details details={details} />}
       </HoverCardContent>
     </HoverCard>
+  )
+}
+
+function Framed({ src, alt, label }: { src: string; alt: string; label: string }) {
+  return (
+    <figure className="space-y-1">
+      <img src={src} alt={alt} className="max-h-48 w-full rounded border border-border object-contain" />
+      <figcaption className="text-center text-[11px] uppercase tracking-wide text-muted-foreground">
+        {label}
+      </figcaption>
+    </figure>
   )
 }
 
