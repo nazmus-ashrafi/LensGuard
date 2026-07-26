@@ -222,6 +222,31 @@ def unlabelled_samples(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     ]
 
 
+def samples_to_score(conn: sqlite3.Connection, candidate: str) -> list[dict[str, Any]]:
+    """Samples this candidate has not scored yet, in a stable order.
+
+    Already-scored samples are skipped rather than recomputed. Scoring is deterministic, so
+    a second pass would produce identical numbers at full cost — and it makes an
+    interrupted run resumable, which matters most on the corpus where it matters at all:
+    the big one, where someone pressed Ctrl-C at image 400.
+    """
+    return [
+        {
+            "sample_id": r["sample_id"],
+            "image": r["image"],
+            "prompt": r["prompt"],
+            "reference": r["reference"],
+        }
+        for r in conn.execute(
+            "SELECT s.sample_id, s.image, s.prompt, s.reference FROM samples s "
+            "WHERE NOT EXISTS ("
+            "  SELECT 1 FROM scores sc WHERE sc.sample_id = s.sample_id AND sc.candidate = ?"
+            ") ORDER BY s.sample_id",
+            (candidate,),
+        )
+    ]
+
+
 def failure_tags_used(conn: sqlite3.Connection) -> list[str]:
     """Every failure tag this project's rejections already carry, alphabetically.
 

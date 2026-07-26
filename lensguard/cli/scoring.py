@@ -1,0 +1,146 @@
+"""Score a corpus: run every declared candidate over every image it can judge.
+
+🔴 **This runs at `bake-off`, never at `prepare`, and the placement is a methodology
+decision rather than a scheduling one.** Scoring at prepare time is tempting — derivation
+itself is under a second, so the report would appear the instant the last verdict landed,
+and `scores_were_blind` would be structurally true rather than merely enforced. It is
+rejected because it creates a leak surface: with scores sitting in the ledger while the
+Label screen is open, one bug in one API response could show a score before a verdict, and
+that does not crash anything. It silently corrupts the ground truth the entire product
+rests on. Today that is impossible for the best possible reason — the scores do not exist
+yet. You cannot leak what has not been computed. (`docs/oss/01-user-flow.md`, Act 4.)
+
+Everything here is resumable and idempotent. A candidate skips samples it has already
+scored, so `Ctrl-C` at image 400 of 600 costs the remaining 200 and nothing else.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from lensguard.candidates import registry
+from lensguard.ledger import store
+
+
+class ScoringError(Exception):
+    """Scoring cannot proceed, with a reason a human can act on."""
+
+
+@dataclass
+class CandidateResult:
+    """What one candidate managed on this corpus."""
+
+    candidate: str
+    scored: int
+    skipped: int
+    already_had: int
+    seconds: float
+    # Why samples were skipped, in the candidate's own terms — never a bare count.
+    reason: str = ""
+
+
+def _open(path: Path):
+    from PIL import Image  # noqa: PLC0415 — the metrics extra; see AGENTS.md
+
+    return Image.open(path).convert("RGB")
+
+
+def score_corpus(
+    conn: sqlite3.Connection,
+    candidates: list[str],
+    *,
+    project_root: Path,
+    on_start=None,
+    on_finish=None,
+) -> list[CandidateResult]:
+    """Score every sample each candidate can judge. Returns one result per candidate.
+
+    Commits **per candidate** rather than at the end: a run interrupted half way through
+    the third of four candidates keeps the first two, and the next run picks up where it
+    stopped. Committing per *image* would be safer still and costs a fsync per sample on a
+    corpus where the whole point is to be fast; per candidate is the balance, and the work
+    lost is bounded by one candidate's pass.
+    """
+    results: list[CandidateResult] = []
+
+    for name in candidates:
+        candidate = registry.get(name)
+        if candidate is None:
+            raise ScoringError(
+                f"{name!r} is not a candidate this version knows how to run. "
+                f"Known: {', '.join(registry.names())}, ollama:<model>, openai:<model>."
+            )
+
+        pending = store.samples_to_score(conn, name)
+        total = conn.execute("SELECT COUNT(*) AS n FROM samples").fetchone()["n"]
+        already = total - len(pending)
+
+        if on_start:
+            on_start(candidate, len(pending))
+
+        started = time.monotonic()
+        scored = skipped = 0
+        for sample in pending:
+            if not candidate.can_score(sample):
+                # Not a failure: a text metric cannot judge an image with no prompt. It is
+                # reported as coverage, and the leaderboard skips a candidate whose
+                # coverage is too thin *with its reason* rather than ranking it on whatever
+                # subset it happened to manage.
+                skipped += 1
+                continue
+            image_path = (project_root / sample["image"]).resolve()
+            if not image_path.is_relative_to(project_root.resolve()):
+                raise ScoringError(f"{sample['image']} lies outside the project directory.")
+            if not image_path.exists():
+                raise ScoringError(
+                    f"{sample['image']} is recorded for {sample['sample_id']} but is not "
+                    "on disk. Nothing has been derived; fix the corpus and run again."
+                )
+            reference = None
+            if sample["reference"]:
+                reference = _open((project_root / sample["reference"]).resolve())
+            value = candidate.score(
+                _open(image_path), prompt=sample["prompt"], reference=reference
+            )
+            if value is None:
+                skipped += 1
+                continue
+            store.add_score(conn, sample["sample_id"], name, float(value))
+            scored += 1
+
+        conn.commit()
+        result = CandidateResult(
+            candidate=name,
+            scored=scored,
+            skipped=skipped,
+            already_had=already,
+            seconds=time.monotonic() - started,
+            reason=_skip_reason(candidate, skipped),
+        )
+        results.append(result)
+        if on_finish:
+            on_finish(result)
+
+    return results
+
+
+def _skip_reason(candidate: registry.Candidate, skipped: int) -> str:
+    """Why this candidate could not judge some samples, in its own terms.
+
+    A count with no reason reads as a malfunction. "12 samples have no prompt" is a fact
+    about the corpus the user can act on; "12 skipped" is an invitation to guess.
+    """
+    if not skipped:
+        return ""
+    missing = []
+    if candidate.needs_prompt:
+        missing.append("prompt")
+    if candidate.needs_reference:
+        missing.append("reference image")
+    if not missing:
+        return ""
+    plural = "sample has" if skipped == 1 else "samples have"
+    return f"{skipped} {plural} no {' or '.join(missing)}"

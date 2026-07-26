@@ -1,0 +1,158 @@
+"""The scoring pass.
+
+The real models are not exercised here — `test_metrics_preprocessing.py` pins those, and
+this suite must stay green with no extras installed (an AGENTS.md rule). What is tested is
+everything around them, which is where the silent failures live: resumability, what
+happens to a sample a candidate cannot judge, and the fact that a missing image stops the
+run instead of quietly producing a corpus scored on whatever survived.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from lensguard.candidates import registry
+from lensguard.cli import scoring
+from lensguard.ledger import db, store
+
+
+@pytest.fixture
+def project(tmp_path):
+    """A prepared, labelled project: images on disk, no scores yet."""
+    (tmp_path / "images").mkdir()
+    with db.open_ledger(tmp_path / "lensguard.db") as conn:
+        store.set_project(conn, "scoring")
+        for i in range(6):
+            sid = f"s{i}"
+            (tmp_path / "images" / f"{sid}.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+            store.add_sample(
+                conn, sid, "calibration" if i < 4 else "heldout",
+                f"images/{sid}.png", prompt=f"prompt {i}",
+            )
+        conn.commit()
+        yield conn, tmp_path
+
+
+@pytest.fixture
+def fake_clip(monkeypatch):
+    """A stand-in scorer, so these tests need no model and no torch."""
+    calls: list[str] = []
+
+    def score(self, image, *, prompt=None, reference=None):  # noqa: ANN001, ARG001
+        calls.append(prompt)
+        return 0.5
+
+    monkeypatch.setattr(registry.Candidate, "score", score)
+    monkeypatch.setattr(scoring, "_open", lambda path: object())
+    return calls
+
+
+class TestItScoresTheCorpus:
+    def test_every_sample_gets_a_score(self, project, fake_clip):
+        conn, root = project
+        [result] = scoring.score_corpus(conn, ["clip"], project_root=root)
+        assert result.scored == 6
+        assert store.coverage(conn) == {"clip": 6}
+
+    def test_the_prompt_reaches_the_candidate(self, project, fake_clip):
+        conn, root = project
+        scoring.score_corpus(conn, ["clip"], project_root=root)
+        assert sorted(fake_clip) == [f"prompt {i}" for i in range(6)]
+
+    def test_scores_are_committed_not_left_in_the_transaction(self, project, fake_clip):
+        conn, root = project
+        scoring.score_corpus(conn, ["clip"], project_root=root)
+        with db.open_ledger(root / "lensguard.db") as fresh:
+            assert fresh.execute("SELECT COUNT(*) AS n FROM scores").fetchone()["n"] == 6
+
+
+class TestResumability:
+    def test_a_second_pass_recomputes_nothing(self, project, fake_clip):
+        """Scoring is deterministic, so a re-run costs full price for identical numbers.
+
+        It also makes an interrupted run cheap to finish, which matters most on the corpus
+        where it matters at all — the big one, where someone pressed Ctrl-C at image 400.
+        """
+        conn, root = project
+        scoring.score_corpus(conn, ["clip"], project_root=root)
+        fake_clip.clear()
+        [again] = scoring.score_corpus(conn, ["clip"], project_root=root)
+        assert again.scored == 0
+        assert again.already_had == 6
+        assert fake_clip == [], "an already-scored sample must not be scored twice"
+
+    def test_a_partially_scored_corpus_finishes_the_rest(self, project, fake_clip):
+        conn, root = project
+        store.add_score(conn, "s0", "clip", 0.9)
+        store.add_score(conn, "s1", "clip", 0.9)
+        conn.commit()
+        [result] = scoring.score_corpus(conn, ["clip"], project_root=root)
+        assert result.scored == 4
+        assert store.coverage(conn)["clip"] == 6
+
+    def test_an_existing_score_is_not_overwritten(self, project, fake_clip):
+        conn, root = project
+        store.add_score(conn, "s0", "clip", 0.9123)
+        conn.commit()
+        scoring.score_corpus(conn, ["clip"], project_root=root)
+        value = conn.execute(
+            "SELECT value FROM scores WHERE sample_id='s0' AND candidate='clip'"
+        ).fetchone()["value"]
+        assert value == 0.9123
+
+
+class TestWhatACandidateCannotJudge:
+    def test_a_sample_without_a_prompt_is_skipped_not_failed(self, project, fake_clip):
+        conn, root = project
+        store.add_sample(conn, "noprompt", "calibration", "images/s0.png")
+        conn.commit()
+        [result] = scoring.score_corpus(conn, ["clip"], project_root=root)
+        assert result.scored == 6
+        assert result.skipped == 1
+        assert "1 sample has no prompt" in result.reason
+
+    def test_the_reason_is_stated_in_the_candidates_own_terms(self, project, fake_clip):
+        """A count with no reason reads as a malfunction.
+
+        "12 samples have no prompt" is a fact about the corpus someone can act on;
+        "12 skipped" is an invitation to guess.
+        """
+        conn, root = project
+        [result] = scoring.score_corpus(conn, ["dino"], project_root=root)
+        assert result.scored == 0
+        assert result.reason == "6 samples have no reference image"
+
+    def test_an_unscorable_sample_leaves_no_row_at_all(self, project, fake_clip):
+        # Not zero: "not measured" and "measured as zero" are different facts, and the
+        # ledger keeps them different all the way to the report.
+        conn, root = project
+        scoring.score_corpus(conn, ["dino"], project_root=root)
+        assert store.coverage(conn) == {}
+
+
+class TestItStopsRatherThanScoringWhatSurvived:
+    def test_a_missing_image_halts_the_run(self, project, fake_clip):
+        conn, root = project
+        (root / "images" / "s3.png").unlink()
+        with pytest.raises(scoring.ScoringError, match="not.*on disk"):
+            scoring.score_corpus(conn, ["clip"], project_root=root)
+
+    def test_an_image_outside_the_project_is_refused(self, project, fake_clip):
+        conn, root = project
+        store.add_sample(conn, "escape", "calibration", "../../etc/passwd", prompt="p")
+        conn.commit()
+        with pytest.raises(scoring.ScoringError, match="outside the project"):
+            scoring.score_corpus(conn, ["clip"], project_root=root)
+
+    def test_an_unknown_candidate_is_refused_by_name(self, project, fake_clip):
+        conn, root = project
+        with pytest.raises(scoring.ScoringError, match="nonsense"):
+            scoring.score_corpus(conn, ["nonsense"], project_root=root)
+
+    def test_earlier_candidates_survive_a_later_failure(self, project, fake_clip):
+        """Committing per candidate is what makes a long run worth resuming."""
+        conn, root = project
+        with pytest.raises(scoring.ScoringError):
+            scoring.score_corpus(conn, ["clip", "nonsense"], project_root=root)
+        with db.open_ledger(root / "lensguard.db") as fresh:
+            assert store.coverage(fresh) == {"clip": 6}
