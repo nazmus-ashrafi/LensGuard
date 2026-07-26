@@ -105,6 +105,50 @@ def bake_off(
         _print_report(report, cached=cached, out=out, conn=conn)
 
 
+@app.command("label")
+def label(
+    project: Annotated[Path, typer.Argument(help="Project directory.")] = Path("."),
+    port: Annotated[int | None, typer.Option("--port", help="Preferred port.")] = None,
+    no_browser: Annotated[bool, typer.Option("--no-browser")] = False,
+) -> None:
+    """Open the Studio's Label screen and collect blind verdicts.
+
+    Every verdict is committed to the ledger as it is given, so this can be stopped and
+    resumed at will — the queue is whatever is still unjudged, and there is no cursor to
+    lose. That matters more than it sounds: blind labelling cannot be repeated by someone
+    who has already seen the images, so work lost here cannot be redone.
+    """
+    from lensguard.server.run import serve  # noqa: PLC0415 — keeps `--help` fast
+
+    ledger = project / db.DB_FILENAME
+    if not ledger.exists():
+        typer.secho(
+            f"no ledger at {ledger}. Run `lensguard import` in that directory first.",
+            fg=typer.colors.RED,
+        )
+        raise typer.Exit(1)
+
+    with db.open_ledger(ledger) as conn:
+        counts = store.counts(conn)
+        remaining = len(store.unlabelled_samples(conn))
+
+    if remaining == 0:
+        typer.secho(
+            f"  ⓘ All {counts['samples']} samples already carry a verdict — there is "
+            "nothing to label.\n    Run `lensguard bake-off` to derive from them.",
+            fg=typer.colors.YELLOW,
+        )
+    else:
+        typer.echo(f"\n  {remaining} of {counts['samples']} samples still need a verdict.")
+        typer.secho(
+            "  Scores are not computed until `bake-off`, so there is nothing to see and "
+            "nothing to leak.",
+            fg=typer.colors.BRIGHT_BLACK,
+        )
+
+    serve(project, port=port, open_browser=not no_browser, screen="label")
+
+
 @app.command("studio")
 def studio(
     project: Annotated[Path, typer.Argument(help="Project directory.")] = Path("."),

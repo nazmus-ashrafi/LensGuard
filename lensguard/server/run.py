@@ -37,19 +37,26 @@ def free_port(preferred: int = DEFAULT_PORT, attempts: int = 20) -> int:
     )
 
 
-def serve(project_root: Path, *, port: int | None = None, open_browser: bool = True) -> None:
+def serve(
+    project_root: Path,
+    *,
+    port: int | None = None,
+    open_browser: bool = True,
+    screen: str = "",
+) -> None:
     import uvicorn  # noqa: PLC0415 — deferred so `--help` does not pay for it
 
     from lensguard.server.app import create_app
 
     bound = free_port(port or DEFAULT_PORT)
     url = f"http://{HOST}:{bound}"
+    landing = f"{url}/{screen}" if screen else url
 
     if open_browser:
         # After a short delay so the browser does not arrive before the server does.
-        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+        threading.Timer(0.6, lambda: webbrowser.open(landing)).start()
 
-    print(f"\n  Studio running at {url}")
+    print(f"\n  Studio running at {landing}")
     print(f"  Project: {project_root.resolve()}")
     print("  Ctrl-C to stop.\n")
 
