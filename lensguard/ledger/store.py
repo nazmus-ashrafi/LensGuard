@@ -153,6 +153,51 @@ def latest_labels(conn: sqlite3.Connection) -> dict[str, sqlite3.Row]:
     }
 
 
+def unlabelled_samples(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """The labelling queue: samples carrying no current verdict, in a stable order.
+
+    🔴 **This query does not touch the `scores` table, and must never be changed to.** It
+    is what the Label screen reads, and a blind verdict is blind because the score is not
+    reachable — not because the UI declines to render it. Filtering `all_samples()` here
+    would put every score one JSON field away from the labeller, and a leak there does not
+    crash anything: it silently anchors the ground truth the whole product rests on.
+
+    `split` is withheld for the same reason. Knowing an image is held-out is a weaker
+    anchor than a score, but it is free to not send it.
+
+    Order is by `sample_id` so the queue is identical on every load. Combined with "only
+    unlabelled rows appear", that is the whole of resumability: reload the page and you are
+    on the same image, with no cursor stored anywhere.
+    """
+    labelled = {sid for sid, row in latest_labels(conn).items() if row["verdict"] is not None}
+    return [
+        {
+            "sample_id": r["sample_id"],
+            "prompt": r["prompt"],
+            "has_reference": bool(r["reference"]),
+        }
+        for r in conn.execute(
+            "SELECT sample_id, prompt, reference FROM samples ORDER BY sample_id"
+        )
+        if r["sample_id"] not in labelled
+    ]
+
+
+def failure_tags_used(conn: sqlite3.Connection) -> list[str]:
+    """Every failure tag this project's rejections already carry, alphabetically.
+
+    A corpus imported with its own vocabulary should offer that vocabulary rather than
+    ours: the tags belong to whoever is doing the judging.
+    """
+    return [
+        r["failure_tag"]
+        for r in conn.execute(
+            "SELECT DISTINCT failure_tag FROM labels "
+            "WHERE failure_tag IS NOT NULL AND failure_tag != '' ORDER BY failure_tag"
+        )
+    ]
+
+
 def rows_for_split(conn: sqlite3.Connection, split: str) -> list[dict[str, Any]]:
     """Labelled samples in one split, shaped for `core.derivation`.
 

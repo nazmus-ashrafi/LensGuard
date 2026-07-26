@@ -6,9 +6,12 @@ Everything else is plumbing; that one is a methodology guarantee expressed as a 
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
+from lensguard import labelmodel
 from lensguard.cli import bakeoff
 from lensguard.ledger import db, store
 from lensguard.server.app import create_app
@@ -295,3 +298,203 @@ class TestNotes:
     def test_an_absurdly_long_note_is_refused(self, client):
         response = client.post("/api/samples/s0/note", json={"note": "x" * 5000})
         assert response.status_code == 422
+
+
+@pytest.fixture
+def unlabelled(tmp_path):
+    """A project mid-labelling: images and prompts, no verdicts, and no scores anywhere.
+
+    This is the real shape of a project when the Label screen runs — `bake-off` has not
+    happened, so the scores genuinely do not exist yet. `TestTheQueueCannotLeakAScore`
+    deliberately breaks that shape to prove the guard does not depend on it.
+    """
+    (tmp_path / "images").mkdir()
+    with db.open_ledger(tmp_path / db.DB_FILENAME) as conn:
+        store.set_project(conn, "mid-label")
+        for i in range(4):
+            sid = f"u{i}"
+            (tmp_path / "images" / f"{sid}.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+            store.add_sample(
+                conn, sid, "calibration" if i < 3 else "heldout",
+                f"images/{sid}.png", prompt=f"prompt {i}",
+            )
+        conn.commit()
+    return tmp_path
+
+
+@pytest.fixture
+def labelling(unlabelled):
+    return TestClient(create_app(unlabelled))
+
+
+class TestTheLabelQueue:
+    def test_it_offers_every_unjudged_sample_in_a_fixed_order(self, labelling):
+        queue = labelling.get("/api/label/queue").json()["queue"]
+        assert [s["sample_id"] for s in queue] == ["u0", "u1", "u2", "u3"]
+
+    def test_a_committed_verdict_leaves_the_queue(self, labelling):
+        labelling.post("/api/labels/u0", json={"verdict": "accept"})
+        queue = labelling.get("/api/label/queue").json()["queue"]
+        assert [s["sample_id"] for s in queue] == ["u1", "u2", "u3"], (
+            "the queue holding only unlabelled samples is the whole of resumability — "
+            "reload and you are on the same image, with no cursor stored anywhere"
+        )
+
+    def test_an_undone_verdict_returns_to_the_queue(self, labelling):
+        labelling.post("/api/labels/u0", json={"verdict": "accept"})
+        labelling.post("/api/labels/u0/undo")
+        assert labelling.get("/api/label/queue").json()["queue"][0]["sample_id"] == "u0"
+
+    def test_a_fully_labelled_project_has_an_empty_queue_not_an_error(self, client):
+        body = client.get("/api/label/queue").json()
+        assert body["queue"] == []
+        assert body["counts"]["labelled"] == 12
+
+    def test_the_vocabulary_travels_with_the_queue(self, labelling):
+        tags = labelling.get("/api/label/queue").json()["failure_tags"]
+        assert [t["value"] for t in tags] == [
+            t["value"] for t in labelmodel.DEFAULT_FAILURE_TAGS
+        ]
+
+    def test_a_projects_own_tags_lead_the_vocabulary(self, unlabelled):
+        with db.open_ledger(unlabelled / db.DB_FILENAME) as conn:
+            store.add_label(
+                conn, "u3", "reject", provenance=store.IMPORTED,
+                scores_were_blind=False, failure_tag="OVERSATURATED",
+            )
+            conn.commit()
+        client = TestClient(create_app(unlabelled))
+        tags = client.get("/api/label/queue").json()["failure_tags"]
+        assert tags[0] == {
+            "value": "OVERSATURATED", "label": "Oversaturated", "hint": "",
+        }, "a corpus judged in its own vocabulary must be labelled in that vocabulary"
+
+
+class TestTheQueueCannotLeakAScore:
+    """🔴 The methodology guarantee this screen exists to protect.
+
+    A verdict given while a score is visible produces a threshold fitted to the machine's
+    own opinion. The Label screen not *rendering* a score is not enough — if the payload
+    carries one, a future refactor, a debug panel or a devtools tab defeats it silently.
+    """
+
+    def test_no_score_reaches_the_client_even_when_scores_exist(self, unlabelled):
+        """Every queued sample is scored, and the payload must still expose nothing.
+
+        The scores are added deliberately: in a healthy project they do not exist during
+        labelling at all, so a guard written against that project would pass while proving
+        nothing. This is the unhealthy case the guard is actually for.
+        """
+        with db.open_ledger(unlabelled / db.DB_FILENAME) as conn:
+            for i in range(4):
+                store.add_score(conn, f"u{i}", "clip", 0.9134)
+            conn.commit()
+
+        body = TestClient(create_app(unlabelled)).get("/api/label/queue").json()
+        assert len(body["queue"]) == 4, "the scan below is worthless against an empty queue"
+        serialised = json.dumps(body)
+        assert "0.9134" not in serialised and "score" not in serialised.lower(), (
+            f"the labelling payload must carry no score in any form: {serialised}"
+        )
+
+    def test_a_queued_sample_carries_only_what_a_human_needs_to_judge(self, labelling):
+        sample = labelling.get("/api/label/queue").json()["queue"][0]
+        assert set(sample) == {"sample_id", "prompt", "has_reference"}, (
+            "each new field here is a new chance to leak; the split is withheld for the "
+            "same reason — knowing an image is held-out is a weaker anchor, but a free one "
+            "to remove"
+        )
+
+
+class TestCommittingAVerdict:
+    def test_a_verdict_is_committed_before_the_response_returns(self, labelling, unlabelled):
+        labelling.post("/api/labels/u0", json={"verdict": "accept"})
+        # Opened separately: the row is on disk, not merely in the request's transaction.
+        with db.open_ledger(unlabelled / db.DB_FILENAME) as conn:
+            assert store.latest_labels(conn)["u0"]["verdict"] == "accept", (
+                "a crash between two images must never cost a verdict"
+            )
+
+    def test_it_records_the_studio_as_the_source_and_checks_blindness(
+        self, labelling, unlabelled
+    ):
+        labelling.post("/api/labels/u1", json={"verdict": "reject",
+                                               "failure_tag": "PROMPT_DRIFT"})
+        with db.open_ledger(unlabelled / db.DB_FILENAME) as conn:
+            row = store.latest_labels(conn)["u1"]
+        assert row["provenance"] == "studio"
+        assert row["scores_were_blind"] == 1
+        assert row["failure_tag"] == "PROMPT_DRIFT"
+
+    def test_blindness_is_measured_not_taken_from_the_client(self, labelling, unlabelled):
+        """The claim has to survive the day something scores before labelling finishes."""
+        with db.open_ledger(unlabelled / db.DB_FILENAME) as conn:
+            store.add_score(conn, "u2", "clip", 0.42)
+            conn.commit()
+        labelling.post("/api/labels/u2", json={"verdict": "accept"})
+        with db.open_ledger(unlabelled / db.DB_FILENAME) as conn:
+            assert store.latest_labels(conn)["u2"]["scores_were_blind"] == 0, (
+                "a score existed for this sample, so the verdict cannot be claimed blind"
+            )
+            assert store.counts(conn)["all_labels_blind"] is False
+
+    def test_a_tag_on_an_accept_is_dropped(self, labelling, unlabelled):
+        labelling.post("/api/labels/u0", json={"verdict": "accept",
+                                               "failure_tag": "PROMPT_DRIFT"})
+        with db.open_ledger(unlabelled / db.DB_FILENAME) as conn:
+            assert store.latest_labels(conn)["u0"]["failure_tag"] is None, (
+                "the failure pool groups rejections; a tag on an accept would be stored "
+                "and never read"
+            )
+
+    def test_the_note_commits_with_the_verdict_in_one_write(self, labelling, unlabelled):
+        labelling.post("/api/labels/u0", json={
+            "verdict": "reject", "failure_tag": "TEXTURE_ARTIFACT",
+            "note": "the reflection is doubled",
+        })
+        with db.open_ledger(unlabelled / db.DB_FILENAME) as conn:
+            rows = list(conn.execute("SELECT * FROM labels WHERE sample_id = 'u0'"))
+        assert len(rows) == 1, "a verdict and its note must never exist apart"
+        assert rows[0]["note"] == "the reflection is doubled"
+
+    def test_it_returns_ledger_counts_rather_than_letting_the_screen_tally(self, labelling):
+        first = labelling.post("/api/labels/u0", json={"verdict": "accept"}).json()
+        assert first == {"samples": 4, "labelled": 1, "verdicts": {"accept": 1}}
+        second = labelling.post("/api/labels/u1", json={"verdict": "reject"}).json()
+        assert second["verdicts"] == {"accept": 1, "reject": 1}
+
+    def test_an_unknown_verdict_is_refused(self, labelling):
+        assert labelling.post("/api/labels/u0", json={"verdict": "maybe"}).status_code == 422
+
+    def test_an_unknown_sample_is_refused(self, labelling):
+        assert labelling.post("/api/labels/ghost", json={"verdict": "accept"}).status_code == 404
+
+
+class TestUndo:
+    def test_undo_supersedes_without_erasing(self, labelling, unlabelled):
+        labelling.post("/api/labels/u0", json={"verdict": "accept"})
+        labelling.post("/api/labels/u0/undo")
+        with db.open_ledger(unlabelled / db.DB_FILENAME) as conn:
+            assert store.latest_labels(conn)["u0"]["verdict"] is None
+            history = list(conn.execute(
+                "SELECT verdict FROM labels WHERE sample_id = 'u0' ORDER BY label_id"
+            ))
+        assert [r["verdict"] for r in history] == ["accept", None], (
+            "what a human decided, and then changed their mind about, is kept"
+        )
+
+    def test_undo_uncounts_the_verdict(self, labelling):
+        labelling.post("/api/labels/u0", json={"verdict": "accept"})
+        state = labelling.post("/api/labels/u0/undo").json()
+        assert state["labelled"] == 0
+        assert state["verdicts"] == {}
+
+    def test_relabelling_after_an_undo_wins(self, labelling, unlabelled):
+        labelling.post("/api/labels/u0", json={"verdict": "accept"})
+        labelling.post("/api/labels/u0/undo")
+        labelling.post("/api/labels/u0", json={"verdict": "reject"})
+        with db.open_ledger(unlabelled / db.DB_FILENAME) as conn:
+            assert store.latest_labels(conn)["u0"]["verdict"] == "reject"
+
+    def test_undoing_nothing_is_refused(self, labelling):
+        assert labelling.post("/api/labels/u0/undo").status_code == 404

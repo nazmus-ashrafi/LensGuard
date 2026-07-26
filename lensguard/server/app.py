@@ -12,12 +12,18 @@ into `bakeoff.run`.
 Images are served **by sample id**, never by path. The client cannot name a file, so there
 is no traversal surface: the id is resolved against the ledger and the result is checked to
 sit inside the project directory before a single byte is read.
+
+**The labelling routes are the one place the server writes what the product measures.**
+Every verdict is committed on its own request, so the browser can crash between any two
+images without costing one; and the queue they read from cannot carry a score, which is
+what makes "blind" a property of the API rather than a promise the UI makes.
 """
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
@@ -25,6 +31,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from lensguard import labelmodel
 from lensguard.ledger import db, store
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
@@ -37,6 +44,19 @@ class NoteBody(BaseModel):
     about an image, not a document. Empty clears it.
     """
 
+    note: str = Field(default="", max_length=2000)
+
+
+class LabelBody(BaseModel):
+    """One blind verdict, as the Label screen submits it.
+
+    There is no `scores_were_blind` field: the client does not get to make that claim. The
+    server checks the ledger and records what it found, which is the difference between an
+    auditable fact and an assertion.
+    """
+
+    verdict: Literal["accept", "reject"]
+    failure_tag: str | None = Field(default=None, max_length=120)
     note: str = Field(default="", max_length=2000)
 
 
@@ -116,6 +136,102 @@ def create_app(project_root: Path) -> FastAPI:
         conn = ledger()
         try:
             return store.failure_summary(conn)
+        finally:
+            conn.close()
+
+    def _label_state(conn) -> dict:  # noqa: ANN001 - sqlite3.Connection, kept local
+        """Counts straight from the ledger, so the screen never tallies its own progress.
+
+        The class-balance warning is drawn from these numbers, and a warning about the
+        corpus has to be computed from the corpus rather than from what this browser tab
+        happens to remember doing.
+        """
+        counts = store.counts(conn)
+        return {
+            "samples": counts["samples"],
+            "labelled": counts["labelled"],
+            "verdicts": counts["verdicts"],
+        }
+
+    @app.get("/api/label/queue")
+    def get_label_queue() -> dict:
+        """Everything the Label screen needs, and deliberately nothing else.
+
+        🔴 **No score appears in this payload and none is reachable from it.** The queue is
+        built by `store.unlabelled_samples`, which never joins the scores table — see its
+        docstring for why that is structural rather than a matter of care. A blind label is
+        the foundation the derivation stands on, and a leak here would not crash: it would
+        quietly produce a threshold fitted to anchored verdicts.
+
+        The queue holds only unlabelled samples in a fixed order, which is all resumability
+        needs — there is no cursor to store and nothing to get out of sync with the ledger.
+        """
+        conn = ledger()
+        try:
+            return {
+                "queue": store.unlabelled_samples(conn),
+                "failure_tags": labelmodel.vocabulary(store.failure_tags_used(conn)),
+                "counts": _label_state(conn),
+            }
+        finally:
+            conn.close()
+
+    @app.post("/api/labels/{sample_id}")
+    def post_label(sample_id: str, body: LabelBody) -> dict:
+        """Commit one verdict. Returns before the client renders the next image.
+
+        `scores_were_blind` is **measured, not accepted from the client**: the ledger is
+        asked whether this sample already carries a score. Today the answer is always no
+        during labelling — nothing computes scores before `bake-off`, which is why the
+        pipeline is ordered that way — but a checked claim survives that changing and a
+        hardcoded one does not.
+        """
+        conn = ledger()
+        try:
+            if store.image_path_for(conn, sample_id) is None:
+                raise HTTPException(status_code=404, detail=f"No sample {sample_id!r}.")
+            store.add_label(
+                conn,
+                sample_id,
+                body.verdict,
+                provenance=store.STUDIO,
+                scores_were_blind=not store.has_score(conn, sample_id),
+                # A tag on an accept would be recorded and then never read: the failure
+                # pool groups rejections. Dropping it keeps the ledger honest about what a
+                # verdict meant.
+                failure_tag=(body.failure_tag or None) if body.verdict == "reject" else None,
+                note=body.note.strip() or None,
+            )
+            conn.commit()
+            return _label_state(conn)
+        finally:
+            conn.close()
+
+    @app.post("/api/labels/{sample_id}/undo")
+    def undo_label(sample_id: str) -> dict:
+        """Retract the current verdict by appending one that says "no verdict".
+
+        Nothing is deleted. The history of what was decided, and then undone, stays in the
+        ledger — those decisions are the most expensive thing in the project, and an undo
+        is a human changing their mind, which is itself worth keeping.
+        """
+        conn = ledger()
+        try:
+            existing = store.latest_labels(conn).get(sample_id)
+            if existing is None or existing["verdict"] is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"{sample_id} carries no verdict, so there is nothing to undo.",
+                )
+            store.add_label(
+                conn,
+                sample_id,
+                None,
+                provenance=store.STUDIO,
+                scores_were_blind=not store.has_score(conn, sample_id),
+            )
+            conn.commit()
+            return _label_state(conn)
         finally:
             conn.close()
 
