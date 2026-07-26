@@ -28,7 +28,7 @@ def project(tmp_path):
             store.add_sample(conn, sid, split, f"images/{sid}.png", prompt="p")
             store.add_score(conn, sid, "good", 0.9 if accept else 0.1)
             store.add_score(conn, sid, "noise", 0.5)
-            store.add_label(conn, sid, "accept" if accept else "reject", scores_were_blind=True)
+            store.add_label(conn, sid, "accept" if accept else "reject", provenance=store.STUDIO, scores_were_blind=True)
         conn.commit()
         yield conn, tmp_path
 
@@ -57,7 +57,7 @@ class TestInputsHash:
         conn, _ = project
         cal, ho = rows_of(conn)
         before = bakeoff.inputs_hash(cal, ho, ["good"])
-        store.add_label(conn, "s0", "reject", scores_were_blind=True)
+        store.add_label(conn, "s0", "reject", provenance=store.STUDIO, scores_were_blind=True)
         conn.commit()
         cal2, ho2 = rows_of(conn)
         assert bakeoff.inputs_hash(cal2, ho2, ["good"]) != before, (
@@ -106,7 +106,7 @@ class TestTheCachedRunGuard:
         conn, tmp = project
         out = tmp / "lensguard.json"
         bakeoff.run(conn, out)
-        store.add_label(conn, "s1", "accept", scores_were_blind=True)
+        store.add_label(conn, "s1", "accept", provenance=store.STUDIO, scores_were_blind=True)
         conn.commit()
         _, cached = bakeoff.run(conn, out)
         assert cached is False
@@ -147,7 +147,7 @@ class TestTheReport:
 
     def test_blindness_is_carried_into_the_report(self, project):
         conn, tmp = project
-        store.add_label(conn, "s0", "accept", scores_were_blind=False)
+        store.add_label(conn, "s0", "accept", provenance=store.STUDIO, scores_were_blind=False)
         conn.commit()
         report, _ = bakeoff.run(conn, tmp / "lensguard.json")
         assert report["corpus"]["all_labels_blind"] is False
@@ -168,7 +168,7 @@ class TestRefusals:
                 store.add_sample(conn, f"s{i}", "calibration", "i.png")
                 store.add_score(conn, f"s{i}", "m", 0.5)
                 store.add_label(conn, f"s{i}", "accept" if i % 2 else "reject",
-                                scores_were_blind=True)
+                                provenance=store.STUDIO, scores_were_blind=True)
             conn.commit()
             with pytest.raises(RuntimeError, match="held-out"):
                 bakeoff.run(conn, tmp_path / "lensguard.json")

@@ -127,6 +127,7 @@ def build_report(conn: sqlite3.Connection, candidates: list[str] | None = None) 
             "calibration": len(calibration),
             "heldout": len(heldout),
             "verdicts": counts["verdicts"],
+            "label_provenance": counts["label_provenance"],
             "all_labels_blind": counts["all_labels_blind"],
         },
         "leaderboard": [

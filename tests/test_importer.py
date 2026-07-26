@@ -65,3 +65,39 @@ class TestProvenanceSweep:
         importer.load(ledger, csv_path, project="p")
         # An empty seed cell is an absence, not a stored empty string.
         assert store.all_samples(ledger)[0]["metadata"] == {"method": "ip_adapter"}
+
+
+class TestImportedVerdictsClaimOnlyWhatIsKnown:
+    """`import` used to write `scores_were_blind=True` — asserting a fact it cannot check.
+
+    A CSV records what a human decided. It carries nothing about whether a score was on
+    screen when they decided it, and the entire derivation rests on that having been false.
+    """
+
+    def test_verdicts_are_recorded_as_imported(self, tmp_path, ledger):
+        csv_path = _write(
+            tmp_path,
+            "sample_id,split,image,verdict,clip_score",
+            "a,calibration,images/a.png,accept,0.9",
+        )
+        importer.load(ledger, csv_path, project="p")
+        label = store.latest_labels(ledger)["a"]
+        assert label["provenance"] == "imported"
+        assert label["scores_were_blind"] == 0, (
+            "blindness is the source's claim; import must not manufacture it"
+        )
+
+    def test_the_report_says_imported_rather_than_circular(self, tmp_path, ledger):
+        csv_path = _write(
+            tmp_path,
+            "sample_id,split,image,verdict,clip_score",
+            "a,calibration,images/a.png,accept,0.9",
+            "b,heldout,images/b.png,reject,0.2",
+        )
+        summary = importer.load(ledger, csv_path, project="p")
+        assert summary["counts"]["label_provenance"] == "imported"
+        assert summary["counts"]["all_labels_blind"] is True, (
+            "an imported corpus is unverified, not tainted — the circularity warning is "
+            "about labels this tool watched being made"
+        )
+

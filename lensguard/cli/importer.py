@@ -127,10 +127,14 @@ def load(conn: sqlite3.Connection, csv_path: Path, *, project: str) -> dict:
                 conn,
                 sample_id,
                 verdict,
-                # These verdicts were collected blind by the labelling tool that produced
-                # the CSV. Recording it as a stored fact is what makes the claim auditable
-                # rather than merely asserted in a docstring.
-                scores_were_blind=True,
+                # A CSV says what a human decided; it says nothing about the conditions
+                # they decided under. This tool did not run the labelling session, cannot
+                # tell whether a score was on screen at the time, and so records the one
+                # thing it does know — that the verdict was imported. `scores_were_blind`
+                # is left False because it is a claim we would be making up, and
+                # `label_provenance` is what the report reads to say so honestly.
+                provenance=store.IMPORTED,
+                scores_were_blind=False,
                 failure_tag=(row.get("failure_tag") or "").strip() or None,
                 note=(row.get("note") or "").strip() or None,
             )

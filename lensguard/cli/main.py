@@ -148,6 +148,13 @@ def _print_report(report: dict, *, cached: bool, out: Path, conn) -> None:
         f"  {report['project']}  ·  {corpus['labelled']} labelled  ·  "
         f"{corpus['calibration']} calibration / {corpus['heldout']} held-out"
     )
+    if corpus.get("label_provenance") in ("imported", "mixed"):
+        typer.secho(
+            "  ⓘ These verdicts were imported, not collected by LensGuard. Whether the\n"
+            "    labeller could see a score is the source's claim, not something this\n"
+            "    tool verified.",
+            fg=typer.colors.YELLOW,
+        )
     if not corpus["all_labels_blind"]:
         typer.secho(
             "  ⚠ Some labels were made with a score visible. The derivation is circular.",

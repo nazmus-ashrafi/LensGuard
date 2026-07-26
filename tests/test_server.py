@@ -29,7 +29,10 @@ def project(tmp_path):
                 f"images/{sid}.png", prompt="a prompt",
             )
             store.add_score(conn, sid, "good", 0.9 if accept else 0.1)
-            store.add_label(conn, sid, "accept" if accept else "reject", scores_were_blind=True)
+            store.add_label(
+                conn, sid, "accept" if accept else "reject",
+                provenance=store.STUDIO, scores_were_blind=True,
+            )
         conn.commit()
         bakeoff.run(conn, tmp_path / "lensguard.json")
     return tmp_path

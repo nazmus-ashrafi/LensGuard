@@ -110,6 +110,8 @@ export interface Report {
     calibration: number
     heldout: number
     verdicts: Record<string, number>
+    /** Who collected the verdicts. null when nothing is labelled yet. */
+    label_provenance: LabelProvenance
     all_labels_blind: boolean
   }
   leaderboard: LeaderboardEntry[]
@@ -132,6 +134,15 @@ export interface Report {
   holdout_queries: HoldoutQuery[]
 }
 
+/**
+ * Who collected the verdicts — and therefore what can honestly be claimed about them.
+ *
+ * `"studio"` means LensGuard ran the session, so `all_labels_blind` is a fact it checked.
+ * `"imported"` means the verdicts arrived in a CSV: blindness is the source's claim, not
+ * something this tool can verify. The two must never be shown as the same thing.
+ */
+export type LabelProvenance = "studio" | "imported" | "mixed" | null
+
 export interface Project {
   name: string | null
   root: string
@@ -141,6 +152,7 @@ export interface Project {
   labelled: number
   splits: Record<string, number>
   verdicts: Record<string, number>
+  label_provenance: LabelProvenance
   all_labels_blind: boolean
 }
 

@@ -128,6 +128,36 @@ class TestUpgradingAnExistingLedger:
             assert row is not None, "the pre-existing label row must survive the upgrade"
             assert row["metadata"] is None, "an upgraded row has no provenance until re-imported"
 
+    def test_existing_labels_are_backfilled_as_imported(self, tmp_path, monkeypatch):
+        """A v2 ledger's verdicts came from `import` — the only writer that existed then.
+
+        Leaving them NULL would read as "provenance unknown" for rows whose provenance we
+        do in fact know, and the report would go quiet about exactly the thing this
+        migration exists to say out loud.
+        """
+        path = tmp_path / "lensguard.db"
+        older = [m for m in db.MIGRATIONS if m[0] <= 2]
+        monkeypatch.setattr(db, "MIGRATIONS", older)
+        with db.open_ledger(path) as conn:
+            conn.execute(
+                "INSERT INTO samples VALUES "
+                "('s1','calibration','a.png','p',NULL,'2026-01-01',NULL)"
+            )
+            conn.execute(
+                "INSERT INTO labels (sample_id, verdict, scores_were_blind, created_at) "
+                "VALUES ('s1', 'accept', 1, '2026-01-01')"
+            )
+            conn.commit()
+            assert db.user_version(conn) == 2
+
+        monkeypatch.undo()
+        with db.open_ledger(path) as conn:
+            assert db.user_version(conn) == LATEST_VERSION
+            row = conn.execute("SELECT * FROM labels WHERE sample_id = 's1'").fetchone()
+            assert row is not None, "an upgrade must never cost a human verdict"
+            assert row["verdict"] == "accept"
+            assert row["provenance"] == "imported"
+
 
 class TestTheSchemaEnforcesWhatItClaims:
     def test_split_is_constrained(self, ledger):

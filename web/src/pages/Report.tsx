@@ -121,6 +121,15 @@ export function Report() {
         </p>
       </header>
 
+      {(r.corpus.label_provenance === "imported" || r.corpus.label_provenance === "mixed") && (
+        <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-4 text-sm">
+          <span className="font-semibold">These verdicts were imported.</span> LensGuard did
+          not run the labelling session, so it cannot verify that the labeller was unable to
+          see a score. Blindness here is the source's claim, not a fact this tool checked —
+          everything below inherits that assumption.
+        </div>
+      )}
+
       {!r.corpus.all_labels_blind && (
         <div className="rounded-md border border-destructive/50 bg-destructive/5 p-4 text-sm">
           <span className="font-semibold">Some labels were made with a score visible.</span> A

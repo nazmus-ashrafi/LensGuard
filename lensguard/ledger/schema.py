@@ -115,6 +115,23 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
             "ALTER TABLE samples ADD COLUMN metadata TEXT",
         ],
     ),
+    (
+        3,
+        [
+            # Where a verdict came from: 'studio' (a human labelled it here, blind, and
+            # `scores_were_blind` is a fact we checked) or 'imported' (it arrived in a CSV,
+            # and we know nothing about the conditions it was given under).
+            #
+            # Without this column the two are indistinguishable, and `import` had to pick a
+            # value for `scores_were_blind` — it picked True, asserting a blindness it cannot
+            # verify. That is the claim the whole product rests on, so guessing it is worse
+            # than admitting the gap.
+            "ALTER TABLE labels ADD COLUMN provenance TEXT",
+            # Every row already in a ledger was written by `import`, directly or carried
+            # forward by the note endpoint — that was the only writer before this migration.
+            "UPDATE labels SET provenance = 'imported'",
+        ],
+    ),
 ]
 
 LATEST_VERSION = MIGRATIONS[-1][0]

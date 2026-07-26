@@ -126,7 +126,8 @@ def create_app(project_root: Path) -> FastAPI:
         Labels are append-only, so this writes a **new** row carrying the existing verdict,
         tag and blindness flag with the new note. The earlier text stays in the history.
 
-        🔴 `scores_were_blind` is carried forward rather than recomputed. A note is usually
+        🔴 `provenance` and `scores_were_blind` are carried forward rather than recomputed.
+        A note is usually
         written later, on the Dataset screen, with scores plainly in view — but the
         *verdict* was still made blind, and letting an annotation flip that flag would put
         a "these numbers cannot be trusted" banner on a report that is perfectly sound.
@@ -147,6 +148,7 @@ def create_app(project_root: Path) -> FastAPI:
                 conn,
                 sample_id,
                 existing["verdict"],
+                provenance=existing["provenance"],
                 scores_were_blind=bool(existing["scores_were_blind"]),
                 failure_tag=existing["failure_tag"],
                 note=body.note.strip() or None,

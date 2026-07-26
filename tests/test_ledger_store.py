@@ -33,7 +33,7 @@ class TestProvenanceMetadata:
             conn, "s1", "calibration", "images/s1.png",
             metadata={"method": "ip_adapter", "seed": "42"},
         )
-        store.add_label(conn, "s1", "accept", scores_were_blind=True)
+        store.add_label(conn, "s1", "accept", provenance=store.STUDIO, scores_were_blind=True)
         assert store.all_samples(conn)[0]["metadata"] == {"method": "ip_adapter", "seed": "42"}
         assert store.rows_for_split(conn, "calibration")[0]["metadata"] == {
             "method": "ip_adapter", "seed": "42",
@@ -48,8 +48,8 @@ class TestProvenanceMetadata:
 class TestLabelsAreAppendOnlyAndLatestWins:
     def test_a_relabel_supersedes_without_deleting(self, conn):
         sample(conn, "s1", clip=0.5)
-        store.add_label(conn, "s1", "accept", scores_were_blind=True)
-        store.add_label(conn, "s1", "reject", scores_were_blind=True)
+        store.add_label(conn, "s1", "accept", provenance=store.STUDIO, scores_were_blind=True)
+        store.add_label(conn, "s1", "reject", provenance=store.STUDIO, scores_were_blind=True)
 
         assert store.latest_labels(conn)["s1"]["verdict"] == "reject"
         history = conn.execute("SELECT COUNT(*) c FROM labels WHERE sample_id='s1'").fetchone()
@@ -57,8 +57,8 @@ class TestLabelsAreAppendOnlyAndLatestWins:
 
     def test_an_undo_reads_back_as_no_verdict(self, conn):
         sample(conn, "s1", clip=0.5)
-        store.add_label(conn, "s1", "accept", scores_were_blind=True)
-        store.add_label(conn, "s1", None, scores_were_blind=True)  # U
+        store.add_label(conn, "s1", "accept", provenance=store.STUDIO, scores_were_blind=True)
+        store.add_label(conn, "s1", None, provenance=store.STUDIO, scores_were_blind=True)  # U
 
         assert store.latest_labels(conn)["s1"]["verdict"] is None
         assert store.counts(conn)["labelled"] == 0, (
@@ -67,31 +67,31 @@ class TestLabelsAreAppendOnlyAndLatestWins:
 
     def test_an_undone_sample_is_excluded_from_derivation_rows(self, conn):
         sample(conn, "s1", clip=0.5)
-        store.add_label(conn, "s1", "accept", scores_were_blind=True)
-        store.add_label(conn, "s1", None, scores_were_blind=True)
+        store.add_label(conn, "s1", "accept", provenance=store.STUDIO, scores_were_blind=True)
+        store.add_label(conn, "s1", None, provenance=store.STUDIO, scores_were_blind=True)
         assert store.rows_for_split(conn, "calibration") == [], (
             "a threshold fitted to a verdict the human withdrew is fitted to nothing"
         )
 
     def test_relabelling_after_an_undo_works(self, conn):
         sample(conn, "s1", clip=0.5)
-        store.add_label(conn, "s1", "accept", scores_were_blind=True)
-        store.add_label(conn, "s1", None, scores_were_blind=True)
-        store.add_label(conn, "s1", "reject", scores_were_blind=True)
+        store.add_label(conn, "s1", "accept", provenance=store.STUDIO, scores_were_blind=True)
+        store.add_label(conn, "s1", None, provenance=store.STUDIO, scores_were_blind=True)
+        store.add_label(conn, "s1", "reject", provenance=store.STUDIO, scores_were_blind=True)
         assert store.latest_labels(conn)["s1"]["verdict"] == "reject"
 
 
 class TestRowsForSplit:
     def test_long_scores_are_widened_for_derivation(self, conn):
         sample(conn, "s1", clip=0.31, dino=0.82)
-        store.add_label(conn, "s1", "accept", scores_were_blind=True)
+        store.add_label(conn, "s1", "accept", provenance=store.STUDIO, scores_were_blind=True)
         (row,) = store.rows_for_split(conn, "calibration")
         assert row["clip_score"] == 0.31
         assert row["dino_score"] == 0.82
 
     def test_verdicts_are_uppercased_at_this_boundary(self, conn):
         sample(conn, "s1", clip=0.3)
-        store.add_label(conn, "s1", "accept", scores_were_blind=True)
+        store.add_label(conn, "s1", "accept", provenance=store.STUDIO, scores_were_blind=True)
         assert store.rows_for_split(conn, "calibration")[0]["verdict"] == "ACCEPT"
 
     def test_unlabelled_samples_are_excluded(self, conn):
@@ -102,7 +102,7 @@ class TestRowsForSplit:
         sample(conn, "cal1", "calibration", clip=0.3)
         sample(conn, "ho1", "heldout", clip=0.4)
         for sid in ("cal1", "ho1"):
-            store.add_label(conn, sid, "accept", scores_were_blind=True)
+            store.add_label(conn, sid, "accept", provenance=store.STUDIO, scores_were_blind=True)
 
         cal = store.rows_for_split(conn, "calibration")
         assert [r["sample_id"] for r in cal] == ["cal1"], (
@@ -112,7 +112,7 @@ class TestRowsForSplit:
 
     def test_a_missing_score_leaves_the_key_absent_rather_than_zero(self, conn):
         sample(conn, "s1", clip=0.3)  # no lpips
-        store.add_label(conn, "s1", "accept", scores_were_blind=True)
+        store.add_label(conn, "s1", "accept", provenance=store.STUDIO, scores_were_blind=True)
         row = store.rows_for_split(conn, "calibration")[0]
         assert "lpips_score" not in row, (
             "defaulting a missing score to 0.0 would silently invent a measurement"
@@ -136,8 +136,8 @@ class TestCounts:
         sample(conn, "c1", "calibration", clip=0.3)
         sample(conn, "c2", "calibration", clip=0.4)
         sample(conn, "h1", "heldout", clip=0.5)
-        store.add_label(conn, "c1", "accept", scores_were_blind=True)
-        store.add_label(conn, "c2", "reject", scores_were_blind=True)
+        store.add_label(conn, "c1", "accept", provenance=store.STUDIO, scores_were_blind=True)
+        store.add_label(conn, "c2", "reject", provenance=store.STUDIO, scores_were_blind=True)
 
         c = store.counts(conn)
         assert c["samples"] == 3
@@ -148,12 +148,57 @@ class TestCounts:
     def test_blindness_is_tracked_and_one_sighted_label_taints_the_report(self, conn):
         sample(conn, "s1", clip=0.3)
         sample(conn, "s2", clip=0.4)
-        store.add_label(conn, "s1", "accept", scores_were_blind=True)
-        store.add_label(conn, "s2", "reject", scores_were_blind=False)
+        store.add_label(conn, "s1", "accept", provenance=store.STUDIO, scores_were_blind=True)
+        store.add_label(conn, "s2", "reject", provenance=store.STUDIO, scores_were_blind=False)
         assert store.counts(conn)["all_labels_blind"] is False, (
             "one label made while a score was visible is enough to make the derivation "
             "circular; the report must be able to say so"
         )
+
+
+class TestLabelProvenance:
+    """Who collected a verdict, and what may honestly be claimed about it as a result."""
+
+    def test_provenance_is_reported_per_project(self, conn):
+        sample(conn, "s1", clip=0.3)
+        sample(conn, "s2", clip=0.4)
+        store.add_label(conn, "s1", "accept", provenance=store.IMPORTED, scores_were_blind=False)
+        assert store.counts(conn)["label_provenance"] == "imported"
+        store.add_label(conn, "s2", "reject", provenance=store.STUDIO, scores_were_blind=True)
+        assert store.counts(conn)["label_provenance"] == "mixed"
+
+    def test_an_unlabelled_project_claims_nothing(self, conn):
+        sample(conn, "s1", clip=0.3)
+        assert store.counts(conn)["label_provenance"] is None
+
+    def test_imported_labels_do_not_raise_the_circularity_alarm(self, conn):
+        """The bug this fixes, from the other side.
+
+        An imported verdict carries `scores_were_blind=False` because we cannot know
+        otherwise — but that is *unknown*, not *a score was on screen*. Counting it as the
+        latter would print "the derivation is circular" over a sound third-party corpus,
+        and a warning that fires when it shouldn't is a warning nobody reads on the day it
+        matters.
+        """
+        sample(conn, "s1", clip=0.3)
+        store.add_label(conn, "s1", "accept", provenance=store.IMPORTED, scores_were_blind=False)
+        c = store.counts(conn)
+        assert c["all_labels_blind"] is True
+        assert c["label_provenance"] == "imported", (
+            "the honest signal has to come out somewhere — if not the blindness flag, "
+            "then the provenance"
+        )
+
+    def test_a_writer_must_say_where_the_verdict_came_from(self, conn):
+        sample(conn, "s1", clip=0.3)
+        with pytest.raises(ValueError, match="provenance"):
+            store.add_label(conn, "s1", "accept", provenance="vibes", scores_were_blind=True)
+
+    def test_has_score_sees_what_the_labeller_could_have_seen(self, conn):
+        sample(conn, "scored", clip=0.3)
+        store.add_sample(conn, "bare", "calibration", "b.png")
+        assert store.has_score(conn, "scored") is True
+        assert store.has_score(conn, "bare") is False
 
 
 class TestTheCachedRunGuardAndHoldoutLedger:

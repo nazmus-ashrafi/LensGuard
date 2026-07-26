@@ -18,6 +18,13 @@ from typing import Any
 
 SPLITS = ("calibration", "heldout")
 
+# Where a verdict came from. `STUDIO` means a human gave it in the Label screen, where
+# blindness is checked against the ledger at the moment of writing; `IMPORTED` means it
+# arrived in a CSV and this tool knows nothing about how it was collected.
+STUDIO = "studio"
+IMPORTED = "imported"
+PROVENANCES = (STUDIO, IMPORTED)
+
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
@@ -72,16 +79,37 @@ def add_label(
     sample_id: str,
     verdict: str | None,
     *,
+    provenance: str,
     scores_were_blind: bool,
     failure_tag: str | None = None,
     note: str | None = None,
 ) -> None:
-    """Append a verdict. `verdict=None` is an undo: it supersedes without erasing."""
+    """Append a verdict. `verdict=None` is an undo: it supersedes without erasing.
+
+    `provenance` has no default on purpose. A writer that does not say where its verdict
+    came from would inherit whatever default seemed reasonable the day this was written,
+    which is exactly how `import` ended up asserting blindness it could not verify.
+    """
+    if provenance not in PROVENANCES:
+        raise ValueError(f"unknown provenance {provenance!r}; expected one of {PROVENANCES}")
     conn.execute(
         "INSERT INTO labels (sample_id, verdict, failure_tag, note, scores_were_blind, "
-        "created_at) VALUES (?, ?, ?, ?, ?, ?)",
-        (sample_id, verdict, failure_tag, note, int(scores_were_blind), _now()),
+        "provenance, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (sample_id, verdict, failure_tag, note, int(scores_were_blind), provenance, _now()),
     )
+
+
+def has_score(conn: sqlite3.Connection, sample_id: str) -> bool:
+    """Does any candidate already have a score for this sample?
+
+    The Label screen writes `scores_were_blind` from this rather than asserting it. Today
+    the answer is always False during labelling — nothing computes scores before
+    `bake-off`, which is deliberate (see docs/oss/01-user-flow.md, Act 4). But a claim that
+    is checked stays true when that changes, and a claim that is hardcoded does not.
+    """
+    return conn.execute(
+        "SELECT 1 FROM scores WHERE sample_id = ? LIMIT 1", (sample_id,)
+    ).fetchone() is not None
 
 
 # --- reads ----------------------------------------------------------------------
@@ -165,7 +193,20 @@ def rows_for_split(conn: sqlite3.Connection, split: str) -> list[dict[str, Any]]
 
 
 def counts(conn: sqlite3.Connection) -> dict[str, Any]:
-    """Headline numbers for the project chip and the report header."""
+    """Headline numbers for the project chip and the report header.
+
+    Two fields describe how much the labels can be trusted, and they answer different
+    questions — collapsing them into one is what made `import` dishonest:
+
+    - `label_provenance` — 'studio', 'imported', 'mixed', or None. Whether *this tool*
+      collected the verdicts at all.
+    - `all_labels_blind` — whether any verdict **this tool collected** was given with a
+      score already in the ledger. Imported rows are excluded from it rather than counted
+      as False: we do not know how they were collected, and "unknown" reported as "a score
+      was visible" would put a red *"these numbers cannot be trusted"* banner over a
+      perfectly sound third-party corpus. Unknown is its own answer, and it is
+      `label_provenance` that says so.
+    """
     total = conn.execute("SELECT COUNT(*) AS n FROM samples").fetchone()["n"]
     labels = latest_labels(conn)
     labelled = sum(1 for row in labels.values() if row["verdict"] is not None)
@@ -177,13 +218,17 @@ def counts(conn: sqlite3.Connection) -> dict[str, Any]:
     for row in labels.values():
         if row["verdict"]:
             verdicts[row["verdict"]] = verdicts.get(row["verdict"], 0) + 1
-    blind = all(row["scores_were_blind"] for row in labels.values()) if labels else True
+
+    sources = {row["provenance"] for row in labels.values()}
+    provenance = sources.pop() if len(sources) == 1 else ("mixed" if sources else None)
+    collected_here = [r for r in labels.values() if r["provenance"] == STUDIO]
     return {
         "samples": total,
         "labelled": labelled,
         "splits": by_split,
         "verdicts": verdicts,
-        "all_labels_blind": blind,
+        "label_provenance": provenance,
+        "all_labels_blind": all(r["scores_were_blind"] for r in collected_here),
     }
 
 
