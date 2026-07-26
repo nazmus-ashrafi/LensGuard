@@ -226,6 +226,78 @@ export interface FailureSummary {
   tags: FailureTag[]
 }
 
+/**
+ * One sample awaiting a verdict.
+ *
+ * 🔴 There is no score field, and adding one would break the product rather than the
+ * build. The server's queue never joins the scores table — see `store.unlabelled_samples`
+ * — so a blind verdict is blind because the number is unreachable, not because this
+ * screen chooses not to draw it. `split` is withheld for the same reason.
+ */
+export interface QueuedSample {
+  sample_id: string
+  prompt: string | null
+  has_reference: boolean
+}
+
+/** A reject reason. Author-declared per project; `lensguard.yaml` fills this once P5.2 lands. */
+export interface FailureTagOption {
+  value: string
+  label: string
+  hint: string
+}
+
+/** Progress as the ledger sees it — never as this tab remembers it. */
+export interface LabelCounts {
+  samples: number
+  labelled: number
+  verdicts: Record<string, number>
+}
+
+export interface LabelQueue {
+  queue: QueuedSample[]
+  failure_tags: FailureTagOption[]
+  counts: LabelCounts
+}
+
+export const getLabelQueue = () => get<LabelQueue>("/api/label/queue")
+
+async function post<T>(path: string, body?: unknown): Promise<T> {
+  let response: Response
+  try {
+    response = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch {
+    throw new ApiError(
+      "Couldn't reach the LensGuard server. Is it still running?",
+      0,
+    )
+  }
+  if (!response.ok) {
+    const detail = await response.json().then((b) => b?.detail).catch(() => null)
+    throw new ApiError(detail || `Request to ${path} failed (${response.status})`, response.status)
+  }
+  return response.json() as Promise<T>
+}
+
+/**
+ * Commit one verdict. Resolves only once it is on disk.
+ *
+ * The screen waits for this before rendering the next image — no batching and no save
+ * button — so a crash can never cost a verdict that appeared to be recorded.
+ */
+export const submitLabel = (
+  sampleId: string,
+  body: { verdict: "accept" | "reject"; failure_tag?: string | null; note?: string },
+) => post<LabelCounts>(`/api/labels/${encodeURIComponent(sampleId)}`, body)
+
+/** Retract a verdict. Appends; the ledger keeps what was decided and then undone. */
+export const undoLabel = (sampleId: string) =>
+  post<LabelCounts>(`/api/labels/${encodeURIComponent(sampleId)}/undo`)
+
 export const getReport = () => get<Report>("/api/report")
 export const getProject = () => get<Project>("/api/project")
 export const getSamples = () => get<CorpusSample[]>("/api/samples")
