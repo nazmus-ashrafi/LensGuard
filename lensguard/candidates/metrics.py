@@ -1,8 +1,9 @@
 """The three measurements. Established implementations from the hub — never hand-rolled.
 
-    clip  — does the image match the PROMPT?      cosine(image_embed, text_embed), higher better
-    dino  — is it still the SAME PRODUCT?         cosine(image_embed, reference_embed), higher better
-    lpips — how far from the source image?        perceptual distance, LOWER better
+    clip   — does the image match the PROMPT?     cosine(image_embed, text_embed), higher better
+    siglip — the same question, stronger model    cosine(image_embed, text_embed), higher better
+    dino   — is it still the SAME PRODUCT?        cosine(image_embed, reference_embed), higher better
+    lpips  — how far from the source image?       perceptual distance, LOWER better
 
 Each answers a question the others are blind to, which is why the gate needs more than one:
 a gorgeous photo of the *wrong* duck scores well on CLIP; a perfect duck in the *wrong
@@ -46,6 +47,7 @@ from lensguard.config import settings
 log = logging.getLogger(__name__)
 
 _clip: tuple | None = None
+_siglip: tuple | None = None
 _dino: tuple | None = None
 _lpips = None
 
@@ -76,6 +78,20 @@ def _load_clip():
         model = CLIPModel.from_pretrained(settings.clip_model).to(_device()).eval()
         _clip = (model, CLIPProcessor.from_pretrained(settings.clip_model, backend="pil"))
     return _clip
+
+
+def _load_siglip():
+    global _siglip
+    if _siglip is None:
+        from transformers import AutoProcessor, SiglipModel
+
+        log.info("loading SigLIP: %s", settings.siglip_model)
+        model = SiglipModel.from_pretrained(settings.siglip_model).to(_device()).eval()
+        # `backend="pil"` for the same two reasons CLIP pins it: torchvision may be absent,
+        # and two preprocessing paths would produce two slightly different scores against
+        # one shared threshold.
+        _siglip = (model, AutoProcessor.from_pretrained(settings.siglip_model, backend="pil"))
+    return _siglip
 
 
 # DINO ViT-S/16's preprocessing, read from its own preprocessor_config.json rather than
@@ -149,8 +165,8 @@ def release() -> None:
     For batch work that scores and then moves on — `scripts/build_calibration_corpus.py`.
     **Not** for the request path: see `warm()`.
     """
-    global _clip, _dino, _lpips
-    _clip = _dino = _lpips = None
+    global _clip, _dino, _lpips, _siglip
+    _clip = _dino = _lpips = _siglip = None
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
@@ -196,6 +212,48 @@ def dino_score(image: Image.Image, reference: Image.Image) -> float:
     return _cosine(embeds[0:1], embeds[1:2])
 
 
+@torch.no_grad()
+def siglip_score(image: Image.Image, prompt: str) -> float:
+    """Agreement between the image and the prompt. Higher is better.
+
+    Asks the same question as CLIP with a better-trained model — SigLIP is trained with a
+    sigmoid loss rather than a softmax over in-batch negatives, which makes it stronger at
+    fine-grained image–text agreement. It is **not** an answer to a different question: it
+    shares CLIP's blind spot exactly, and scores a beautiful photo of the wrong subject in
+    the right scene just as highly.
+
+    That is precisely why it is worth measuring here. Our own corpus found CLIP nearly
+    blind to prompt drift (J = 0.121) — the failure mode it is universally assumed to
+    catch. Whether a stronger model in the same family fixes that, or reproduces it, is a
+    question this tool exists to answer rather than assume.
+
+    ⚠️ Padding is `max_length`, which SigLIP requires — its text tower is trained at a fixed
+    64-token length and the processor's default padding produces different embeddings.
+
+    ⚠️ **Loading this checkpoint warns that `bos_token_id` / `eos_token_id` (49406, 49407)
+    fall outside its 0–31999 vocabulary, and "may result in unexpected behavior".** Those
+    are CLIP's special-token ids, carried into SigLIP's `config.json` upstream; SigLIP's
+    text path does not use them. Verified rather than assumed, on a real corpus image:
+
+        a photograph of a rubber duck toy   +0.129
+        a yellow rubber duck                +0.115
+        a chocolate cake                    -0.024
+        a city skyline at night             -0.066
+
+    The metric separates matching from non-matching prompts cleanly, and more sharply than
+    CLIP does on the same image (0.35 / 0.33 vs 0.19 / 0.14). The warning is stale metadata,
+    not a broken text tower. It is left visible rather than silenced: suppressing library
+    warnings inside the compute path is how a real one goes unnoticed later.
+    """
+    model, processor = _load_siglip()
+    inputs = processor(
+        text=[prompt], images=image, return_tensors="pt", padding="max_length"
+    )
+    inputs = {k: v.to(_device()) for k, v in inputs.items()}
+    out = model(**inputs)
+    return _cosine(out.image_embeds, out.text_embeds)
+
+
 def _to_lpips_tensor(image: Image.Image, size: int) -> torch.Tensor:
     """PIL -> (1,3,H,W) in [-1,1]. Done by hand because torchvision may not be installed."""
     arr = np.asarray(image.convert("RGB").resize((size, size)), dtype=np.float32) / 255.0
@@ -239,6 +297,7 @@ def score_all(
     """
     return {
         "clip": clip_score(image, prompt),
+        "siglip": siglip_score(image, prompt),
         "dino": dino_score(image, subject_reference),
         "lpips": lpips_score(image, source_image) if source_image is not None else None,
     }

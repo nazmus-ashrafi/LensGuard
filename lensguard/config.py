@@ -86,6 +86,7 @@ class Settings(BaseSettings):
     # --- Evaluation (Box 5). Which models do the measuring; established implementations
     # from the hub, never hand-rolled. ---
     clip_model: str = "openai/clip-vit-base-patch32"   # image<->text agreement
+    siglip_model: str = "google/siglip-base-patch16-224"  # image<->text, sigmoid-trained
     dino_model: str = "facebook/dino-vits16"           # subject identity vs the reference
     lpips_net: str = "alex"                            # perceptual distance backbone
 

@@ -38,6 +38,13 @@ metrics = [
     "numpy>=2.0.0",
     "pillow>=11.0.0",
     "lpips>=0.1.4",               # perceptual distance (AlexNet backbone)
+    # SigLIP's tokenizer is SentencePiece-backed and transformers does not pull it in.
+    # Found the way it should be found: `prepare` failed the weight fetch before a single
+    # image was labelled, named the cause, and froze nothing. Nothing we could write
+    # ourselves — it is a trained subword model plus its C++ decoder — and it is in the
+    # extra, not core, because only siglip needs it.
+    "sentencepiece>=0.2.0",
+    "protobuf>=5.0.0",            # SentencePiece model files are protobufs
 ]
 # The OpenAI judge. An extra rather than a base dependency even though promptfoo,
 # deepeval and label-studio all hard-dep this SDK: their common path is an API
