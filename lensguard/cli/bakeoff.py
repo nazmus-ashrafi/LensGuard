@@ -289,13 +289,18 @@ def run(conn: sqlite3.Connection, out: Path, *, force: bool = False) -> tuple[di
     if not heldout:
         raise RuntimeError("no labelled held-out samples — nothing to validate against")
 
-    names = store.candidates_present(conn)
+    scored = store.candidates_present(conn)
+    # A candidate the project declared but which scored nothing still appears on the
+    # leaderboard, skipped with its reason. Dropping it would break the rule that a skipped
+    # candidate is always reported: `dino` on a corpus with no reference images would
+    # simply vanish, and an absence reads as "we did not try it".
+    names = sorted(set(scored) | set(declared_directions(out.parent)))
     # 🔴 With no scores, every downstream step still "succeeds": the leaderboard is empty,
     # nothing beat chance, and the report announced "No candidate beat chance on held-out
     # data — that is a finding, not a failure" over candidates that were never measured.
     # A confident empirical claim about work that did not happen is the one thing this
     # tool may never do, so it refuses to freeze instead.
-    if not names:
+    if not scored:
         raise RuntimeError(
             "no candidate has scored a single sample, so there is nothing to compare "
             "against these labels. `bake-off` reports measurements; with none, it has no "

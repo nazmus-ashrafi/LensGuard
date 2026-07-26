@@ -14,7 +14,7 @@ from typing import Annotated
 import typer
 
 from lensguard import project as config_file
-from lensguard.cli import bakeoff, importer, prepare
+from lensguard.cli import bakeoff, importer, prepare, scoring
 from lensguard.core import artifact
 from lensguard.core import split as splitter
 from lensguard.ledger import db, store
@@ -304,6 +304,67 @@ def import_corpus(
         typer.echo(f"\n  Next: {nxt}\n")
 
 
+def _score_corpus(conn, project_root: Path) -> bool:  # noqa: ANN001 - sqlite3.Connection
+    """Run every candidate the config declares. Returns False if it could not finish.
+
+    A project with no config has nothing to score — that is the `import` path, where the
+    scores arrived in the CSV. Saying so is better than silently doing nothing, because
+    "no scoring happened" and "scoring found nothing to do" look identical afterwards.
+    """
+    found = config_file.find(project_root)
+    if found is None:
+        return True
+    try:
+        config = config_file.load(found)
+    except config_file.ConfigError as exc:
+        typer.secho(f"✗ {exc}", fg=typer.colors.RED)
+        return False
+
+    names = [c.name for c in config.candidate_list]
+    if not names:
+        return True
+
+    def started(candidate, pending: int) -> None:
+        if pending == 0:
+            typer.secho(
+                f"  {candidate.name:<20} already scored — nothing to recompute",
+                fg=typer.colors.BRIGHT_BLACK,
+            )
+            return
+        # Named before the work starts, so a long pass is legible while it runs rather
+        # than only in hindsight.
+        typer.echo(f"  {candidate.name:<20} scoring {pending} images ... ", nl=False)
+
+    def finished(result: scoring.CandidateResult) -> None:
+        if result.scored == 0 and result.skipped == 0:
+            return
+        # Elapsed, never a percentage: we cannot compute one per image without pretending
+        # each costs the same, and a bar that lies is worse than a number that does not.
+        minutes, seconds = divmod(int(result.seconds), 60)
+        typer.secho(f"done ({minutes}:{seconds:02d})", fg=typer.colors.GREEN)
+        if result.reason:
+            typer.secho(f"  {'':<20} ⚠ {result.reason}", fg=typer.colors.YELLOW)
+
+    typer.echo("")
+    try:
+        scoring.score_corpus(
+            conn, names, project_root=project_root, on_start=started, on_finish=finished
+        )
+    except scoring.ScoringError as exc:
+        typer.secho(f"\n✗ {exc}", fg=typer.colors.RED)
+        return False
+    except ImportError as exc:
+        # The metrics extra is missing. `prepare` checks for this, but a project can be
+        # moved to another machine between the two commands.
+        typer.secho(
+            f"\n✗ scoring needs a dependency that is not installed: {exc}\n"
+            '    pip install "lensguard[metrics]"',
+            fg=typer.colors.RED,
+        )
+        return False
+    return True
+
+
 @app.command("bake-off")
 def bake_off(
     ledger: Annotated[Path, typer.Option("--db", help="Ledger file.")] = DEFAULT_DB,
@@ -312,12 +373,20 @@ def bake_off(
     ),
     force: Annotated[bool, typer.Option("--force", help="Re-read held-out even if nothing changed.")] = False,
 ) -> None:
-    """Fit thresholds on calibration, validate once on held-out, freeze the result."""
+    """Score the corpus, fit thresholds on calibration, validate once on held-out, freeze.
+
+    Scoring happens here rather than at `prepare`, deliberately: with scores in the ledger
+    while the Label screen is open, one bug in one API response could show a score before a
+    verdict — which does not crash, it silently corrupts the ground truth everything rests
+    on. See `cli/scoring.py`.
+    """
     if not ledger.exists():
         typer.secho(f"no ledger at {ledger}. Run `lensguard import` first.", fg=typer.colors.RED)
         raise typer.Exit(1)
 
     with db.open_ledger(ledger) as conn:
+        if not _score_corpus(conn, ledger.parent):
+            raise typer.Exit(1)
         try:
             report, cached = bakeoff.run(conn, out, force=force)
         except RuntimeError as exc:
