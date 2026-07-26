@@ -99,6 +99,24 @@ export interface HoldoutQuery {
   queried_at: string
 }
 
+/**
+ * How `prepare` froze the split.
+ *
+ * `grouped` is the one that changes how the numbers should be read: when several images
+ * share a group, the effective sample size is `groups`, but the intervals are computed on
+ * `units`. That gap is disclosed, not silently corrected — cluster-robust intervals are a
+ * v2 problem, and a half-done version inside the derivation would be worse than a caveat.
+ */
+export interface SplitFreeze {
+  group_by: string | null
+  seed: number
+  heldout_fraction: number
+  groups: number
+  units: number
+  grouped: boolean
+  frozen_at: string
+}
+
 export interface Report {
   artifact_version: number
   derived_at: string
@@ -113,6 +131,8 @@ export interface Report {
     /** Who collected the verdicts. null when nothing is labelled yet. */
     label_provenance: LabelProvenance
     all_labels_blind: boolean
+    /** How the split was frozen. null for a ledger that took its split from a CSV. */
+    split_freeze: SplitFreeze | null
   }
   leaderboard: LeaderboardEntry[]
   chosen: {

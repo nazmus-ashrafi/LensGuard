@@ -129,6 +129,10 @@ def build_report(conn: sqlite3.Connection, candidates: list[str] | None = None) 
             "verdicts": counts["verdicts"],
             "label_provenance": counts["label_provenance"],
             "all_labels_blind": counts["all_labels_blind"],
+            # How the split was frozen, carried into the artifact so a reader six weeks
+            # later can see what it was grouped by. None for an imported ledger, which
+            # took its split from the CSV and never froze one here.
+            "split_freeze": store.split_freeze(conn),
         },
         "leaderboard": [
             {

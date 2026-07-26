@@ -157,6 +157,22 @@ export function Report() {
         </div>
       )}
 
+      {r.corpus.split_freeze?.grouped && (
+        <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-4 text-sm">
+          <span className="font-semibold">
+            The split was grouped by {r.corpus.split_freeze.group_by}.
+          </span>{" "}
+          {r.corpus.split_freeze.units} images fall into{" "}
+          {r.corpus.split_freeze.groups} groups, and images sharing a group stayed on the
+          same side — so no group was fitted and validated at once. But the effective
+          sample size is {r.corpus.split_freeze.groups}, while every interval below is
+          computed on {r.corpus.split_freeze.units}.{" "}
+          <span className="font-medium text-foreground">
+            Read the intervals as narrower than the evidence supports.
+          </span>
+        </div>
+      )}
+
       {!r.corpus.all_labels_blind && (
         <div className="rounded-md border border-destructive/50 bg-destructive/5 p-4 text-sm">
           <span className="font-semibold">Some labels were made with a score visible.</span> A
