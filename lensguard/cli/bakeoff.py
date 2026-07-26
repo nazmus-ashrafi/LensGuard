@@ -248,6 +248,17 @@ def run(conn: sqlite3.Connection, out: Path, *, force: bool = False) -> tuple[di
         raise RuntimeError("no labelled held-out samples — nothing to validate against")
 
     names = store.candidates_present(conn)
+    # 🔴 With no scores, every downstream step still "succeeds": the leaderboard is empty,
+    # nothing beat chance, and the report announced "No candidate beat chance on held-out
+    # data — that is a finding, not a failure" over candidates that were never measured.
+    # A confident empirical claim about work that did not happen is the one thing this
+    # tool may never do, so it refuses to freeze instead.
+    if not names:
+        raise RuntimeError(
+            "no candidate has scored a single sample, so there is nothing to compare "
+            "against these labels. `bake-off` reports measurements; with none, it has no "
+            "finding to report — not even a negative one."
+        )
     digest = inputs_hash(calibration, heldout, names)
 
     cached = store.find_run(conn, digest)

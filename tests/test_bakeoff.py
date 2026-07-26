@@ -172,3 +172,43 @@ class TestRefusals:
             conn.commit()
             with pytest.raises(RuntimeError, match="held-out"):
                 bakeoff.run(conn, tmp_path / "lensguard.json")
+
+
+class TestItWillNotReportAFindingItDidNotMeasure:
+    """🔴 An unscored corpus must not produce a verdict about candidates.
+
+    Every step downstream of an empty candidate list still "succeeds": the leaderboard is
+    empty, no entry beats chance, and the report concluded "No candidate beat chance on
+    held-out data — that is a finding, not a failure." That sentence is the product's most
+    load-bearing claim, and there it was being made about work that never happened.
+
+    Reachable since `prepare` landed: it creates a fully labelled project with no scores,
+    where before, `import` refused a CSV without score columns.
+    """
+
+    def test_a_labelled_but_unscored_corpus_is_refused(self, tmp_path):
+        with db.open_ledger(tmp_path / "lensguard.db") as conn:
+            store.set_project(conn, "unscored")
+            for i in range(8):
+                store.add_sample(conn, f"s{i}", "calibration" if i < 5 else "heldout", "i.png")
+                store.add_label(conn, f"s{i}", "accept" if i % 2 else "reject",
+                                provenance=store.STUDIO, scores_were_blind=True)
+            conn.commit()
+            with pytest.raises(RuntimeError, match="no candidate has scored"):
+                bakeoff.run(conn, tmp_path / "lensguard.json")
+
+    def test_nothing_is_frozen_when_it_refuses(self, tmp_path):
+        out = tmp_path / "lensguard.json"
+        with db.open_ledger(tmp_path / "lensguard.db") as conn:
+            store.set_project(conn, "unscored")
+            for i in range(8):
+                store.add_sample(conn, f"s{i}", "calibration" if i < 5 else "heldout", "i.png")
+                store.add_label(conn, f"s{i}", "accept" if i % 2 else "reject",
+                                provenance=store.STUDIO, scores_were_blind=True)
+            conn.commit()
+            with pytest.raises(RuntimeError):
+                bakeoff.run(conn, out)
+            assert not out.exists(), "an artifact asserting an unmeasured finding is worse than none"
+            assert store.holdout_queries(conn) == [], (
+                "refusing before reading held-out must not spend a held-out query"
+            )
