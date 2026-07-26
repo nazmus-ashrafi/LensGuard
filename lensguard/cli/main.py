@@ -69,12 +69,17 @@ def import_corpus(
         typer.echo("  splits: " + "  ".join(
             f"{k} {v}" for k, v in sorted(counts["splits"].items())
         ))
-        typer.echo("\n  scored:")
         total = summary["samples"]
-        for candidate, n in sorted(summary["candidates"].items()):
-            note = "" if n == total else f"   ← only {n} of {total}"
-            typer.echo(f"    {candidate:<12} {n:>4}{note}")
-        typer.echo("\n  Next: lensguard bake-off\n")
+        if summary["candidates"]:
+            typer.echo("\n  scored:")
+            for candidate, n in sorted(summary["candidates"].items()):
+                note = "" if n == total else f"   ← only {n} of {total}"
+                typer.echo(f"    {candidate:<12} {n:>4}{note}")
+        # A corpus arrives either ready to derive from or waiting to be judged, and
+        # pointing at `bake-off` before a single verdict exists sends someone to a screen
+        # that can only tell them there is nothing to report.
+        nxt = "lensguard bake-off" if summary["labelled"] else "lensguard label"
+        typer.echo(f"\n  Next: {nxt}\n")
 
 
 @app.command("bake-off")

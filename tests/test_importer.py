@@ -101,3 +101,35 @@ class TestImportedVerdictsClaimOnlyWhatIsKnown:
             "about labels this tool watched being made"
         )
 
+
+
+class TestACorpusWaitingToBeLabelled:
+    """`import` accepts an unscored, unlabelled corpus — it is a labelling queue.
+
+    Scores and verdicts are refused together or accepted together for a reason: verdicts
+    with no scores is a bake-off corpus with nothing to compare against, while neither is
+    simply a project that has not started yet.
+    """
+
+    def test_an_unscored_unlabelled_corpus_loads(self, tmp_path, ledger):
+        csv_path = _write(
+            tmp_path,
+            "sample_id,split,image,prompt,verdict",
+            "a,calibration,images/a.png,a duck,",
+            "b,heldout,images/b.png,a duck at dusk,",
+        )
+        summary = importer.load(ledger, csv_path, project="p")
+        assert summary["samples"] == 2
+        assert summary["labelled"] == 0
+        assert len(store.unlabelled_samples(ledger)) == 2, (
+            "an imported labelling corpus must arrive in the Label screen's queue"
+        )
+
+    def test_verdicts_with_no_scores_are_still_refused(self, tmp_path, ledger):
+        csv_path = _write(
+            tmp_path,
+            "sample_id,split,image,verdict",
+            "a,calibration,images/a.png,accept",
+        )
+        with pytest.raises(importer.CorpusError, match="nothing to compare"):
+            importer.load(ledger, csv_path, project="p")

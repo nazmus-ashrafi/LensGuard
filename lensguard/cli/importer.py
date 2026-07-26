@@ -61,15 +61,24 @@ def load(conn: sqlite3.Connection, csv_path: Path, *, project: str) -> dict:
                 f"Required: {', '.join(REQUIRED)}."
             )
         candidates = candidate_columns(fieldnames)
-        if not candidates:
-            raise CorpusError(
-                f"{csv_path.name} has no '<name>_score' columns, so there is nothing to "
-                "compare against the human verdicts."
-            )
         rows = list(reader)
 
     if not rows:
         raise CorpusError(f"{csv_path.name} has a header but no rows.")
+
+    # A corpus with no scores is only a problem if it also carries verdicts: that is a
+    # bake-off corpus with nothing to compare its verdicts against. With neither, it is a
+    # corpus waiting to be labelled — which is what `lensguard label` is for, and refusing
+    # it would leave the Label screen with no way to reach a project at all.
+    #
+    # ⚠️ This is `import` standing in for `prepare` (P5.4), which is the real entrance for
+    # unlabelled images and which also freezes the split and pre-fetches weights. `import`
+    # takes the split from the CSV and fetches nothing.
+    if not candidates and any((row.get("verdict") or "").strip() for row in rows):
+        raise CorpusError(
+            f"{csv_path.name} has verdicts but no '<name>_score' columns, so there is "
+            "nothing to compare those verdicts against."
+        )
 
     store.set_project(conn, project)
     scores_written = {name: 0 for name in candidates}
