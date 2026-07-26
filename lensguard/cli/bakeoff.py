@@ -19,6 +19,7 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
+from lensguard.candidates import registry
 from lensguard.core import artifact, leaderboard
 from lensguard.ledger import store
 
@@ -61,7 +62,9 @@ def _performance_dict(p: leaderboard.Performance) -> dict:
     }
 
 
-def _roc(entry: leaderboard.Entry, calibration: list[dict]) -> dict | None:
+def _roc(
+    entry: leaderboard.Entry, calibration: list[dict], ascending: bool
+) -> dict | None:
     """The calibration staircase plus the single held-out point.
 
     None for a skipped candidate and for the composite — a conjunction has no single score
@@ -70,7 +73,7 @@ def _roc(entry: leaderboard.Entry, calibration: list[dict]) -> dict | None:
     """
     if not entry.applicable or entry.is_composite:
         return None
-    curve = leaderboard.roc_points(calibration, entry.candidate)
+    curve = leaderboard.roc_points(calibration, entry.candidate, ascending=ascending)
     if not curve:
         return None
     cal, held = entry.calibration, entry.heldout
@@ -95,14 +98,26 @@ def _roc(entry: leaderboard.Entry, calibration: list[dict]) -> dict | None:
     }
 
 
-def build_report(conn: sqlite3.Connection, candidates: list[str] | None = None) -> dict:
-    """Everything the terminal prints and the Studio renders, computed once."""
+def build_report(
+    conn: sqlite3.Connection,
+    candidates: list[str] | None = None,
+    *,
+    overrides: dict[str, bool] | None = None,
+) -> dict:
+    """Everything the terminal prints and the Studio renders, computed once.
+
+    `overrides` carries `higher_is_better` as declared in `lensguard.yaml`. Built-ins
+    resolve from the registry without it; an imported corpus needs it, because its
+    `<name>_score` columns are somebody else's metrics and nothing here knows which way
+    they point.
+    """
     calibration = store.rows_for_split(conn, "calibration")
     heldout = store.rows_for_split(conn, "heldout")
     names = candidates or store.candidates_present(conn)
 
-    entries = leaderboard.build(calibration, heldout, names)
-    combined = leaderboard.composite(entries, calibration, heldout)
+    directions = registry.directions(names, overrides=overrides)
+    entries = leaderboard.build(calibration, heldout, names, directions)
+    combined = leaderboard.composite(entries, calibration, heldout, directions)
     if combined is not None:
         entries = [*entries, combined]
 
@@ -147,7 +162,7 @@ def build_report(conn: sqlite3.Connection, candidates: list[str] | None = None) 
                 "components": e.components,
                 "calibration": _performance_dict(e.calibration),
                 "heldout": _performance_dict(e.heldout),
-                "roc": _roc(e, calibration),
+                "roc": _roc(e, calibration, directions.get(e.candidate, True)),
                 "ties_with": e.ties_with,
             }
             for e in entries
@@ -159,7 +174,7 @@ def build_report(conn: sqlite3.Connection, candidates: list[str] | None = None) 
                 # Frozen with the threshold: without it, `Gate.check()` in a user's own
                 # pipeline would evaluate a distance backwards and pass exactly the images
                 # it should block.
-                "higher_is_better": leaderboard.higher_is_better(chosen.candidate),
+                "higher_is_better": directions[chosen.candidate],
                 "youden_j": chosen.heldout.youden_j,
                 "j_low": chosen.heldout.j_low,
                 "j_high": chosen.heldout.j_high,
@@ -197,7 +212,7 @@ def build_report(conn: sqlite3.Connection, candidates: list[str] | None = None) 
                 # rather than in the browser. A page that re-derives what it displays can
                 # drift from the statistics printed beside it, and a confusion matrix that
                 # contradicts the sensitivity above it discredits both.
-                "gate": _gate_decisions(r, entries),
+                "gate": _gate_decisions(r, entries, directions),
                 **{k: v for k, v in r.items() if k.endswith("_score")},
             }
             for split, rows in (("calibration", calibration), ("heldout", heldout))
@@ -206,7 +221,9 @@ def build_report(conn: sqlite3.Connection, candidates: list[str] | None = None) 
     }
 
 
-def _gate_decisions(row: dict, entries: list[leaderboard.Entry]) -> dict[str, bool | None]:
+def _gate_decisions(
+    row: dict, entries: list[leaderboard.Entry], directions: dict[str, bool]
+) -> dict[str, bool | None]:
     """`{candidate: passed}` for this sample. None where the candidate did not score it.
 
     None rather than False: an unscored sample was not judged and failed, it was not judged
@@ -223,7 +240,7 @@ def _gate_decisions(row: dict, entries: list[leaderboard.Entry]) -> dict[str, bo
             # app showed. Undefined, not failed, when any component is missing a score.
             parts = [
                 leaderboard.passes(
-                    row[f"{c}_score"], by_name[c].threshold, leaderboard.higher_is_better(c)
+                    row[f"{c}_score"], by_name[c].threshold, directions[c]
                 )
                 for c in entry.components
                 if row.get(f"{c}_score") is not None
@@ -236,10 +253,31 @@ def _gate_decisions(row: dict, entries: list[leaderboard.Entry]) -> dict[str, bo
             None
             if value is None
             else leaderboard.passes(
-                value, entry.threshold, leaderboard.higher_is_better(entry.candidate)
+                value, entry.threshold, directions[entry.candidate]
             )
         )
     return decisions
+
+
+def declared_directions(project_root: Path) -> dict[str, bool]:
+    """`higher_is_better` for every candidate the project's config declares.
+
+    Empty when there is no config, which is the `import`-created case. A candidate the
+    registry does not know and the config does not declare falls back to higher-is-better —
+    the assumption that was wrong for LPIPS, and the reason the config key exists.
+    """
+    from lensguard import project as config_file  # noqa: PLC0415 — keeps this module light
+
+    found = config_file.find(project_root)
+    if found is None:
+        return {}
+    try:
+        config = config_file.load(found)
+    except config_file.ConfigError:
+        # A broken config is reported by the commands that own it (`prepare`, `import`).
+        # Failing the bake-off over it would block a report the ledger can produce anyway.
+        return {}
+    return {c.name: c.higher_is_better for c in config.candidate_list}
 
 
 def run(conn: sqlite3.Connection, out: Path, *, force: bool = False) -> tuple[dict, bool]:
@@ -272,7 +310,7 @@ def run(conn: sqlite3.Connection, out: Path, *, force: bool = False) -> tuple[di
     run_id = str(uuid.uuid4())
     store.start_run(conn, run_id, "bake-off", digest, names, len(calibration) + len(heldout))
     try:
-        report = build_report(conn, names)
+        report = build_report(conn, names, overrides=declared_directions(out.parent))
     except Exception as exc:
         store.fail_run(conn, run_id, str(exc))
         conn.commit()

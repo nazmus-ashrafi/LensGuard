@@ -212,3 +212,84 @@ class TestItWillNotReportAFindingItDidNotMeasure:
             assert store.holdout_queries(conn) == [], (
                 "refusing before reading held-out must not spend a held-out query"
             )
+
+
+class TestDirectionComesFromTheRegistryAndTheConfig:
+    """The direction bug, guarded end to end rather than only in the leaderboard.
+
+    A perfectly separable LPIPS column reported J = 0.0 — "no better than chance" — for two
+    months of this repo's life, because everything was compared with `>=`.
+    """
+
+    def _inverted_ledger(self, tmp_path, candidate: str, n: int = 20):
+        """Accepts score LOW, rejects score HIGH — the shape of a distance metric.
+
+        `n` is a parameter because the honesty machinery is real: at 20 samples the Wilson
+        interval on a 3-of-3 held-out split still touches zero, so nothing "beats chance"
+        and there is no `chosen` candidate to inspect. That is correct behaviour, not a
+        fixture problem — the artifact test just needs a corpus big enough to have a winner.
+        """
+        with db.open_ledger(tmp_path / "lensguard.db") as conn:
+            store.set_project(conn, "inverted")
+            for i in range(n):
+                accept = i % 2 == 0
+                split = "calibration" if i < n * 0.7 else "heldout"
+                store.add_sample(conn, f"s{i}", split, "i.png")
+                store.add_score(conn, f"s{i}", candidate, 0.05 if accept else 0.80)
+                store.add_label(conn, f"s{i}", "accept" if accept else "reject",
+                                provenance=store.STUDIO, scores_were_blind=True)
+            conn.commit()
+            return bakeoff.build_report(conn)
+
+    def test_a_builtin_distance_metric_uses_its_declared_direction(self, tmp_path):
+        report = self._inverted_ledger(tmp_path, "lpips")
+        entry = next(e for e in report["leaderboard"] if e["candidate"] == "lpips")
+        assert entry["heldout"]["youden_j"] == 1.0, (
+            "lpips declares higher_is_better=False in the registry; ignoring it reports a "
+            "perfectly separable metric as chance"
+        )
+
+    def test_an_unknown_column_falls_back_to_higher_is_better(self, tmp_path):
+        # Nobody can know which way somebody else's column points, so the historic
+        # assumption stands — and reads this separable-but-inverted column as chance.
+        report = self._inverted_ledger(tmp_path, "mysterymetric")
+        entry = next(e for e in report["leaderboard"] if e["candidate"] == "mysterymetric")
+        assert entry["heldout"]["youden_j"] == 0.0
+
+    def test_the_config_can_declare_direction_for_an_imported_column(self, tmp_path):
+        """Why `higher_is_better` exists in lensguard.yaml.
+
+        dreambench-concept's `clipi_score` is not a candidate we ship, and only its author
+        can say which way it points.
+        """
+        with db.open_ledger(tmp_path / "lensguard.db") as conn:
+            store.set_project(conn, "imported")
+            for i in range(20):
+                accept = i % 2 == 0
+                split = "calibration" if i < 14 else "heldout"
+                store.add_sample(conn, f"s{i}", split, "i.png")
+                store.add_score(conn, f"s{i}", "mysterymetric", 0.05 if accept else 0.80)
+                store.add_label(conn, f"s{i}", "accept" if accept else "reject",
+                                provenance=store.IMPORTED, scores_were_blind=False)
+            conn.commit()
+            report = bakeoff.build_report(conn, overrides={"mysterymetric": False})
+        entry = next(e for e in report["leaderboard"] if e["candidate"] == "mysterymetric")
+        assert entry["heldout"]["youden_j"] == 1.0
+
+    def test_the_frozen_artifact_carries_the_direction_it_used(self, tmp_path):
+        report = self._inverted_ledger(tmp_path, "lpips", n=80)
+        assert report["chosen"]["higher_is_better"] is False, (
+            "a consumer loading this artifact must not enforce the gate backwards"
+        )
+
+    def test_declared_directions_reads_the_project_config(self, tmp_path):
+        (tmp_path / "lensguard.yaml").write_text(
+            "images: ./images\n"
+            "candidates:\n"
+            "  - name: clipi\n"
+            "    higher_is_better: false\n"
+        )
+        assert bakeoff.declared_directions(tmp_path) == {"clipi": False}
+
+    def test_no_config_means_no_overrides_rather_than_an_error(self, tmp_path):
+        assert bakeoff.declared_directions(tmp_path) == {}
