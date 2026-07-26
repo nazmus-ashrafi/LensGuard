@@ -23,7 +23,7 @@ screens, so the minimal file has to stay minimal:
     sample: 150
     split:  0.7
 
-    candidates: [clip, dino, siglip]
+    candidates: [clip, dino]
 
 Everything below `dataset` exists so a richer experiment — a third-party benchmark with
 ordinal ratings, its own reject vocabulary, its own candidate explanations — is expressible

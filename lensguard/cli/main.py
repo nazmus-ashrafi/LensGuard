@@ -7,6 +7,7 @@ report is unpleasant reading, that is the report being right.
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Annotated
 
@@ -66,7 +67,6 @@ split:  0.7        # calibration / held-out. Frozen at prepare time, never recom
 candidates:
   - clip
   - dino
-  - siglip
 """
 
 
@@ -143,19 +143,18 @@ def prepare_project(
 def _report_availability(names: list[str]) -> bool:
     """Check what can be checked, and be explicit about what cannot.
 
-    Returns False when something is missing. The distinction between *package installed*
-    and *weights present* is stated rather than glossed: they are different failures, the
-    second is the expensive one, and only the first is detectable today (see
-    `candidates/availability.py`).
+    Returns False when something is missing. Package and weights are separate checks
+    because they are separate failures — and the second is the expensive one, which is why
+    `_fetch_weights` runs here rather than at the first scoring run.
     """
-    from lensguard.candidates import availability  # noqa: PLC0415 — stdlib-only, but keeps --help lean
+    from lensguard.candidates import availability, registry  # noqa: PLC0415 — keeps --help lean
 
     results = availability.check(names)
     unknown = [r.candidate for r in results if not r.known]
     if unknown:
         typer.secho(
             f"✗ unknown candidate(s): {', '.join(unknown)}.\n"
-            "    Known: clip, dino, siglip, lpips, ollama:<model>, openai:<model>",
+            "    Known: " + ", ".join(registry.names()) + ", ollama:<model>, openai:<model>",
             fg=typer.colors.RED,
         )
         return False
@@ -168,12 +167,52 @@ def _report_availability(names: list[str]) -> bool:
         return False
 
     typer.echo(f"\n  Candidates available: {', '.join(r.candidate for r in results)}")
-    typer.secho(
-        "  ⚠ Package availability only — model weights are NOT fetched yet, so a first\n"
-        "    scoring run will still download them. The pre-fetch lands with the candidate\n"
-        "    registry; until then this command cannot promise an offline bake-off.",
-        fg=typer.colors.YELLOW,
-    )
+    return _fetch_weights(names)
+
+
+def _fetch_weights(names: list[str]) -> bool:
+    """Download every candidate's weights now, so nothing downloads mid-run.
+
+    🔴 This is the point of §8's protected window. Labelling ~150 images is ~25 minutes of
+    unpaid effort, and a 600 MB fetch *after* that is the moment someone closes the
+    terminal for good. Having the package and having the weights are different things, and
+    catching only the first is the trap.
+
+    Idempotent: the hub cache makes a second run a no-op, so a re-run costs nothing and the
+    second line of output tells the truth about that.
+    """
+    from lensguard.candidates import registry  # noqa: PLC0415 — stdlib-only
+
+    wanted = [c for c in (registry.get(n) for n in names) if c and c.model_id]
+    if not wanted:
+        typer.secho(
+            "  ⓘ No candidate here downloads weights, so nothing to fetch.",
+            fg=typer.colors.BRIGHT_BLACK,
+        )
+        return True
+
+    typer.echo("\n  Fetching model weights, so nothing downloads mid-run:")
+    for candidate in wanted:
+        # On its own line, finished with a newline: a first fetch prints the hub's real
+        # byte-count progress bar, and sharing a line with it garbles both. Elapsed time
+        # follows underneath.
+        typer.echo(f"    {candidate.name:<8} {candidate.model_id}")
+        start = time.monotonic()
+        try:
+            candidate.prefetch()
+        except Exception as exc:  # noqa: BLE001 — every failure here is the user's to see
+            typer.secho(f"    {'':<8} failed", fg=typer.colors.RED)
+            # Named in full: a truncated network error sends someone to the wrong problem.
+            typer.secho(f"      {type(exc).__name__}: {exc}", fg=typer.colors.RED)
+            typer.secho(
+                "    Nothing has been frozen. Fix this and run `lensguard prepare` again.",
+                fg=typer.colors.RED,
+            )
+            return False
+        # Elapsed, never a percentage — the hub reports its own progress and we cannot
+        # compute one for a cached no-op.
+        typer.secho(f"    {'':<8} done ({time.monotonic() - start:.1f}s)",
+                    fg=typer.colors.GREEN)
     return True
 
 
@@ -185,7 +224,7 @@ def _print_prepare(summary: dict, ledger_path: Path) -> None:
         n = len(summary["orphans"])
         typer.secho(
             f"\n  ⚠ {n} image(s) have no metadata row.\n"
-            "     Excluded from: any candidate that needs a prompt (clip, siglip, judges).\n"
+            "     Excluded from: any candidate that needs a prompt (clip, judges).\n"
             "     Still usable by: reference-only candidates (dino).\n"
             f"     Full list → {summary['orphan_file']}",
             fg=typer.colors.YELLOW,
