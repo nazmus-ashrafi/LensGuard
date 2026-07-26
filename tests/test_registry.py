@@ -121,15 +121,22 @@ class TestUnknownCandidates:
         assert registry.get("nonsense") is None
 
     def test_the_builtin_names_are_what_prepare_offers(self):
-        assert registry.names() == ["clip", "dino", "lpips"]
+        assert registry.names() == ["clip", "dino", "siglip", "lpips"]
 
-    def test_siglip_is_absent_until_it_can_actually_score(self):
-        """A candidate the tool would accept and then fail on is worse than one it rejects.
+    def test_every_registered_candidate_can_actually_score(self):
+        """🔴 The rule that kept siglip out of the registry until P1.5 landed.
 
-        `metrics.py` has no siglip scorer (task P1.5). Listing it would make `prepare`
-        report it as available and pre-fetch weights for a run that dies at image one.
+        A candidate `prepare` reports as available, and pre-fetches weights for, must not
+        then fail at the first image. That is worse than not offering it: the check passed,
+        so the user believes the run is safe.
         """
-        assert registry.get("siglip") is None
+        from lensguard.candidates import metrics  # noqa: PLC0415
+
+        pytest.importorskip("torch")
+        for candidate in registry.BUILTIN:
+            assert hasattr(metrics, f"{candidate.name}_score"), (
+                f"{candidate.name} is registered but metrics.py has no scorer for it"
+            )
 
 
 class TestPrefetch:

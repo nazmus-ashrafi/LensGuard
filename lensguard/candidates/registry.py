@@ -100,6 +100,8 @@ class Candidate:
 
         if self.name == "clip":
             return metrics.clip_score(image, prompt)
+        if self.name == "siglip":
+            return metrics.siglip_score(image, prompt)
         if self.name == "dino":
             return metrics.dino_score(image, reference)
         if self.name == "lpips":
@@ -134,7 +136,7 @@ class Candidate:
 
 
 # The built-ins. Deliberately a plain list rather than a decorator-based plugin system:
-# there are four of them, and a registration decorator would add indirection for a table
+# there are a handful of them, and a registration decorator would add indirection for a table
 # anyone can read in ten seconds. It becomes an entry-point registry when someone outside
 # this repo needs to add one, not before.
 BUILTIN: tuple[Candidate, ...] = (
@@ -161,11 +163,24 @@ BUILTIN: tuple[Candidate, ...] = (
         speed="fast",
         model_id="facebook/dino-vits16",
     ),
-    # ⚠️ SigLIP is deliberately ABSENT until it has a scorer (task P1.5). Listing it here
-    # would make `prepare` report it as available and pre-fetch its weights, and the run
-    # would then fail at the first image — a check that passes for something that cannot
-    # work is worse than no check. `docs/oss/` still shows it in the example config; that
-    # is aspirational, and `init --example` no longer writes it.
+    Candidate(
+        name="siglip",
+        measures="Does the image match the prompt? (a stronger image–text model than CLIP)",
+        # Deliberately near-identical to clip's: this is a better answer to the same
+        # question, not an answer to a different one, and implying otherwise would be the
+        # kind of overclaim the Report exists to prevent.
+        misses="Blind to identity, exactly as CLIP is — the wrong subject in the right "
+               "scene scores well here too.",
+        higher_is_better=True,
+        extra="metrics",
+        # sentencepiece is listed because SigLIP's tokenizer needs it and transformers does
+        # not depend on it. Declaring it here means the failure surfaces at the availability
+        # check with a pip line, rather than part-way through fetching 800 MB of weights.
+        requires=("torch", "transformers", "sentencepiece", "google.protobuf"),
+        needs=(NEEDS_PROMPT,),
+        speed="fast",
+        model_id="google/siglip-base-patch16-224",
+    ),
     Candidate(
         name="lpips",
         measures="How far is the image from its reference, perceptually? (lower is closer)",

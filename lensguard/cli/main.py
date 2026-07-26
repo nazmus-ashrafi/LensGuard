@@ -67,6 +67,7 @@ split:  0.7        # calibration / held-out. Frozen at prepare time, never recom
 candidates:
   - clip
   - dino
+  - siglip
 """
 
 

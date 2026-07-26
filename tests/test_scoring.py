@@ -156,3 +156,27 @@ class TestItStopsRatherThanScoringWhatSurvived:
             scoring.score_corpus(conn, ["clip", "nonsense"], project_root=root)
         with db.open_ledger(root / "lensguard.db") as fresh:
             assert store.coverage(fresh) == {"clip": 6}
+
+
+class TestSiglipJoinsTheLineup:
+    """SigLIP scores through the same path as everything else — no special case.
+
+    The model itself is exercised in `tests/test_metrics_preprocessing.py` and by the
+    measured sanity check recorded in `metrics.siglip_score`'s docstring; what matters here
+    is that the corpus walk treats it like any other prompt-needing candidate.
+    """
+
+    def test_it_scores_the_corpus(self, project, fake_clip):
+        conn, root = project
+        [result] = scoring.score_corpus(conn, ["siglip"], project_root=root)
+        assert result.scored == 6
+
+    def test_it_needs_a_prompt_like_clip_does(self):
+        assert registry.get("siglip").needs_prompt is True
+        assert registry.get("siglip").needs_reference is False
+
+    def test_it_runs_alongside_the_others_in_one_pass(self, project, fake_clip):
+        conn, root = project
+        results = scoring.score_corpus(conn, ["clip", "siglip"], project_root=root)
+        assert [r.candidate for r in results] == ["clip", "siglip"]
+        assert store.coverage(conn) == {"clip": 6, "siglip": 6}
