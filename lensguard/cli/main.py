@@ -13,8 +13,9 @@ from typing import Annotated
 import typer
 
 from lensguard import project as config_file
-from lensguard.cli import bakeoff, importer
+from lensguard.cli import bakeoff, importer, prepare
 from lensguard.core import artifact
+from lensguard.core import split as splitter
 from lensguard.ledger import db, store
 
 app = typer.Typer(
@@ -51,6 +52,120 @@ def _project_name(directory: Path) -> str:
     except config_file.ConfigError as exc:
         typer.secho(f"✗ {exc}", fg=typer.colors.RED)
         raise typer.Exit(1) from None
+
+
+@app.command("prepare")
+def prepare_project(
+    directory: Annotated[Path, typer.Argument(help="Project directory.")] = Path("."),
+) -> None:
+    """Link the corpus, report what will be excluded, and freeze the split.
+
+    🔴 The freeze is irreversible by design — a split that can be recomputed is a split
+    that can be recomputed until the answer flatters you — so everything checkable is
+    checked first.
+    """
+    ledger_path = directory / db.DB_FILENAME
+    found = config_file.find(directory)
+    if found is None:
+        typer.secho(
+            f"no {config_file.CONFIG_FILENAME} in {directory}. "
+            "Run `lensguard init --example` to write one.",
+            fg=typer.colors.RED,
+        )
+        raise typer.Exit(1)
+
+    try:
+        config = config_file.load(found)
+    except config_file.ConfigError as exc:
+        typer.secho(f"✗ {exc}", fg=typer.colors.RED)
+        raise typer.Exit(1) from None
+
+    names = [c.name for c in config.candidate_list]
+    if names and not _report_availability(names):
+        raise typer.Exit(1)
+
+    with db.open_ledger(ledger_path) as conn:
+        try:
+            summary = prepare.prepare(conn, config, project_root=directory)
+        except (prepare.PrepareError, splitter.SplitError) as exc:
+            typer.secho(f"✗ {exc}", fg=typer.colors.RED)
+            raise typer.Exit(1) from None
+
+    _print_prepare(summary, ledger_path)
+
+
+def _report_availability(names: list[str]) -> bool:
+    """Check what can be checked, and be explicit about what cannot.
+
+    Returns False when something is missing. The distinction between *package installed*
+    and *weights present* is stated rather than glossed: they are different failures, the
+    second is the expensive one, and only the first is detectable today (see
+    `candidates/availability.py`).
+    """
+    from lensguard.candidates import availability  # noqa: PLC0415 — stdlib-only, but keeps --help lean
+
+    results = availability.check(names)
+    unknown = [r.candidate for r in results if not r.known]
+    if unknown:
+        typer.secho(
+            f"✗ unknown candidate(s): {', '.join(unknown)}.\n"
+            "    Known: clip, dino, siglip, lpips, ollama:<model>, openai:<model>",
+            fg=typer.colors.RED,
+        )
+        return False
+
+    hint = availability.install_hint(results)
+    if hint:
+        missing = ", ".join(r.candidate for r in results if r.missing)
+        typer.secho(f"✗ {missing} need a dependency you don't have.\n    {hint}",
+                    fg=typer.colors.RED)
+        return False
+
+    typer.echo(f"\n  Candidates available: {', '.join(r.candidate for r in results)}")
+    typer.secho(
+        "  ⚠ Package availability only — model weights are NOT fetched yet, so a first\n"
+        "    scoring run will still download them. The pre-fetch lands with the candidate\n"
+        "    registry; until then this command cannot promise an offline bake-off.",
+        fg=typer.colors.YELLOW,
+    )
+    return True
+
+
+def _print_prepare(summary: dict, ledger_path: Path) -> None:
+    counts = summary["counts"]
+    typer.echo(f"\n  Scanned {summary['found']} images  ·  {summary['matched']} matched metadata")
+
+    if summary["orphans"]:
+        n = len(summary["orphans"])
+        typer.secho(
+            f"\n  ⚠ {n} image(s) have no metadata row.\n"
+            "     Excluded from: any candidate that needs a prompt (clip, siglip, judges).\n"
+            "     Still usable by: reference-only candidates (dino).\n"
+            f"     Full list → {summary['orphan_file']}",
+            fg=typer.colors.YELLOW,
+        )
+
+    typer.echo(
+        f"\n  🔒 Split frozen: {counts['calibration']} calibration / "
+        f"{counts['heldout']} held-out  (seed {summary['seed']})"
+    )
+    typer.echo("     Locked in the ledger before labelling — it cannot be reshaped later.")
+
+    if summary["grouped"]:
+        # The honest disclosure the grouping buys. The interval maths still uses the image
+        # count, so saying nothing here would let the report overstate its own precision.
+        typer.secho(
+            f"\n  ⓘ Grouped by {summary['group_by']}: {summary['sampled']} images in "
+            f"{summary['groups']} groups.\n"
+            "    Images sharing a group stay on the same side, so no group is fitted and\n"
+            "    validated at once. But the effective sample size is the group count, and\n"
+            f"    confidence intervals are computed on {summary['sampled']} — they will be\n"
+            "    narrower than the evidence supports. Read them with that in mind.",
+            fg=typer.colors.BRIGHT_BLACK,
+        )
+
+    typer.echo(f"\n  Ready → {ledger_path}")
+    typer.echo("  Next: lensguard label\n")
 
 
 @app.command("import")
