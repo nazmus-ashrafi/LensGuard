@@ -132,6 +132,33 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
             "UPDATE labels SET provenance = 'imported'",
         ],
     ),
+    (
+        4,
+        [
+            # What a sample was grouped by when the split was frozen. Images sharing a
+            # group must land on the same side, or the threshold is fitted on prompts it
+            # is later validated against and Youden's J inflates with nothing crashing.
+            "ALTER TABLE samples ADD COLUMN group_key TEXT",
+            # The freeze, recorded so it can be stated and checked rather than trusted.
+            #
+            # `groups` is here because it is the **effective sample size**: 150 images
+            # across 47 prompts is much closer to n=47 than n=150 for a confidence
+            # interval. The interval maths deliberately still uses the image count
+            # (cluster-robust intervals are v2), so this number is what lets the report
+            # say so out loud instead of quietly overstating its own precision.
+            """
+            CREATE TABLE split_freeze (
+                id                INTEGER PRIMARY KEY CHECK (id = 1),
+                group_by          TEXT,
+                seed              INTEGER NOT NULL,
+                heldout_fraction  REAL NOT NULL,
+                groups            INTEGER NOT NULL,
+                units             INTEGER NOT NULL,
+                frozen_at         TEXT NOT NULL
+            )
+            """,
+        ],
+    ),
 ]
 
 LATEST_VERSION = MIGRATIONS[-1][0]

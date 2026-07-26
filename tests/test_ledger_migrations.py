@@ -52,7 +52,8 @@ class TestMigrationIsSafeToRepeat:
         path = tmp_path / "lensguard.db"
         with db.open_ledger(path) as conn:
             conn.execute(
-                "INSERT INTO samples VALUES ('s1','calibration','a.png','p',NULL,'2026-01-01',NULL)"
+                "INSERT INTO samples (sample_id, split, image, prompt, created_at) "
+                "VALUES ('s1','calibration','a.png','p','2026-01-01')"
             )
             conn.commit()
         with db.open_ledger(path) as conn:
@@ -163,12 +164,14 @@ class TestTheSchemaEnforcesWhatItClaims:
     def test_split_is_constrained(self, ledger):
         with pytest.raises(sqlite3.IntegrityError):
             ledger.execute(
-                "INSERT INTO samples VALUES ('s','trainingish','a.png',NULL,NULL,'2026-01-01',NULL)"
+                "INSERT INTO samples (sample_id, split, image, created_at) "
+                "VALUES ('s','trainingish','a.png','2026-01-01')"
             )
 
     def test_verdict_is_constrained_but_allows_null_for_an_undo(self, ledger):
         ledger.execute(
-            "INSERT INTO samples VALUES ('s','calibration','a.png',NULL,NULL,'2026-01-01',NULL)"
+            "INSERT INTO samples (sample_id, split, image, created_at) "
+            "VALUES ('s','calibration','a.png','2026-01-01')"
         )
         # NULL is a real value here: it is how an undo reads back as "no verdict"
         # without destroying the history of what was decided.
@@ -190,7 +193,8 @@ class TestTheSchemaEnforcesWhatItClaims:
 
     def test_one_score_per_sample_per_candidate(self, ledger):
         ledger.execute(
-            "INSERT INTO samples VALUES ('s','calibration','a.png',NULL,NULL,'2026-01-01',NULL)"
+            "INSERT INTO samples (sample_id, split, image, created_at) "
+            "VALUES ('s','calibration','a.png','2026-01-01')"
         )
         ledger.execute("INSERT INTO scores VALUES ('s','clip',0.5,'2026-01-01')")
         with pytest.raises(sqlite3.IntegrityError):

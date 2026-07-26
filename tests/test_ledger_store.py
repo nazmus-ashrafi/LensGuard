@@ -227,3 +227,55 @@ class TestTheCachedRunGuardAndHoldoutLedger:
         queries = store.holdout_queries(conn)
         assert [q["run_id"] for q in queries] == ["r1", "r2"]
         assert queries[0]["n_heldout"] == 28
+
+
+class TestTheSplitFreezeRecord:
+    """How the split was assigned, stored so it can be stated rather than trusted."""
+
+    def test_a_project_that_never_froze_a_split_reports_none(self, conn):
+        assert store.split_freeze(conn) is None, (
+            "an imported ledger took its split from the CSV; claiming a freeze it did "
+            "not perform would be inventing provenance"
+        )
+
+    def test_it_records_what_the_split_was_grouped_by(self, conn):
+        store.record_split_freeze(
+            conn, group_by="prompt", seed=42, heldout_fraction=0.3, groups=47, units=141
+        )
+        frozen = store.split_freeze(conn)
+        assert frozen["group_by"] == "prompt"
+        assert frozen["seed"] == 42
+        assert frozen["groups"] == 47
+        assert frozen["units"] == 141
+
+    def test_grouped_is_derived_so_every_consumer_asks_the_same_question(self, conn):
+        store.record_split_freeze(
+            conn, group_by="prompt", seed=1, heldout_fraction=0.3, groups=47, units=141
+        )
+        assert store.split_freeze(conn)["grouped"] is True, (
+            "47 groups over 141 images means the intervals, computed on 141, are narrower "
+            "than the evidence supports — the report has to be able to say so"
+        )
+
+    def test_one_group_per_image_is_not_grouping(self, conn):
+        store.record_split_freeze(
+            conn, group_by=None, seed=1, heldout_fraction=0.3, groups=97, units=97
+        )
+        assert store.split_freeze(conn)["grouped"] is False
+
+    def test_the_freeze_is_written_once_and_not_overwritten(self, conn):
+        store.record_split_freeze(
+            conn, group_by="prompt", seed=42, heldout_fraction=0.3, groups=47, units=141
+        )
+        store.record_split_freeze(
+            conn, group_by="other", seed=7, heldout_fraction=0.5, groups=2, units=141
+        )
+        assert store.split_freeze(conn)["seed"] == 42, (
+            "the freeze is the record of what was actually used; a second write would let "
+            "a re-run rewrite history to match itself"
+        )
+
+    def test_a_samples_group_key_is_stored(self, conn):
+        store.add_sample(conn, "s1", "calibration", "a.png", group_key="a duck on snow")
+        row = conn.execute("SELECT group_key FROM samples WHERE sample_id='s1'").fetchone()
+        assert row["group_key"] == "a duck on snow"

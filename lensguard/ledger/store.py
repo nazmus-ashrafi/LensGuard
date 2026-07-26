@@ -48,15 +48,54 @@ def add_sample(
     prompt: str | None = None,
     reference: str | None = None,
     metadata: dict[str, str] | None = None,
+    group_key: str | None = None,
 ) -> None:
     if split not in SPLITS:
         raise ValueError(f"unknown split {split!r}; expected one of {SPLITS}")
     conn.execute(
-        "INSERT INTO samples (sample_id, split, image, prompt, reference, metadata, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO samples (sample_id, split, image, prompt, reference, metadata, "
+        "group_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (sample_id, split, image, prompt, reference,
-         json.dumps(metadata) if metadata else None, _now()),
+         json.dumps(metadata) if metadata else None, group_key, _now()),
     )
+
+
+def record_split_freeze(
+    conn: sqlite3.Connection,
+    *,
+    group_by: str | None,
+    seed: int,
+    heldout_fraction: float,
+    groups: int,
+    units: int,
+) -> None:
+    """Record how the split was assigned. Written once, at `prepare`.
+
+    Stored rather than recomputed on demand, because a split that can be recomputed is a
+    split that can be recomputed until the answer improves. This row is the evidence that
+    the frozen assignment is the one that was actually used.
+    """
+    conn.execute(
+        "INSERT INTO split_freeze (id, group_by, seed, heldout_fraction, groups, units, "
+        "frozen_at) VALUES (1, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING",
+        (group_by, seed, heldout_fraction, groups, units, _now()),
+    )
+
+
+def split_freeze(conn: sqlite3.Connection) -> dict[str, Any] | None:
+    """How this project's split was assigned, or None for a ledger that arrived via import.
+
+    `grouped` is derived here rather than stored: it is the question every consumer
+    actually asks — did grouping merge anything, and therefore is the effective sample
+    size smaller than the row count the intervals were computed on?
+    """
+    row = conn.execute("SELECT * FROM split_freeze WHERE id = 1").fetchone()
+    if row is None:
+        return None
+    out = dict(row)
+    out.pop("id")
+    out["grouped"] = out["groups"] < out["units"]
+    return out
 
 
 def _metadata(row: sqlite3.Row) -> dict[str, str]:
