@@ -72,6 +72,14 @@ function Verdict({ entry }: { entry: LeaderboardEntry }) {
   )
 }
 
+/** The left-edge accent that colours a candidate card by its held-out verdict, matching the
+ *  leaderboard's Verdict column so the cards can be scanned by outcome before being read. */
+function verdictAccent(entry: LeaderboardEntry): string {
+  if (entry.heldout.beats_chance) return "border-l-emerald-500/60"
+  if (entry.ties_with.length > 0) return "border-l-amber-500/60"
+  return "border-l-destructive/60"
+}
+
 export function Report() {
   const report = useAsync(getReport)
   const project = useAsync(getProject)
@@ -249,7 +257,7 @@ export function Report() {
       )}
 
       {/* Per-candidate evidence. */}
-      <div className="space-y-3">
+      <div className="space-y-5">
         <h3 className="text-base font-semibold">Does each candidate separate the classes?</h3>
         <p className="max-w-prose text-sm text-muted-foreground">
           Every sample as one real dot — nothing bucketed, smoothed or averaged. Shown on the
@@ -289,29 +297,50 @@ export function Report() {
         )}
 
         {usable.map((e) => (
-          <div key={e.candidate} className="space-y-1 rounded-md border border-border p-4">
-            <div className="flex flex-wrap items-baseline gap-x-3">
-              <h4 className="font-mono text-sm font-semibold">{e.candidate}</h4>
-              <span className="text-xs text-muted-foreground">
-                calibration J {signed(e.calibration.youden_j)} → held-out{" "}
-                {signed(e.heldout.youden_j)}
-              </span>
-            </div>
-            {e.roc && (
-              <div className="pt-2">
-                <RocCurve roc={e.roc} candidate={e.candidate} />
+          <div
+            key={e.candidate}
+            className={`space-y-4 rounded-md border border-l-4 border-border bg-muted/20 p-4 ${verdictAccent(e)}`}
+          >
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-baseline gap-x-3">
+                <h4 className="font-mono text-sm font-semibold">{e.candidate}</h4>
+                <Verdict entry={e} />
+                <span className="ml-auto text-xs text-muted-foreground">
+                  calibration J {signed(e.calibration.youden_j)} → held-out{" "}
+                  {signed(e.heldout.youden_j)}
+                </span>
               </div>
-            )}
-            <div className="pt-6">
-              <SeparationPlot
-                samples={r.samples.filter((s) => s.split === "calibration")}
-                candidate={e.candidate}
-                threshold={e.threshold ?? 0}
-              />
+              {/* The held-out numbers surfaced on the card itself, so it reads on its own
+                  without scrolling back to the leaderboard. Same values, same frozen artifact. */}
+              <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs tabular-nums text-muted-foreground">
+                <span>
+                  95% CI ({signed(e.heldout.j_low)} – {signed(e.heldout.j_high)})
+                </span>
+                <span>
+                  sens/spec {pct(e.heldout.sensitivity)} / {pct(e.heldout.specificity)}
+                </span>
+                {e.threshold !== null && <span>threshold {e.threshold.toFixed(4)}</span>}
+              </div>
             </div>
-            <div className="pt-4">
+
+            {/* The scatter takes the full width — its job is the horizontal spread of scores,
+                which a half-width column would cramp. */}
+            <SeparationPlot
+              samples={r.samples.filter((s) => s.split === "calibration")}
+              candidate={e.candidate}
+              threshold={e.threshold ?? 0}
+            />
+
+            {/* ROC and the confusion matrix are both compact and roughly square, so they sit
+                side by side to save vertical space; they stack on narrow screens. */}
+            {e.roc ? (
+              <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
+                <RocCurve roc={e.roc} candidate={e.candidate} />
+                <ConfusionMatrix samples={r.samples} candidate={e.candidate} />
+              </div>
+            ) : (
               <ConfusionMatrix samples={r.samples} candidate={e.candidate} />
-            </div>
+            )}
           </div>
         ))}
       </div>
