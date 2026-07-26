@@ -154,6 +154,9 @@ export interface Project {
   verdicts: Record<string, number>
   label_provenance: LabelProvenance
   all_labels_blind: boolean
+  description: string
+  /** Empty when the project declared no explanations — never a fabricated one. */
+  explanations: CandidateExplanation[]
 }
 
 /** Carries the server's own explanation rather than a generic status string. */
@@ -256,6 +259,8 @@ export interface LabelCounts {
 
 export interface LabelQueue {
   queue: QueuedSample[]
+  /** 'rating' projects carry no reject vocabulary — a rating states no reason. */
+  label_type: "verdict" | "rating"
   failure_tags: FailureTagOption[]
   counts: LabelCounts
 }

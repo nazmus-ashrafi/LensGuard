@@ -26,6 +26,7 @@ const QUEUE = {
     { value: "TEXTURE_ARTIFACT", label: "Texture artifact", hint: "surface looks fake" },
   ],
   counts: { samples: 3, labelled: 0, verdicts: {} },
+  label_type: "verdict" as const,
 }
 
 /** Every POST the screen made, in order. The subject of most assertions below. */
@@ -236,6 +237,27 @@ describe("failure and completion", () => {
     await userEvent.keyboard("a")
     expect(await screen.findByText("Labelling complete")).toBeDefined()
     expect(screen.getByText("lensguard bake-off")).toBeDefined()
+  })
+})
+
+describe("a project that declares no reject reasons", () => {
+  it("says so instead of asking a question with no answers", async () => {
+    mockServer({ ...QUEUE, failure_tags: [] })
+    render(<Label />)
+    await onFirstImage()
+    await userEvent.keyboard("r")
+    expect(await screen.findByText("Reject this image?")).toBeDefined()
+    expect(screen.getByText(/declares no reject reasons/)).toBeDefined()
+  })
+
+  it("still commits the rejection, untagged", async () => {
+    mockServer({ ...QUEUE, failure_tags: [] })
+    render(<Label />)
+    await onFirstImage()
+    await userEvent.keyboard("r")
+    await userEvent.keyboard("0")
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0].body).toMatchObject({ verdict: "reject", failure_tag: null })
   })
 })
 

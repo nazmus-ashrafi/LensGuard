@@ -278,7 +278,20 @@ function Tagging({
 }) {
   return (
     <div className="space-y-3">
-      <p className="text-sm font-medium">What was wrong?</p>
+      <p className="text-sm font-medium">
+        {tags.length ? "What was wrong?" : "Reject this image?"}
+      </p>
+      {/* A project may declare no reject vocabulary — `failure_tags: []` in the config,
+          which is the honest shape for a corpus whose verdicts come from ratings. Say so
+          rather than showing a "what was wrong?" prompt with nothing under it. */}
+      {tags.length === 0 && (
+        <p className="max-w-prose text-xs text-muted-foreground">
+          This project declares no reject reasons, so a rejection records the verdict
+          alone. Add <span className="font-mono">labels.failure_tags</span> to{" "}
+          <span className="font-mono">lensguard.yaml</span> to group rejections in the
+          failure pool.
+        </p>
+      )}
       <div className="flex flex-col gap-2">
         {tags.map((tag, i) => (
           <Button

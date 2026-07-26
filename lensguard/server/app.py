@@ -31,7 +31,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from lensguard import labelmodel
+from lensguard import labelmodel, project
 from lensguard.ledger import db, store
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
@@ -64,6 +64,12 @@ def create_app(project_root: Path) -> FastAPI:
     project_root = project_root.resolve()
     ledger_path = project_root / db.DB_FILENAME
 
+    # Read once, at startup, and let a broken config stop the server rather than surface
+    # as a 500 on whichever screen happens to read it first. Absent is fine and common —
+    # a project created by `import` has no YAML — and the defaults are the story's.
+    config_path = project.find(project_root)
+    config = project.load(config_path) if config_path else None
+
     app = FastAPI(
         title="LensGuard Studio",
         docs_url="/api/docs",
@@ -81,7 +87,13 @@ def create_app(project_root: Path) -> FastAPI:
 
     @app.get("/api/project")
     def get_project() -> dict:
-        """The project chip: name, counts, and whether every label was blind."""
+        """The project chip: name, counts, and whether every label was blind.
+
+        `explanations` carries each candidate's `measures` / `misses` from the config, so
+        the Report can say what a number is blind to *for this project's* candidates. It
+        replaces a table of the three metrics the demo app happened to use, which could
+        only ever explain those three.
+        """
         conn = ledger()
         try:
             counts = store.counts(conn)
@@ -90,6 +102,19 @@ def create_app(project_root: Path) -> FastAPI:
                 "root": str(project_root),
                 "candidates": store.candidates_present(conn),
                 "coverage": store.coverage(conn),
+                "description": config.description if config else "",
+                "explanations": [
+                    {
+                        "candidate": c.name,
+                        "measures": c.measures,
+                        "misses": c.misses,
+                        "higher_is_better": c.higher_is_better,
+                    }
+                    for c in (config.candidate_list if config else [])
+                    # A candidate declared but never scored explains nothing yet, and a
+                    # row about a number that is not on the page is noise.
+                    if c.measures or c.misses
+                ],
                 **counts,
             }
         finally:
@@ -170,7 +195,14 @@ def create_app(project_root: Path) -> FastAPI:
         try:
             return {
                 "queue": store.unlabelled_samples(conn),
-                "failure_tags": labelmodel.vocabulary(store.failure_tags_used(conn)),
+                "failure_tags": labelmodel.vocabulary(
+                    store.failure_tags_used(conn),
+                    declared=config.labels.failure_tags if config else None,
+                ),
+                # A rating-derived corpus has no reject vocabulary because a rating
+                # carries no reason. The screen says that plainly instead of offering
+                # tags that would mean nothing in this project's failure pool.
+                "label_type": config.labels.type if config else "verdict",
                 "counts": _label_state(conn),
             }
         finally:

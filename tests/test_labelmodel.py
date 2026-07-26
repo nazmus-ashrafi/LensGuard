@@ -31,3 +31,29 @@ class TestVocabulary:
     def test_the_projects_own_order_is_preserved(self):
         tags = labelmodel.vocabulary(["TEXTURE_ARTIFACT", "IDENTITY_LOSS"])
         assert [t["value"] for t in tags[:2]] == ["TEXTURE_ARTIFACT", "IDENTITY_LOSS"]
+
+
+class TestADeclaredVocabularyIsAuthoritative:
+    """`lensguard.yaml` naming the reasons means those reasons and no others."""
+
+    def test_a_declared_list_replaces_the_defaults(self):
+        tags = labelmodel.vocabulary(declared=["BLURRY", "WRONG_COLOUR"])
+        assert [t["value"] for t in tags] == ["BLURRY", "WRONG_COLOUR"], (
+            "appending our suggestions to a list the author deliberately wrote would put "
+            "tags in their failure pool they never sanctioned"
+        )
+
+    def test_a_declared_empty_list_means_no_vocabulary_at_all(self):
+        # The honest shape for a corpus binarised from ratings: a rating carries no reason.
+        assert labelmodel.vocabulary(declared=[]) == []
+
+    def test_declaring_nothing_is_not_declaring_empty(self):
+        assert labelmodel.vocabulary(declared=None) == labelmodel.DEFAULT_FAILURE_TAGS
+
+    def test_a_declared_default_keeps_its_hint(self):
+        tags = labelmodel.vocabulary(declared=["PROMPT_DRIFT"])
+        assert tags[0]["hint"] == "it ignored what the prompt asked for"
+
+    def test_a_declaration_beats_what_the_ledger_happens_to_contain(self):
+        tags = labelmodel.vocabulary(used=["LEGACY_TAG"], declared=["BLURRY"])
+        assert [t["value"] for t in tags] == ["BLURRY"]

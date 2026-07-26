@@ -1,14 +1,13 @@
 """What a verdict is allowed to say — the reject-reason vocabulary the Label screen offers.
 
-This is a **placeholder for configuration, deliberately shaped like the configuration that
-replaces it.** `docs/oss/label-model-design.md` puts the label model in `lensguard.yaml`
-(`labels.type`, `labels.failure_tags`), and when that loader lands (P5.2) it fills exactly
-the structure `vocabulary()` returns. The Studio reads the vocabulary from the API rather
-than holding its own copy, so that change is a server change and the screen is untouched.
+The vocabulary comes from `lensguard.yaml`'s `labels.failure_tags` where a project declares
+one. The list below is what a project that has not declared anything gets: our own tags,
+from the duck corpus, offered as suggestions rather than imposed as a taxonomy. That is
+also why an unrecognised tag is always shown as-is and never filtered — the vocabulary
+belongs to whoever is doing the judging.
 
-The tags themselves are not a taxonomy anyone must agree with — they are ours, from the
-duck corpus, and a project is expected to declare its own. That is why an unrecognised tag
-is always shown as-is and never filtered.
+The Studio reads all of this from the API rather than holding its own copy, which is what
+kept the config change here rather than in the screen.
 """
 
 from __future__ import annotations
@@ -48,16 +47,30 @@ def _humanise(tag: str) -> str:
     return tag.replace("_", " ").capitalize()
 
 
-def vocabulary(used: list[str] | None = None) -> list[dict[str, str]]:
-    """The reject reasons to offer, with any the project already uses listed first.
-
-    A corpus imported with its own vocabulary must be labelled in that vocabulary —
-    offering a labeller five tags none of their existing rejections use would fragment the
-    failure pool into two naming schemes that mean the same thing. Tags the project already
-    carries therefore lead, and the defaults follow as suggestions.
-    """
+def _option(tag: str) -> dict[str, str]:
     known = {t["value"]: t for t in DEFAULT_FAILURE_TAGS}
-    existing = [known.get(tag, {"value": tag, "label": _humanise(tag), "hint": ""})
-                for tag in used or []]
+    return known.get(tag, {"value": tag, "label": _humanise(tag), "hint": ""})
+
+
+def vocabulary(
+    used: list[str] | None = None,
+    declared: list[str] | None = None,
+) -> list[dict[str, str]]:
+    """The reject reasons to offer.
+
+    **A declared vocabulary is the whole vocabulary.** When `lensguard.yaml` says what a
+    rejection may say, that list is authoritative and ours does not get appended to it: a
+    project that deliberately named four reasons has not asked for five more, and quietly
+    adding them would put tags in the failure pool the author never sanctioned. It also
+    means `failure_tags: []` is a real statement — this project's rejections carry no
+    reason, which is the honest shape for a corpus binarised from ratings.
+
+    With nothing declared, tags the project has already used lead and our defaults follow
+    as suggestions. A corpus judged in one vocabulary must be labelled in that vocabulary,
+    or the failure pool fragments into two naming schemes that mean the same thing.
+    """
+    if declared is not None:
+        return [_option(tag) for tag in declared]
+    existing = [_option(tag) for tag in used or []]
     seen = {t["value"] for t in existing}
     return existing + [t for t in DEFAULT_FAILURE_TAGS if t["value"] not in seen]

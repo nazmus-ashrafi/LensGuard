@@ -12,6 +12,7 @@ from typing import Annotated
 
 import typer
 
+from lensguard import project as config_file
 from lensguard.cli import bakeoff, importer
 from lensguard.core import artifact
 from lensguard.ledger import db, store
@@ -35,10 +36,29 @@ def _signed(value: float | None) -> str:
     return "—" if value is None else f"{value:+.2f}"
 
 
+def _project_name(directory: Path) -> str:
+    """The project's declared name, or the fallback.
+
+    A broken config is reported here rather than ignored: silently falling back to
+    "corpus" would let someone import a whole corpus under the wrong name and only find
+    out when the Studio showed it.
+    """
+    found = config_file.find(directory)
+    if found is None:
+        return "corpus"
+    try:
+        return config_file.load(found).project
+    except config_file.ConfigError as exc:
+        typer.secho(f"✗ {exc}", fg=typer.colors.RED)
+        raise typer.Exit(1) from None
+
+
 @app.command("import")
 def import_corpus(
     csv_path: Annotated[Path, typer.Argument(help="A CSV of samples, scores and verdicts.")],
-    project: Annotated[str, typer.Option(help="Project name shown in the Studio.")] = "corpus",
+    project: Annotated[
+        str | None, typer.Option(help="Project name. Defaults to lensguard.yaml's.")
+    ] = None,
     ledger: Annotated[Path, typer.Option("--db", help="Ledger file.")] = DEFAULT_DB,
 ) -> None:
     """Load a pre-scored corpus into a ledger.
@@ -52,11 +72,13 @@ def import_corpus(
             fg=typer.colors.RED,
         )
         raise typer.Exit(1)
-        
+
+    name = project or _project_name(ledger.parent)
+
     # database is created before the CSV is read
     with db.open_ledger(ledger) as conn:
         try:
-            summary = importer.load(conn, csv_path, project=project)
+            summary = importer.load(conn, csv_path, project=name)
         except importer.CorpusError as exc:
             typer.secho(f"✗ {exc}", fg=typer.colors.RED)
             raise typer.Exit(1) from None

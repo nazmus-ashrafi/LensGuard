@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from lensguard import labelmodel
+from lensguard.project import ConfigError
 from lensguard.cli import bakeoff
 from lensguard.ledger import db, store
 from lensguard.server.app import create_app
@@ -498,3 +499,71 @@ class TestUndo:
 
     def test_undoing_nothing_is_refused(self, labelling):
         assert labelling.post("/api/labels/u0/undo").status_code == 404
+
+
+CONFIG = """
+project: configured-project
+description: Which identity metric predicts human judgement?
+
+images: ./images
+
+labels:
+  failure_tags: [BLURRY, WRONG_COLOUR]
+
+candidates:
+  - name: good
+    measures: Does it keep the subject's identity?
+    misses: Blind to the prompt.
+"""
+
+
+@pytest.fixture
+def configured(unlabelled):
+    (unlabelled / "lensguard.yaml").write_text(CONFIG)
+    return TestClient(create_app(unlabelled))
+
+
+class TestTheConfigReachesTheScreens:
+    def test_the_declared_vocabulary_is_what_the_label_screen_offers(self, configured):
+        tags = configured.get("/api/label/queue").json()["failure_tags"]
+        assert [t["value"] for t in tags] == ["BLURRY", "WRONG_COLOUR"]
+
+    def test_a_project_without_a_config_still_works_on_the_defaults(self, labelling):
+        # An `import`-created project has no YAML, and must not need one.
+        tags = labelling.get("/api/label/queue").json()["failure_tags"]
+        assert [t["value"] for t in tags] == [
+            t["value"] for t in labelmodel.DEFAULT_FAILURE_TAGS
+        ]
+        assert labelling.get("/api/project").json()["explanations"] == []
+
+    def test_candidate_explanations_travel_to_the_report(self, configured):
+        explanations = configured.get("/api/project").json()["explanations"]
+        assert explanations == [{
+            "candidate": "good",
+            "measures": "Does it keep the subject's identity?",
+            "misses": "Blind to the prompt.",
+            "higher_is_better": True,
+        }]
+
+    def test_the_label_type_is_declared_rather_than_inferred(self, configured):
+        assert configured.get("/api/label/queue").json()["label_type"] == "verdict"
+
+    def test_a_rating_project_says_so_and_offers_no_tags(self, unlabelled):
+        (unlabelled / "lensguard.yaml").write_text(
+            "images: ./images\n"
+            "labels:\n"
+            "  type: rating\n"
+            "  binarise:\n"
+            "    accept_when: 'rating >= 3'\n"
+            "  failure_tags: []\n"
+        )
+        body = TestClient(create_app(unlabelled)).get("/api/label/queue").json()
+        assert body["label_type"] == "rating"
+        assert body["failure_tags"] == []
+
+    def test_a_broken_config_stops_the_server_rather_than_half_configuring_it(
+        self, unlabelled
+    ):
+        (unlabelled / "lensguard.yaml").write_text("images: ./images\ncanditates: [clip]\n")
+        with pytest.raises(ConfigError, match="canditates"):
+            create_app(unlabelled)
