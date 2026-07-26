@@ -13,11 +13,14 @@ ImportError from three frames down.
 
 **Nothing here may import a heavy dependency** — that would defeat the purpose. Detection is
 `importlib.util.find_spec`, which resolves a module without executing it. The import-boundary
-tripwire holds this file to the stdlib-only tier.
+tripwire holds this file to the stdlib-only tier, and `candidates/registry.py` is held to it
+by a test for the same reason.
 
-Model *weights* are not checked yet: knowing where they live means knowing each candidate's
-model id, which arrives with the plugin registry in P1.3. Until then this reports packages
-only, and `prepare` must not claim more than that.
+Requirements come from the registry, which is where a candidate declares them. This module
+answers only "is it installed?" — **weights are a separate question**, asked by
+`prepare` through `Candidate.prefetch()`. Having the package and having the weights are
+different things, and conflating them is precisely how a 600 MB download ambushes someone
+who was told everything was ready.
 """
 
 from __future__ import annotations
@@ -25,25 +28,7 @@ from __future__ import annotations
 import importlib.util
 from dataclasses import dataclass
 
-# candidate -> (extra that provides it, modules that must be importable).
-# An empty extra means the base install covers it. This table is deliberately small and
-# explicit; P1.3 replaces it with the real plugin registry, where each candidate declares
-# its own requirements instead of being listed here.
-_REQUIREMENTS: dict[str, tuple[str, tuple[str, ...]]] = {
-    "clip": ("metrics", ("torch", "transformers")),
-    "dino": ("metrics", ("torch", "transformers")),
-    "siglip": ("metrics", ("torch", "transformers")),
-    "lpips": ("metrics", ("torch", "lpips")),
-}
-
-# Judges are addressed as `provider:model`, so they match on prefix rather than exact name.
-# Ollama needs nothing at all: it is an HTTP POST to a local server, which is what keeps the
-# default judge working on a bare install.
-_JUDGE_REQUIREMENTS: dict[str, tuple[str, tuple[str, ...]]] = {
-    "ollama": ("", ()),
-    "openai": ("openai", ("openai",)),
-}
-
+from lensguard.candidates import registry
 
 @dataclass(frozen=True)
 class Availability:
@@ -60,10 +45,13 @@ class Availability:
 
 
 def _requirements(candidate: str) -> tuple[str, tuple[str, ...]] | None:
-    if candidate in _REQUIREMENTS:
-        return _REQUIREMENTS[candidate]
-    provider, _, _model = candidate.partition(":")
-    return _JUDGE_REQUIREMENTS.get(provider) if _model else None
+    """What this candidate needs, or None if nothing provides it.
+
+    The registry owns this now. It used to be a table here, which meant a new candidate had
+    to be added in two places and an author outside this file could not declare anything.
+    """
+    known = registry.get(candidate)
+    return None if known is None else (known.extra, known.requires)
 
 
 def _installed(module: str) -> bool:
