@@ -129,8 +129,9 @@ web/
 ├── src/
 │   ├── components/        # app components; shadcn primitives under components/ui/
 │   │   └── evaluation/    # AssetTable, CorpusGallery, SeparationPlot, ScoreHUD, VerdictPanel
-│   ├── lib/               # env, api, client, utils, hooks
-│   ├── pages/             # Calibrate (→ Label), Calibration (→ Report), + demo-app pages
+│   ├── lib/               # env, api, labelSession, utils, hooks
+│   ├── pages/             # Report, Label, Dataset, Failures
+│   ├── test/              # vitest setup only — tests sit beside what they test
 │   ├── App.tsx            # router
 │   ├── main.tsx
 │   └── index.css          # Tailwind directives + global theme tokens
@@ -140,10 +141,13 @@ web/
 └── package.json
 ```
 
-**The two screens are largely ports, not new work** — that is why they are cheap and
-why the components above are worth reading before writing anything: `Calibrate.tsx` is
-the Label screen; `Calibration.tsx` + `CorpusGallery` + `SeparationPlot` + `AssetTable`
-are the Report screen.
+**Both screens began as ports** of the demo app's `Calibrate.tsx` (→ `Label.tsx`) and
+`Calibration.tsx` (→ `Report.tsx`). Neither original is in the tree any more — they were
+removed once ported, and the copies to read are in git history at `40af3fe^`.
+
+`Label.tsx` diverged furthest from its source, and the divergence is the point: the
+verdict logic now lives in `lib/labelSession.ts` as pure functions, because the demo's
+version kept it inline where it could not be tested. See § Testing.
 
 Keep imports on the `@/*` alias (e.g. `@/lib/api`, `@/components/ui/button`).
 
@@ -157,26 +161,54 @@ Keep imports on the `@/*` alias (e.g. `@/lib/api`, `@/components/ui/button`).
 - All env reads go through `src/lib/env.ts`, which validates required vars at boot.
   Never read `import.meta.env.X` directly in a component.
 
-## Testing — ⏸️ an open decision, do not resolve it yourself
+## Testing — narrow by design, and the scope is the rule
 
-**Current rule: no frontend tests.** No `*.test.ts` / `*.test.tsx`, no test runner.
-Verification is the browser plus `pnpm tsc -b` and `pnpm lint`.
+**Decided 2026-07-26 by the driver, with P3.4.** The old rule was *no frontend tests at
+all*, and it was correct while the frontend was a thin skin over Gradio and every
+correctness question lived in the backend. **The OSS inverts that premise:** the Label
+screen decides what gets written into ground truth, and a bug there does not crash — it
+records a verdict nobody gave, the derivation fits a threshold to it, and every number
+downstream looks entirely normal.
 
-**That rule was made when the frontend was a thin skin over Gradio and all correctness
-lived in the backend. The OSS inverts that premise**, and the rule has not been
-re-decided. The Label screen carries real client-side logic where a bug is silent and
-corrupts ground truth rather than crashing — the undo stack, the resumable queue, and
-the keyboard contract in particular:
+**Runner:** Vitest + Testing Library, `pnpm test` (`pnpm test:watch` while working).
+All four packages are `devDependencies`, so **nothing here reaches the bundle or the
+wheel** — see the bundle-size rule above; it is unaffected.
 
-> `A` accepts, `R` rejects, `←` goes back, `U` undoes. **No arrow key is bound to
+### What is in scope — and it is a short list
+
+Write a test only where **a bug is silent and corrupts data**:
+
+- The Label screen's keyboard contract, undo stack, and queue (`lib/labelSession.ts`,
+  `pages/Label.tsx`).
+- Normalisers in `lib/api.ts` that reshape what the server said.
+
+**Out of scope, deliberately:** layout, styling, presentational components, anything
+whose failure you would see immediately in the browser. Verification for those remains
+the browser plus `pnpm tsc -b` and `pnpm lint`. A snapshot test of a card's markup costs
+maintenance forever and catches nothing this product cares about.
+
+### The invariants the suite exists to hold
+
+> `A` accepts · `R` opens the reasons · `1`–`9` pick one · `0` rejects without one ·
+> `Esc` backs out · `←` goes back · `U` undoes. **No arrow key is bound to
 > accept/reject**, because a mis-tap must never silently write a false label into
 > ground truth.
 
-That invariant is stated in `docs/oss/00-the-story.md` and is currently guarded by
-nothing.
+Stated in `docs/oss/00-the-story.md`, and now guarded at two levels: `intentForKey`
+returns null for every unrecognised key, and `Label.test.tsx` fires real keystrokes at
+the real component to prove the keymap is actually *connected*. Both are needed — a
+correct keymap wired to the wrong handler passes every pure-logic test.
 
-**Flagged to the driver, awaiting a decision, due before P3.4.** Until then the rule
-above stands — do not add a test runner, and do not quietly overturn it. (Rule 7.)
+Also held: no score reaches the Label screen (the server cannot send one; the screen
+must not invent one), the note field never labels while being typed in, a failed commit
+does not advance past the image, and undo retracts the verdict it named rather than
+whichever image is on screen.
+
+### The rule that keeps these honest
+
+**A verification the broken version also passes is not a verification** (universal, from
+`../AGENTS.md`). When you add a guard here, break the thing it guards and watch it fail
+before you commit. Every 🔴-marked test in this suite was confirmed that way.
 
 ## Anti-patterns (rejected)
 
