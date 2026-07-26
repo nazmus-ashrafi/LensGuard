@@ -54,6 +54,52 @@ def _project_name(directory: Path) -> str:
         raise typer.Exit(1) from None
 
 
+EXAMPLE_CONFIG = """\
+# LensGuard project — edit the two paths, the rest is sensible defaults.
+
+images:   ./images            # ← your image folder
+metadata: ./metadata.csv      # ← CSV with a `filename` column and a `prompt` column
+
+sample: 150        # 150 ≈ "does this work at all", 250 ≈ "which is better"
+split:  0.7        # calibration / held-out. Frozen at prepare time, never recomputed.
+
+candidates:
+  - clip
+  - dino
+  - siglip
+"""
+
+
+@app.command("init")
+def init(
+    directory: Annotated[Path, typer.Argument(help="Project directory.")] = Path("."),
+    example: Annotated[bool, typer.Option("--example", help="Write a working config.")] = False,
+) -> None:
+    """Write a `lensguard.yaml` you can run, not a blank one to fill in.
+
+    Scaffolding something that works and letting it be edited beats an empty template: the
+    file is nine lines, three of which are never touched, and seeing them filled in is
+    what makes that obvious.
+    """
+    if not example:
+        typer.secho(
+            "  ⓘ `lensguard init --example` writes a working config. A blank one would "
+            "just be this message in a file.",
+            fg=typer.colors.YELLOW,
+        )
+        raise typer.Exit(1)
+
+    target = directory / config_file.CONFIG_FILENAME
+    if target.exists():
+        typer.secho(f"{target} already exists — not overwriting it.", fg=typer.colors.RED)
+        raise typer.Exit(1)
+
+    directory.mkdir(parents=True, exist_ok=True)
+    target.write_text(EXAMPLE_CONFIG, encoding="utf-8")
+    typer.echo(f"\n  Wrote {target}")
+    typer.echo("  Edit the two paths at the top, then run: lensguard prepare\n")
+
+
 @app.command("prepare")
 def prepare_project(
     directory: Annotated[Path, typer.Argument(help="Project directory.")] = Path("."),
@@ -345,6 +391,18 @@ def _print_report(report: dict, *, cached: bool, out: Path, conn) -> None:
         typer.secho(
             "  ⚠ Some labels were made with a score visible. The derivation is circular.",
             fg=typer.colors.RED,
+        )
+    frozen = corpus.get("split_freeze")
+    if frozen and frozen["grouped"]:
+        # The disclosure grouping buys. The intervals below are computed on the row count,
+        # so leaving this unsaid would let them overstate their own precision.
+        typer.secho(
+            f"  ⓘ Split grouped by {frozen['group_by']}: {frozen['units']} images in "
+            f"{frozen['groups']} groups. No group is fitted and validated at once, but\n"
+            f"    the effective sample size is {frozen['groups']}, and the intervals below "
+            f"are computed on {frozen['units']}.\n"
+            "    Read them as narrower than the evidence supports.",
+            fg=typer.colors.YELLOW,
         )
     typer.echo("")
 
