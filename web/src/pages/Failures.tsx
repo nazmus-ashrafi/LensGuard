@@ -61,6 +61,25 @@ export function Failures() {
     )
   }
 
+  // Rejections exist, but none carry a failure tag (no tag groups came back). The pool
+  // groups rejections by the reason a human gave; without a reason there is nothing to
+  // group. Say so plainly rather than render a header that promises a breakdown and then
+  // shows only an "untagged" count — which reads as broken. We state what is observable
+  // (no tags), not why (whether the corpus is rating-based is not known here yet).
+  if (f.tags.length === 0) {
+    return (
+      <section className="space-y-3">
+        <h2 className="text-lg font-semibold">Failure pool</h2>
+        <p className="max-w-prose text-sm text-muted-foreground">
+          {f.rejected} of {f.labelled} labelled images were rejected, but none carry a
+          failure tag — so this corpus has no failure pattern to show. The pool groups
+          rejections by the reason a human recorded alongside them; these were labelled with
+          a verdict but no reason.
+        </p>
+      </section>
+    )
+  }
+
   return (
     <section className="space-y-6">
       <header className="space-y-2">
