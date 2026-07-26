@@ -32,7 +32,11 @@ class Settings(BaseSettings):
     # --- Model & training (Box 3). These are the knobs the training core reads;
     # no hyperparameter is ever a literal in the loop. bf16 is used on cuda only. ---
     base_model: str = "sd-legacy/stable-diffusion-v1-5"  # tiny-sd is the CPU fallback
-    device: str = "cuda"                # cuda (ZeroGPU) | mps (local baseline) | cpu
+    # "auto" resolves at use: cuda, then mps, then cpu. It is not "cuda" any more —
+    # that was correct for a ZeroGPU Space and wrong for every machine `pip install
+    # lensguard` runs on, where it made scoring raise "Torch not compiled with CUDA
+    # enabled". An explicit value is still honoured.
+    device: str = "auto"
     lora_rank: int = 4
     learning_rate: float = 1e-4
     resolution: int = 512

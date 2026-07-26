@@ -51,7 +51,20 @@ _lpips = None
 
 
 def _device() -> str:
-    return settings.device
+    """Where to run. `auto` picks the best available, which is the shipped default.
+
+    Resolved at use rather than at import so a machine's hardware is read when it matters,
+    and so the answer follows an explicitly configured device when one is set.
+    """
+    if settings.device != "auto":
+        return settings.device
+    if torch.cuda.is_available():
+        return "cuda"
+    # Apple Silicon. Checked before cpu because it is roughly an order of magnitude faster
+    # for these models, and scoring a whole corpus is the one place that shows.
+    if torch.backends.mps.is_available():
+        return "mps"
+    return "cpu"
 
 
 def _load_clip():
