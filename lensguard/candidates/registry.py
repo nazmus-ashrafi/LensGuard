@@ -1,0 +1,242 @@
+"""What a candidate is: the contract every scorer implements, and the built-in ones.
+
+A **candidate** is anything that turns an image into a number a threshold can be fitted to
+— an image-quality metric today, an LLM judge next. This module is what makes that a
+plugin layer rather than a set of strings inferred from CSV column names.
+
+🔴 **Descriptors are stdlib-only and always importable; implementations are not.**
+
+That split is the whole design. `prepare` must be able to say "clip needs the metrics
+extra" on a bare install, `Gate.load()` must be able to say "this artifact names a
+candidate you cannot run", and the leaderboard must know that LPIPS is a distance — none of
+which may require importing torch, because on most machines torch is not there. So the
+metadata below is a plain dataclass, and `score()` / `prefetch()` import the heavy code
+*inside the method*, where a missing extra becomes a clear error at the point of use.
+
+**Scores are floats on whatever scale the candidate naturally produces**, not [0, 1].
+Thresholds are fitted by sweeping observed values, so the scale never enters the maths;
+normalising would mean a rescaling function per candidate — one more place to be quietly
+wrong — and would invalidate every threshold already frozen. `None` means *not scored*,
+which is different from zero and stays different all the way to the ledger.
+
+**Direction is declared here, not inferred.** Until 2026-07-24 the leaderboard hardcoded
+`score >= threshold` for everything, so a perfectly separable LPIPS column reported J = 0.0,
+"no better than chance". A confidently wrong number is the one output this product must
+never produce, and the fix belongs on the contract rather than in a set of names kept
+somewhere else.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+# What a candidate needs from a sample beyond the image itself. A sample missing one of
+# these is not scored by that candidate — reported as partial coverage, never guessed at.
+NEEDS_PROMPT = "prompt"
+NEEDS_REFERENCE = "reference"
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """One scorer, described well enough to plan around without loading it.
+
+    `measures` and `misses` are part of the contract rather than documentation: the Report
+    shows them beside the score, because a number displayed without its blind spot invites
+    more trust than it has earned. A candidate that cannot say what it misses has not
+    finished explaining itself.
+    """
+
+    name: str
+    measures: str
+    misses: str
+    higher_is_better: bool = True
+    # The pip extra that provides it; "" when the base install is enough (a local judge is
+    # an HTTP call and needs nothing).
+    extra: str = ""
+    # Importable module names that must be present. Checked with find_spec, never imported.
+    requires: tuple[str, ...] = ()
+    needs: tuple[str, ...] = ()
+    # Rough guidance for the candidate picker and the run's own narration. Not a promise:
+    # `cost` is per 1,000 images in USD, and 0.0 means genuinely free, not "unknown".
+    cost: float = 0.0
+    speed: str = "fast"
+    # The model this candidate downloads, or "" when it has no weights of its own. Named
+    # here rather than reached for inside the scorer because `prefetch` has to know it
+    # without importing anything.
+    model_id: str = ""
+
+    @property
+    def needs_prompt(self) -> bool:
+        return NEEDS_PROMPT in self.needs
+
+    @property
+    def needs_reference(self) -> bool:
+        return NEEDS_REFERENCE in self.needs
+
+    def can_score(self, sample: dict[str, Any]) -> bool:
+        """Does this sample carry what the candidate needs?
+
+        Asked before scoring so a gap is reported as coverage rather than discovered as an
+        exception part-way through a corpus.
+        """
+        if self.needs_prompt and not sample.get("prompt"):
+            return False
+        return not (self.needs_reference and not sample.get("reference"))
+
+    def score(
+        self,
+        image: Any,
+        *,
+        prompt: str | None = None,
+        reference: Any = None,
+    ) -> float | None:
+        """Measure one image. `None` means this candidate does not apply to this sample.
+
+        The heavy import lives here rather than at module scope: this module has to stay
+        importable on an install with no model framework at all.
+        """
+        from lensguard.candidates import metrics  # noqa: PLC0415 — see module docstring
+
+        if self.name == "clip":
+            return metrics.clip_score(image, prompt)
+        if self.name == "dino":
+            return metrics.dino_score(image, reference)
+        if self.name == "lpips":
+            return metrics.lpips_score(image, reference)
+        raise NotImplementedError(f"{self.name} has no scorer yet")
+
+    def prefetch(self) -> None:
+        """Download this candidate's weights so no run has to.
+
+        The point of §8's protected window: a 600 MB fetch after someone has spent 25
+        minutes labelling is the worst moment in the product to interrupt them. Idempotent
+        — the hub cache makes a second call a no-op — so `prepare` can be re-run safely.
+        """
+        if not self.model_id:
+            return
+        from transformers import AutoModel, AutoProcessor  # noqa: PLC0415
+        from transformers.utils import logging as hf_logging  # noqa: PLC0415
+
+        # Quieten the *informational* load report only. DINO's checkpoint has no pooler, so
+        # transformers prints a MISSING-params table every time — expected, documented in
+        # metrics.py (we read the CLS token precisely because the pooler is random), and
+        # alarming to someone who is being told their project is being set up. Errors and
+        # the hub's own download progress are untouched: a real 600 MB fetch still narrates
+        # itself, with genuine byte counts rather than a percentage we invented.
+        previous = hf_logging.get_verbosity()
+        hf_logging.set_verbosity_error()
+        try:
+            AutoModel.from_pretrained(self.model_id)
+            AutoProcessor.from_pretrained(self.model_id, backend="pil")
+        finally:
+            hf_logging.set_verbosity(previous)
+
+
+# The built-ins. Deliberately a plain list rather than a decorator-based plugin system:
+# there are four of them, and a registration decorator would add indirection for a table
+# anyone can read in ten seconds. It becomes an entry-point registry when someone outside
+# this repo needs to add one, not before.
+BUILTIN: tuple[Candidate, ...] = (
+    Candidate(
+        name="clip",
+        measures="Does the image match the prompt?",
+        misses="Blind to identity — a beautiful photo of the wrong subject scores well here.",
+        higher_is_better=True,
+        extra="metrics",
+        requires=("torch", "transformers"),
+        needs=(NEEDS_PROMPT,),
+        speed="fast",
+        model_id="openai/clip-vit-base-patch32",
+    ),
+    Candidate(
+        name="dino",
+        measures="Is it still recognisably the same subject?",
+        misses="Blind to the prompt — the right subject in completely the wrong scene "
+               "scores well here.",
+        higher_is_better=True,
+        extra="metrics",
+        requires=("torch", "transformers"),
+        needs=(NEEDS_REFERENCE,),
+        speed="fast",
+        model_id="facebook/dino-vits16",
+    ),
+    # ⚠️ SigLIP is deliberately ABSENT until it has a scorer (task P1.5). Listing it here
+    # would make `prepare` report it as available and pre-fetch its weights, and the run
+    # would then fail at the first image — a check that passes for something that cannot
+    # work is worse than no check. `docs/oss/` still shows it in the example config; that
+    # is aspirational, and `init --example` no longer writes it.
+    Candidate(
+        name="lpips",
+        measures="How far is the image from its reference, perceptually? (lower is closer)",
+        # The direction that broke the leaderboard for two months of this repo's life.
+        misses="Measures distance to a source image, which does not exist when generating "
+               "from scratch — so it covers only part of most corpora.",
+        higher_is_better=False,
+        extra="metrics",
+        requires=("torch", "lpips"),
+        needs=(NEEDS_REFERENCE,),
+        speed="fast",
+    ),
+)
+
+_BY_NAME = {c.name: c for c in BUILTIN}
+
+# Judges are addressed `provider:model`, so they match on prefix. Ollama needs nothing at
+# all — an HTTP POST to a local server — which is what keeps the default judge working on a
+# bare install and keeps the promise that images never leave the machine.
+_JUDGE_PROVIDERS: dict[str, tuple[str, tuple[str, ...], float]] = {
+    "ollama": ("", (), 0.0),
+    "openai": ("openai", ("openai",), 0.15),
+}
+
+
+def get(name: str) -> Candidate | None:
+    """The candidate by name, or None if nothing here provides it."""
+    if name in _BY_NAME:
+        return _BY_NAME[name]
+    provider, _, model = name.partition(":")
+    if not model or provider not in _JUDGE_PROVIDERS:
+        return None
+    extra, requires, cost = _JUDGE_PROVIDERS[provider]
+    return Candidate(
+        name=name,
+        measures=f"Asks {model} whether a human would accept this image.",
+        misses="A judge is another opinion, not ground truth — it is on this leaderboard "
+               "to be measured against human labels, not trusted ahead of them.",
+        higher_is_better=True,
+        extra=extra,
+        requires=requires,
+        needs=(NEEDS_PROMPT,),
+        cost=cost,
+        speed="slow",
+    )
+
+
+def names() -> list[str]:
+    """Every built-in candidate name, in declaration order."""
+    return [c.name for c in BUILTIN]
+
+
+def directions(candidates: list[str], overrides: dict[str, bool] | None = None) -> dict[str, bool]:
+    """`{candidate: higher_is_better}` for the leaderboard.
+
+    Resolution order is deliberate: an explicit `higher_is_better` in `lensguard.yaml` wins,
+    then the registry, then True. The override matters for an **imported** corpus, whose
+    `<name>_score` columns are somebody else's metrics and are not in this registry at all
+    — `dreambench-concept`'s `clipi_score` is nothing we ship, and only its author can say
+    which way it points.
+
+    Defaulting an unknown candidate to higher-is-better is a real risk and is why the
+    config key exists. It is the same assumption the code made everywhere before 07-24, and
+    it is wrong for any distance metric. The Report states the direction it used so the
+    assumption is visible rather than buried.
+    """
+    resolved = {}
+    for name in candidates:
+        if overrides and name in overrides:
+            resolved[name] = overrides[name]
+            continue
+        candidate = get(name)
+        resolved[name] = candidate.higher_is_better if candidate else True
+    return resolved
