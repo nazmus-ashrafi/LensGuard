@@ -78,19 +78,15 @@ class Entry:
         return bool(self.components)
 
 
-# Candidates where a LOWER score is better. LPIPS is a perceptual *distance*: 0.0 means
-# identical, so an accept scores low.
+# 🔴 Direction arrives as DATA, from the caller. It used to be a hardcoded set of names
+# here — a stopgap noted as such — and before 2026-07-24 it was not represented at all:
+# everything was compared with `>=`, so a perfectly separable LPIPS column reported J = 0.0,
+# "no better than chance", for a metric that separates the classes exactly.
 #
-# ⚠️ This map is a stopgap. Direction belongs on the candidate contract (`higher_is_better`,
-# task P1.3) so a plugin author declares it rather than editing this file. It lives here
-# because the alternative — assuming higher-is-better for everything, as the code did until
-# 2026-07-24 — makes a perfectly separable inverted metric report J = 0.0, "no better than
-# chance". A confidently wrong number is the one output this product must never produce.
-LOWER_IS_BETTER = frozenset({"lpips"})
-
-
-def higher_is_better(candidate: str) -> bool:
-    return candidate not in LOWER_IS_BETTER
+# It is a parameter rather than a lookup because this module must not know what a candidate
+# *is*. `core/` is consumed by both the CLI and the server and imports neither the registry
+# nor the config; a built-in declares its direction in `candidates/registry.py`, and an
+# imported corpus declares it in `lensguard.yaml`. Both resolve to the same plain dict here.
 
 
 def passes(value: float, threshold: float, ascending: bool) -> bool:
@@ -106,7 +102,9 @@ def _rate(successes: int, n: int) -> float | None:
     return successes / n if n else None
 
 
-def measure(rows: list[dict], candidate: str, threshold: float) -> Performance:
+def measure(
+    rows: list[dict], candidate: str, threshold: float, *, ascending: bool = True
+) -> Performance:
     """How one candidate at one threshold agrees with the humans on these rows.
 
     The J interval is built from the Wilson bounds of its two components rather than by a
@@ -117,7 +115,6 @@ def measure(rows: list[dict], candidate: str, threshold: float) -> Performance:
     product must never err in.
     """
     column = f"{candidate}_score"
-    ascending = higher_is_better(candidate)
     scored = [r for r in rows if r.get(column) is not None]
     accepts = [r for r in scored if r["verdict"] == "ACCEPT"]
     rejects = [r for r in scored if r["verdict"] == "REJECT"]
@@ -151,7 +148,9 @@ def measure(rows: list[dict], candidate: str, threshold: float) -> Performance:
     )
 
 
-def roc_points(rows: list[dict], candidate: str) -> list[dict]:
+def roc_points(
+    rows: list[dict], candidate: str, *, ascending: bool = True
+) -> list[dict]:
     """Every operating point this candidate can actually reach on these rows.
 
     One entry per achievable threshold: `(fpr, tpr, threshold, youden_j)`. This is the
@@ -166,7 +165,6 @@ def roc_points(rows: list[dict], candidate: str) -> list[dict]:
     curve would imply a resolution the corpus does not have.
     """
     column = f"{candidate}_score"
-    ascending = higher_is_better(candidate)
     scored = [r for r in rows if r.get(column) is not None]
     accepts = [r[column] for r in scored if r["verdict"] == "ACCEPT"]
     rejects = [r[column] for r in scored if r["verdict"] == "REJECT"]
@@ -185,7 +183,9 @@ def roc_points(rows: list[dict], candidate: str) -> list[dict]:
     return points
 
 
-def fit_threshold(rows: list[dict], candidate: str) -> float | None:
+def fit_threshold(
+    rows: list[dict], candidate: str, *, ascending: bool = True
+) -> float | None:
     """The threshold maximising Youden's J on these rows. None if a class is absent.
 
     Ties break toward the **stricter** threshold, matching `derivation.pick_threshold` — ties
@@ -194,7 +194,6 @@ def fit_threshold(rows: list[dict], candidate: str) -> float | None:
     threshold, for a distance it is the *lower* one. Both mean "harder to pass".
     """
     column = f"{candidate}_score"
-    ascending = higher_is_better(candidate)
     scored = [r for r in rows if r.get(column) is not None]
     accepts = [r[column] for r in scored if r["verdict"] == "ACCEPT"]
     rejects = [r[column] for r in scored if r["verdict"] == "REJECT"]
@@ -219,6 +218,7 @@ def build(
     calibration: list[dict],
     heldout: list[dict],
     candidates: list[str],
+    directions: dict[str, bool],
     *,
     min_coverage: float = 0.5,
 ) -> list[Entry]:
@@ -227,14 +227,20 @@ def build(
     A candidate that could only score part of the corpus is **reported as skipped with its
     reason**, never silently ranked on whatever subset it happened to cover — a J computed
     over a different set of images is not comparable to the others.
+
+    `directions` is required rather than defaulted. A default would mean a caller that
+    forgot it silently got higher-is-better for everything, which is exactly the bug that
+    made a separable LPIPS column read as chance — and it would fail nowhere, in a number
+    that looks plausible.
     """
     total = len(calibration) + len(heldout)
     entries: list[Entry] = []
 
     for candidate in candidates:
         column = f"{candidate}_score"
+        ascending = directions[candidate]
         coverage = sum(1 for r in calibration + heldout if r.get(column) is not None)
-        threshold = fit_threshold(calibration, candidate)
+        threshold = fit_threshold(calibration, candidate, ascending=ascending)
 
         reason = None
         if coverage == 0:
@@ -249,8 +255,10 @@ def build(
             Entry(
                 candidate=candidate,
                 threshold=threshold if threshold is not None else float("nan"),
-                calibration=measure(calibration, candidate, threshold or 0.0),
-                heldout=measure(heldout, candidate, threshold or 0.0),
+                calibration=measure(
+                    calibration, candidate, threshold or 0.0, ascending=ascending
+                ),
+                heldout=measure(heldout, candidate, threshold or 0.0, ascending=ascending),
                 coverage=coverage,
                 total=total,
                 skipped_reason=reason,
@@ -270,7 +278,7 @@ COMPOSITE_NAME = "all of them"
 
 
 def measure_composite(
-    rows: list[dict], thresholds: dict[str, float]
+    rows: list[dict], thresholds: dict[str, float], directions: dict[str, bool]
 ) -> tuple[Performance, int]:
     """The AND of several candidates: a sample passes only if every one passes.
 
@@ -285,7 +293,7 @@ def measure_composite(
         # Each component keeps its own direction — a conjunction of a similarity and a
         # distance is perfectly legitimate and must not be evaluated with one rule.
         return all(
-            passes(row[f"{c}_score"], t, higher_is_better(c)) for c, t in thresholds.items()
+            passes(row[f"{c}_score"], t, directions[c]) for c, t in thresholds.items()
         )
 
     accepts = [r for r in scored if r["verdict"] == "ACCEPT"]
@@ -318,7 +326,12 @@ def measure_composite(
     )
 
 
-def composite(entries: list[Entry], calibration: list[dict], heldout: list[dict]) -> Entry | None:
+def composite(
+    entries: list[Entry],
+    calibration: list[dict],
+    heldout: list[dict],
+    directions: dict[str, bool],
+) -> Entry | None:
     """The conjunction of every usable candidate, measured but **not fitted**.
 
     This is the rule a pipeline would actually deploy given two working metrics — "it has
@@ -342,8 +355,8 @@ def composite(entries: list[Entry], calibration: list[dict], heldout: list[dict]
         return None
 
     thresholds = {e.candidate: e.threshold for e in usable}
-    cal, _ = measure_composite(calibration, thresholds)
-    held, coverage = measure_composite(heldout, thresholds)
+    cal, _ = measure_composite(calibration, thresholds, directions)
+    held, coverage = measure_composite(heldout, thresholds, directions)
 
     return Entry(
         candidate=COMPOSITE_NAME,

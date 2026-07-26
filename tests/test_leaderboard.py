@@ -121,19 +121,19 @@ class TestBuildSkipsRatherThanMisleads:
         )
         ho = rows([("h1", "ACCEPT", {"full": 0.9}), ("h2", "REJECT", {"full": 0.1})])
 
-        entries = {e.candidate: e for e in leaderboard.build(cal, ho, ["full", "sparse"])}
+        entries = {e.candidate: e for e in leaderboard.build(cal, ho, ["full", "sparse"], {"full": True, "sparse": True})}
         assert entries["sparse"].skipped_reason is not None
         assert "1/22" in entries["sparse"].skipped_reason
         assert entries["full"].applicable
 
     def test_a_candidate_with_no_scores_at_all_is_skipped(self):
         cal = separable()
-        entries = {e.candidate: e for e in leaderboard.build(cal, cal, ["good", "absent"])}
+        entries = {e.candidate: e for e in leaderboard.build(cal, cal, ["good", "absent"], {"good": True, "absent": True})}
         assert entries["absent"].skipped_reason == "no scores recorded"
 
     def test_skipped_candidates_sort_below_usable_ones(self):
         cal = separable()
-        ranked = leaderboard.build(cal, cal, ["absent", "good"])
+        ranked = leaderboard.build(cal, cal, ["absent", "good"], {"absent": True, "good": True})
         assert ranked[0].candidate == "good"
 
     def test_ranking_is_by_held_out_not_calibration(self):
@@ -147,7 +147,7 @@ class TestBuildSkipsRatherThanMisleads:
             [(f"a{i}", "ACCEPT", {"sharp": 0.1, "steady": 0.7}) for i in range(10)]
             + [(f"r{i}", "REJECT", {"sharp": 0.9, "steady": 0.3}) for i in range(10)]
         )
-        ranked = leaderboard.build(cal, ho, ["sharp", "steady"])
+        ranked = leaderboard.build(cal, ho, ["sharp", "steady"], {"sharp": True, "steady": True})
         assert ranked[0].candidate == "steady", (
             "ranking on the split the thresholds were fitted to is the exact "
             "self-deception the held-out split exists to prevent"
@@ -160,7 +160,7 @@ class TestTiesAndHonesty:
             [(f"a{i}", "ACCEPT", {"x": 0.9, "y": 0.85}) for i in range(10)]
             + [(f"r{i}", "REJECT", {"x": 0.1, "y": 0.15}) for i in range(10)]
         )
-        ranked = leaderboard.build(cal, cal, ["x", "y"])
+        ranked = leaderboard.build(cal, cal, ["x", "y"], {"x": True, "y": True})
         assert ranked[0].ties_with == [ranked[1].candidate]
         assert ranked[1].ties_with == [ranked[0].candidate]
 
@@ -169,12 +169,12 @@ class TestTiesAndHonesty:
             [(f"a{i}", "ACCEPT", {"x": 0.9, "y": 0.8}) for i in range(10)]
             + [(f"r{i}", "REJECT", {"x": 0.1, "y": 0.2}) for i in range(10)]
         )
-        note = leaderboard.selection_effect(leaderboard.build(cal, cal, ["x", "y"]), 20)
+        note = leaderboard.selection_effect(leaderboard.build(cal, cal, ["x", "y"], {"x": True, "y": True}), 20)
         assert note is not None and "upper bound" in note
 
     def test_no_selection_effect_is_claimed_for_a_single_candidate(self):
         cal = separable()
-        note = leaderboard.selection_effect(leaderboard.build(cal, cal, ["good"]), 20)
+        note = leaderboard.selection_effect(leaderboard.build(cal, cal, ["good"], {"good": True}), 20)
         assert note is None, (
             "with one candidate there was no choice; a warning that fires when nothing "
             "happened teaches users to ignore warnings"
@@ -182,7 +182,7 @@ class TestTiesAndHonesty:
 
     def test_labels_needed_is_reported_only_when_leaders_actually_tie(self):
         cal = separable()
-        assert leaderboard.labels_needed_to_separate(leaderboard.build(cal, cal, ["good"])) is None
+        assert leaderboard.labels_needed_to_separate(leaderboard.build(cal, cal, ["good"], {"good": True})) is None
 
 
 class TestMetricDirection:
@@ -205,8 +205,8 @@ class TestMetricDirection:
 
     def test_a_separable_distance_metric_scores_one_not_zero(self):
         data = self.inverted()
-        t = leaderboard.fit_threshold(data, "lpips")
-        p = leaderboard.measure(data, "lpips", t)
+        t = leaderboard.fit_threshold(data, "lpips", ascending=False)
+        p = leaderboard.measure(data, "lpips", t, ascending=False)
         assert p.youden_j == 1.0, (
             "a distance metric that separates the classes perfectly was reported as no "
             "better than chance — the direction is being ignored"
@@ -217,10 +217,14 @@ class TestMetricDirection:
         p = leaderboard.measure(separable("good"), "good", 0.5)
         assert p.youden_j == 1.0
 
-    def test_direction_lookup(self):
-        assert leaderboard.higher_is_better("clip")
-        assert leaderboard.higher_is_better("dino")
-        assert not leaderboard.higher_is_better("lpips")
+    def test_direction_is_data_this_module_is_given(self):
+        """`core/` no longer knows what a candidate is — see candidates/registry.py.
+
+        It used to hold a hardcoded set of names, which meant a plugin author could not
+        declare a distance metric without editing this file.
+        """
+        assert not hasattr(leaderboard, "LOWER_IS_BETTER")
+        assert not hasattr(leaderboard, "higher_is_better")
 
     def test_the_boundary_is_inclusive_in_both_directions(self):
         assert leaderboard.passes(0.5, 0.5, ascending=True)
@@ -236,7 +240,7 @@ class TestMetricDirection:
             [("a1", "ACCEPT", {"lpips": 0.5}), ("a2", "ACCEPT", {"lpips": 0.1}),
              ("r1", "REJECT", {"lpips": 0.9}), ("r2", "REJECT", {"lpips": 0.3})]
         )
-        t = leaderboard.fit_threshold(data, "lpips")
+        t = leaderboard.fit_threshold(data, "lpips", ascending=False)
         assert t == 0.2, (
             "for a distance, the stricter threshold is the LOWER one — harder to pass"
         )
@@ -249,9 +253,11 @@ class TestMetricDirection:
         )
         thresholds = {
             "good": leaderboard.fit_threshold(data, "good"),
-            "lpips": leaderboard.fit_threshold(data, "lpips"),
+            "lpips": leaderboard.fit_threshold(data, "lpips", ascending=False),
         }
-        perf, coverage = leaderboard.measure_composite(data, thresholds)
+        perf, coverage = leaderboard.measure_composite(
+            data, thresholds, {"good": True, "lpips": False}
+        )
         assert coverage == 20
         assert perf.youden_j == 1.0, (
             "one shared comparison rule would score the distance backwards and drag the "
