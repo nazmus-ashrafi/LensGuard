@@ -1,6 +1,14 @@
-// Failure tags are whatever the labeller recorded, so this list is a set of friendly
-// labels for the ones we know — never a filter. An unrecognised tag is shown as-is: the
-// vocabulary belongs to the person doing the labelling, not to this file.
+// Friendly names for the tags we ship as suggestions — never a filter. An unrecognised tag
+// is shown as-is, because the vocabulary belongs to the person doing the labelling.
+//
+// The authoritative list is the project's own, declared in `lensguard.yaml` and served by
+// the API; the Label screen reads it from there. This file only supplies display names for
+// the read-only screens, which render whatever tags the ledger already holds.
+//
+// The `METRICS` table that used to live here was removed with P5.2. It hardcoded what
+// three specific metrics measure and miss, so it could only ever explain the demo app's
+// three; candidates now carry their own `measures`/`misses` in the config, and the Report
+// shows a candidate's blind spot beside its score for any project.
 
 export const FAILURE_VECTORS: { value: string; label: string }[] = [
   { value: "GEOMETRY_DISTORTION", label: "Geometry distortion — the object's shape is wrong" },
@@ -8,38 +16,4 @@ export const FAILURE_VECTORS: { value: string; label: string }[] = [
   { value: "LIGHTING_MISMATCH", label: "Lighting mismatch — the light doesn't fit the scene" },
   { value: "PROMPT_DRIFT", label: "Prompt drift — it ignored what the prompt asked for" },
   { value: "TEXTURE_ARTIFACT", label: "Texture artifact — the surface looks artificial" },
-]
-
-// Every metric states what it measures AND what it is blind to. A score shown without its
-// blind spot invites more trust than it has earned, which is the failure this product
-// exists to argue against. Mirrors app/evaluation/metrics.py.
-export const METRICS: {
-  key: "clip" | "dino" | "lpips"
-  label: string
-  measures: string
-  misses: string
-  gated: boolean
-}[] = [
-  {
-    key: "clip",
-    label: "CLIP",
-    measures: "Does the image match the prompt?",
-    misses: "Blind to identity — a beautiful photo of the wrong duck scores well here.",
-    gated: true,
-  },
-  {
-    key: "dino",
-    label: "DINO",
-    measures: "Is it still the same product?",
-    misses: "Blind to the prompt — the right duck in completely the wrong scene scores well here.",
-    gated: true,
-  },
-  {
-    key: "lpips",
-    label: "LPIPS",
-    measures: "How far is it from the source photo? (lower is closer)",
-    misses:
-      "Measures distance to a source image, which does not exist when generating from scratch — so it is reported, never gated.",
-    gated: false,
-  },
 ]

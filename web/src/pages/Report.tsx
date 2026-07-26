@@ -1,4 +1,10 @@
-import { getProject, getReport, type LeaderboardEntry, type Performance } from "@/lib/api"
+import {
+  getProject,
+  getReport,
+  type LeaderboardEntry,
+  type Performance,
+  type Project,
+} from "@/lib/api"
 import { useAsync } from "@/lib/useAsync"
 import { ErrorNote } from "@/components/ErrorNote"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -69,6 +75,27 @@ function Verdict({ entry }: { entry: LeaderboardEntry }) {
   }
   return (
     <span className="text-sm font-medium text-destructive">no better than chance</span>
+  )
+}
+
+/**
+ * A candidate's own account of itself, from `lensguard.yaml`.
+ *
+ * Renders nothing when the project declared none — an invented explanation would be worse
+ * than an absent one, since the whole point is stating a limit the author knows about.
+ */
+function Explanation({ project, candidate }: { project: Project | null; candidate: string }) {
+  const entry = project?.explanations.find((x) => x.candidate === candidate)
+  if (!entry) return null
+  return (
+    <div className="max-w-prose space-y-0.5 pt-1 text-xs text-muted-foreground">
+      {entry.measures && <p>{entry.measures}</p>}
+      {entry.misses && (
+        <p>
+          <span className="font-medium text-foreground">Blind to:</span> {entry.misses}
+        </p>
+      )}
+    </div>
   )
 }
 
@@ -330,6 +357,12 @@ export function Report() {
                 </span>
                 {e.threshold !== null && <span>threshold {e.threshold.toFixed(4)}</span>}
               </div>
+              {/* What this candidate measures and — the half that matters — what it is
+                  blind to. Declared per project in lensguard.yaml, so the Report can
+                  explain any project's candidates rather than the three the demo app
+                  happened to use. A score shown without its blind spot invites more trust
+                  than it has earned. */}
+              <Explanation project={project.data} candidate={e.candidate} />
             </div>
 
             {/* The scatter takes the full width — its job is the horizontal spread of scores,

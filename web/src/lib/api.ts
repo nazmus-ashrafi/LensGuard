@@ -143,6 +143,15 @@ export interface Report {
  */
 export type LabelProvenance = "studio" | "imported" | "mixed" | null
 
+/** A candidate's account of itself, declared in lensguard.yaml. */
+export interface CandidateExplanation {
+  candidate: string
+  measures: string
+  /** The half that matters. A score shown without its blind spot overstates itself. */
+  misses: string
+  higher_is_better: boolean
+}
+
 export interface Project {
   name: string | null
   root: string
