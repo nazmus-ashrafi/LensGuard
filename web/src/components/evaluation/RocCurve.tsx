@@ -42,7 +42,14 @@ export function RocCurve({ roc, candidate }: { roc: Roc; candidate: string }) {
   const hasChosen = chosen.fpr !== null && chosen.tpr !== null
   const hasHeldout = heldout.fpr !== null && heldout.tpr !== null
 
-  const chosenPoint = hasChosen ? [{ fpr: chosen.fpr, tpr: chosen.tpr }] : []
+  // Tag every mark with the kind of point it is, so the tooltip can say plainly whether a
+  // number came from the calibration sweep or the one held-out reading. The two sit on
+  // different data and were being read as if they were the same number.
+  const curvePts = curve.map((p) => ({ ...p, kind: "calibration" as const }))
+
+  const chosenPoint = hasChosen
+    ? [{ fpr: chosen.fpr, tpr: chosen.tpr, threshold: chosen.threshold, kind: "chosen" as const }]
+    : []
 
   // Recharts ErrorBar takes a span, so the asymmetric Wilson bounds become [below, above].
   const heldoutPoint = hasHeldout
@@ -50,6 +57,8 @@ export function RocCurve({ roc, candidate }: { roc: Roc; candidate: string }) {
         {
           fpr: heldout.fpr,
           tpr: heldout.tpr,
+          threshold: chosen.threshold, // held-out is read at the frozen threshold
+          kind: "heldout" as const,
           xErr: [
             (heldout.fpr ?? 0) - (heldout.fpr_low ?? heldout.fpr ?? 0),
             (heldout.fpr_high ?? heldout.fpr ?? 0) - (heldout.fpr ?? 0),
@@ -130,7 +139,7 @@ export function RocCurve({ roc, candidate }: { roc: Roc; candidate: string }) {
 
             {/* The calibration staircase. Every vertex is a reachable threshold. */}
             <Line
-              data={curve}
+              data={curvePts}
               type="stepAfter"
               dataKey="tpr"
               stroke="var(--primary)"
@@ -170,23 +179,52 @@ export function RocCurve({ roc, candidate }: { roc: Roc; candidate: string }) {
               content={({ active, payload }) => {
                 if (!active || !payload?.length) return null
                 const p = payload[0].payload as {
-                  fpr: number
-                  tpr: number
+                  fpr: number | null
+                  tpr: number | null
                   threshold?: number
-                  youden_j?: number
+                  kind?: "calibration" | "chosen" | "heldout"
                 }
+                const tpr = p.tpr ?? 0
+                const fpr = p.fpr ?? 0
+                // J is the height above the diagonal — tpr − fpr — by definition, so it is
+                // read off the point itself and never disagrees with the axes it sits on.
+                const j = tpr - fpr
+                const heldout = p.kind === "heldout"
+                const heading = heldout
+                  ? "Held-out — read once, on unseen data"
+                  : p.kind === "chosen"
+                    ? "Chosen threshold — the one we froze"
+                    : "Calibration sweep — a threshold we could pick"
                 return (
-                  <div className="rounded border border-border bg-background px-2 py-1 text-xs shadow-sm">
-                    <div className="font-mono tabular-nums">
-                      kept {fmt(p.tpr)} · passed {fmt(p.fpr)}
-                    </div>
+                  <div className="space-y-0.5 rounded border border-border bg-background px-2.5 py-1.5 text-xs shadow-sm">
+                    <div className="font-medium text-foreground">{heading}</div>
                     {p.threshold !== undefined && (
                       <div className="text-muted-foreground">
-                        threshold {p.threshold.toFixed(4)} · J{" "}
-                        {(p.youden_j ?? 0) >= 0 ? "+" : ""}
-                        {(p.youden_j ?? 0).toFixed(2)}
+                        threshold{" "}
+                        <span className="font-mono tabular-nums text-foreground">
+                          {p.threshold.toFixed(4)}
+                        </span>
                       </div>
                     )}
+                    <div className="text-muted-foreground">
+                      {/* Labelled by which split it is measured on — this is the distinction
+                          the leaderboard's held-out J and this curve were being conflated across. */}
+                      {heldout ? "held-out J" : "calibration J"}{" "}
+                      <span className="font-mono tabular-nums text-foreground">
+                        {j >= 0 ? "+" : ""}
+                        {j.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="text-muted-foreground">
+                      kept{" "}
+                      <span className="font-mono tabular-nums text-foreground">
+                        {Math.round(tpr * 100)}%
+                      </span>{" "}
+                      · passed{" "}
+                      <span className="font-mono tabular-nums text-foreground">
+                        {Math.round(fpr * 100)}%
+                      </span>
+                    </div>
                   </div>
                 )
               }}
