@@ -18,8 +18,16 @@ import pathlib
 import urllib.request
 from collections import Counter
 
-ROOT = pathlib.Path("data/imagenhub-edit")
-MODELS = ["MagicBrush", "InstructPix2Pix", "UltraEdit"]
+import argparse
+
+_ap = argparse.ArgumentParser(description=__doc__)
+_ap.add_argument("--out", default="data/imagenhub-edit")
+_ap.add_argument("--models", default="MagicBrush,InstructPix2Pix,UltraEdit")
+_ap.add_argument("--limit", type=int, default=0, help="0 = all 179")
+_args = _ap.parse_args()
+
+ROOT = pathlib.Path(_args.out)
+MODELS = [m.strip() for m in _args.models.split(",")]
 MUSEUM = "https://raw.githubusercontent.com/ChromAIca/ChromAIca.github.io/main/Museum/ImagenHub_Text-Guided_IE"
 
 def fetch(url, dest):
@@ -33,7 +41,12 @@ for offset in range(0, 179, 100):
     u = ("https://datasets-server.huggingface.co/rows?dataset=ImagenHub%2FText_Guided_Image_Editing"
          f"&config=default&split=filtered&offset={offset}&length=100")
     rows += [r["row"] for r in json.load(urllib.request.urlopen(u))["rows"]]
+if _args.limit:
+    rows = rows[: _args.limit]
 print(f"{len(rows)} rows from the filtered split", flush=True)
+
+for sub in ("images", "refs"):
+    (ROOT / sub).mkdir(parents=True, exist_ok=True)
 
 out = []
 for i, row in enumerate(rows):
