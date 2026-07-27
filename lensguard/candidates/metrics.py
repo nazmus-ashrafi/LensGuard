@@ -36,7 +36,10 @@ whose entire job is producing comparable numbers.
 from __future__ import annotations
 
 import gc
+import io
 import logging
+import warnings
+from contextlib import contextmanager, redirect_stdout
 
 import numpy as np
 import torch
@@ -50,6 +53,36 @@ _clip: tuple | None = None
 _siglip: tuple | None = None
 _dino: tuple | None = None
 _lpips = None
+
+
+@contextmanager
+def quiet_checkpoint_reports():
+    """Silence transformers' *load-time* metadata reports. Nothing else.
+
+    Two of our three checkpoints print an alarming-looking table every time they load, and
+    both are understood:
+
+    * **DINO** has no pooler, so a MISSING-params report names `pooler.dense.*` as "newly
+      initialized". We read the CLS token precisely because the pooler is random — see
+      `dino_score`. Nothing downstream touches it.
+    * **SigLIP** carries CLIP's `bos_token_id` / `eos_token_id` (49406, 49407) in its config,
+      outside its own 0-31999 vocabulary. Its text path does not use them, and the metric
+      was verified by measurement — the numbers are in `siglip_score`.
+
+    Left visible, these land in the middle of `bake-off`'s narration and tell a user their
+    scores may be garbage, which has been measured to be false. Suppressing something known
+    and documented is not the same as hiding a failure: this is scoped to model *loading*,
+    inference is untouched, and a genuinely new warning still surfaces where the work
+    happens.
+    """
+    from transformers.utils import logging as hf_logging  # noqa: PLC0415
+
+    previous = hf_logging.get_verbosity()
+    hf_logging.set_verbosity_error()
+    try:
+        yield
+    finally:
+        hf_logging.set_verbosity(previous)
 
 
 def _device() -> str:
@@ -75,8 +108,9 @@ def _load_clip():
         from transformers import CLIPModel, CLIPProcessor
 
         log.info("loading CLIP: %s", settings.clip_model)
-        model = CLIPModel.from_pretrained(settings.clip_model).to(_device()).eval()
-        _clip = (model, CLIPProcessor.from_pretrained(settings.clip_model, backend="pil"))
+        with quiet_checkpoint_reports():
+            model = CLIPModel.from_pretrained(settings.clip_model).to(_device()).eval()
+            _clip = (model, CLIPProcessor.from_pretrained(settings.clip_model, backend="pil"))
     return _clip
 
 
@@ -86,7 +120,8 @@ def _load_siglip():
         from transformers import AutoProcessor, SiglipModel
 
         log.info("loading SigLIP: %s", settings.siglip_model)
-        model = SiglipModel.from_pretrained(settings.siglip_model).to(_device()).eval()
+        with quiet_checkpoint_reports():
+            model = SiglipModel.from_pretrained(settings.siglip_model).to(_device()).eval()
         # `backend="pil"` for the same two reasons CLIP pins it: torchvision may be absent,
         # and two preprocessing paths would produce two slightly different scores against
         # one shared threshold.
@@ -130,7 +165,8 @@ def _load_dino():
         from transformers import AutoModel
 
         log.info("loading DINO: %s", settings.dino_model)
-        _dino = AutoModel.from_pretrained(settings.dino_model).to(_device()).eval()
+        with quiet_checkpoint_reports():
+            _dino = AutoModel.from_pretrained(settings.dino_model).to(_device()).eval()
     return _dino
 
 
@@ -140,7 +176,16 @@ def _load_lpips():
         import lpips as lpips_pkg  # noqa: PLC0415 — see module docstring: torchvision
 
         log.info("loading LPIPS: %s", settings.lpips_net)
-        _lpips = lpips_pkg.LPIPS(net=settings.lpips_net).to(_device()).eval()
+        # The lpips package announces itself with bare `print()` calls ("Setting up
+        # [LPIPS] perceptual loss...", "Loading model from: ...") and triggers two
+        # torchvision deprecation warnings from inside its own constructor. None of it is
+        # actionable by our user, and all of it lands mid-narration during `bake-off`.
+        #
+        # Scoped to construction, so anything that fails still fails loudly: an error is an
+        # exception, not a print.
+        with warnings.catch_warnings(), redirect_stdout(io.StringIO()):
+            warnings.simplefilter("ignore", UserWarning)
+            _lpips = lpips_pkg.LPIPS(net=settings.lpips_net).to(_device()).eval()
     return _lpips
 
 
