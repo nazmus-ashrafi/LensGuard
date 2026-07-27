@@ -123,20 +123,43 @@ class TestUnknownCandidates:
     def test_the_builtin_names_are_what_prepare_offers(self):
         assert registry.names() == ["clip", "dino", "siglip", "lpips"]
 
-    def test_every_registered_candidate_can_actually_score(self):
+    def test_every_candidate_claiming_to_be_implemented_can_actually_score(self):
         """🔴 The rule that kept siglip out of the registry until P1.5 landed.
 
         A candidate `prepare` reports as available, and pre-fetches weights for, must not
         then fail at the first image. That is worse than not offering it: the check passed,
         so the user believes the run is safe.
+
+        ⚠️ This iterates **everything `registry.get` can return**, not just `BUILTIN`. The
+        earlier version checked `BUILTIN` alone, which is precisely why the judge hole
+        survived — judges are synthesised on demand from `_JUDGE_PROVIDERS` and never appear
+        in that tuple.
         """
         from lensguard.candidates import metrics  # noqa: PLC0415
 
         pytest.importorskip("torch")
-        for candidate in registry.BUILTIN:
+        gettable = [*registry.BUILTIN]
+        gettable += [registry.get(f"{p}:some-model") for p in registry._JUDGE_PROVIDERS]
+
+        for candidate in gettable:
+            if not candidate.implemented:
+                continue
             assert hasattr(metrics, f"{candidate.name}_score"), (
-                f"{candidate.name} is registered but metrics.py has no scorer for it"
+                f"{candidate.name} claims implemented=True but metrics.py has no scorer "
+                "for it — prepare would accept it and the run would die at image one"
             )
+
+    def test_a_candidate_that_cannot_score_declares_itself_unimplemented(self):
+        """The other half: if there is no scorer, the descriptor must say so.
+
+        Without this, the guard above passes vacuously by everyone declaring False.
+        """
+        for provider in registry._JUDGE_PROVIDERS:
+            judge = registry.get(f"{provider}:some-model")
+            assert judge.implemented is registry.JUDGES_ARE_IMPLEMENTED
+            if not judge.implemented:
+                with pytest.raises(NotImplementedError):
+                    judge.score(object(), prompt="x")
 
 
 class TestPrefetch:

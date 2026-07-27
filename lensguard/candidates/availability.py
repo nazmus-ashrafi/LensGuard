@@ -32,26 +32,27 @@ from lensguard.candidates import registry
 
 @dataclass(frozen=True)
 class Availability:
-    """Whether one named candidate can run, and what is missing if not."""
+    """Whether one named candidate can run here, and what stops it if not.
+
+    Three distinct answers, deliberately not collapsed into one boolean:
+
+    * `known=False` — nothing in this tool provides it. A typo, or a plugin we do not have.
+    * `implemented=False` — we know exactly what it is and cannot run it. Judges, today.
+    * `missing=(...)` — it would run, but a package is not installed. Fixable with pip.
+
+    Reporting the second as the first would be a lie, and reporting it as the third would
+    send someone to `pip install` for something no install provides.
+    """
 
     candidate: str
     known: bool
+    implemented: bool
     extra: str
     missing: tuple[str, ...]
 
     @property
     def usable(self) -> bool:
-        return self.known and not self.missing
-
-
-def _requirements(candidate: str) -> tuple[str, tuple[str, ...]] | None:
-    """What this candidate needs, or None if nothing provides it.
-
-    The registry owns this now. It used to be a table here, which meant a new candidate had
-    to be added in two places and an author outside this file could not declare anything.
-    """
-    known = registry.get(candidate)
-    return None if known is None else (known.extra, known.requires)
+        return self.known and self.implemented and not self.missing
 
 
 def _installed(module: str) -> bool:
@@ -67,13 +68,22 @@ def check(candidates: list[str]) -> list[Availability]:
     """Report every candidate's status, in the order given."""
     results = []
     for candidate in candidates:
-        requirements = _requirements(candidate)
-        if requirements is None:
-            results.append(Availability(candidate, known=False, extra="", missing=()))
+        known = registry.get(candidate)
+        if known is None:
+            results.append(
+                Availability(candidate, known=False, implemented=False, extra="", missing=())
+            )
             continue
-        extra, modules = requirements
-        missing = tuple(m for m in modules if not _installed(m))
-        results.append(Availability(candidate, known=True, extra=extra, missing=missing))
+        missing = tuple(m for m in known.requires if not _installed(m))
+        results.append(
+            Availability(
+                candidate,
+                known=True,
+                implemented=known.implemented,
+                extra=known.extra,
+                missing=missing,
+            )
+        )
     return results
 
 

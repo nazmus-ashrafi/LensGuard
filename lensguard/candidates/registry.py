@@ -65,6 +65,14 @@ class Candidate:
     # here rather than reached for inside the scorer because `prefetch` has to know it
     # without importing anything.
     model_id: str = ""
+    # 🔴 Whether anything can actually score with this. A descriptor may exist for something
+    # we cannot yet run — a judge, today — and the descriptor is worth having: it is how
+    # `prepare` says "I know what ollama:llava is, and I cannot run it" rather than the lie
+    # "unknown candidate".
+    #
+    # Declared rather than inferred, because inferring it means importing `metrics`, and
+    # this module must stay importable with no model framework installed.
+    implemented: bool = True
 
     @property
     def needs_prompt(self) -> bool:
@@ -118,21 +126,15 @@ class Candidate:
         if not self.model_id:
             return
         from transformers import AutoModel, AutoProcessor  # noqa: PLC0415
-        from transformers.utils import logging as hf_logging  # noqa: PLC0415
 
-        # Quieten the *informational* load report only. DINO's checkpoint has no pooler, so
-        # transformers prints a MISSING-params table every time — expected, documented in
-        # metrics.py (we read the CLS token precisely because the pooler is random), and
-        # alarming to someone who is being told their project is being set up. Errors and
-        # the hub's own download progress are untouched: a real 600 MB fetch still narrates
+        from lensguard.candidates.metrics import quiet_checkpoint_reports  # noqa: PLC0415
+
+        # The same suppression the scorers use, and for the same reason — see that helper.
+        # The hub's own download progress is untouched: a real 600 MB fetch still narrates
         # itself, with genuine byte counts rather than a percentage we invented.
-        previous = hf_logging.get_verbosity()
-        hf_logging.set_verbosity_error()
-        try:
+        with quiet_checkpoint_reports():
             AutoModel.from_pretrained(self.model_id)
             AutoProcessor.from_pretrained(self.model_id, backend="pil")
-        finally:
-            hf_logging.set_verbosity(previous)
 
 
 # The built-ins. Deliberately a plain list rather than a decorator-based plugin system:
@@ -205,6 +207,16 @@ _JUDGE_PROVIDERS: dict[str, tuple[str, tuple[str, ...], float]] = {
     "openai": ("openai", ("openai",), 0.15),
 }
 
+# 🔴 No judge has a scorer yet, so every judge descriptor is `implemented=False`.
+#
+# This is the exact shape of a bug that reached `prepare` and survived a day: a judge
+# declares `extra=""` (right — a local judge is an HTTP call), so the availability check
+# passed; it has no `model_id`, so the weight pre-fetch was a *successful no-op*; `prepare`
+# therefore froze the split, and `bake-off` raised NotImplementedError afterwards — inside
+# the protected window, after the user had labelled. Flip this to True in the same commit
+# that adds the scorer, never before.
+JUDGES_ARE_IMPLEMENTED = False
+
 
 def get(name: str) -> Candidate | None:
     """The candidate by name, or None if nothing here provides it."""
@@ -216,6 +228,7 @@ def get(name: str) -> Candidate | None:
     extra, requires, cost = _JUDGE_PROVIDERS[provider]
     return Candidate(
         name=name,
+        implemented=JUDGES_ARE_IMPLEMENTED,
         measures=f"Asks {model} whether a human would accept this image.",
         misses="A judge is another opinion, not ground truth — it is on this leaderboard "
                "to be measured against human labels, not trusted ahead of them.",

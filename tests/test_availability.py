@@ -25,13 +25,39 @@ class TestKnownCandidates:
         assert set(result.missing) <= {"torch", "lpips"}
 
     def test_ollama_needs_no_extra_at_all(self):
+        """The principle this pins: the default local judge installs nothing.
+
+        It used to assert `usable`, which now also means "has a scorer" — and no judge has
+        one yet (`registry.JUDGES_ARE_IMPLEMENTED`). The claim worth keeping is the
+        dependency one: when the scorer lands, an Ollama judge must work on a bare install,
+        because that is what makes local-first structural rather than aspirational.
+        """
         (result,) = availability.check(["ollama:llava"])
         assert result.known
         assert result.extra == ""
-        assert result.usable, (
-            "the default local judge must work on a bare install — that is what makes "
-            "local-first structural rather than aspirational"
+        assert result.missing == (), "nothing to install for a local judge"
+
+    def test_a_judge_is_known_but_not_yet_runnable(self):
+        """🔴 The three-way distinction, and why it is not one boolean.
+
+        A judge passes the extras check (it needs none) and the weight pre-fetch (it has no
+        weights). Collapsing "known" and "runnable" is what let `prepare` freeze a split for
+        a candidate that then raised NotImplementedError *after* the corpus was labelled.
+        """
+        (result,) = availability.check(["ollama:llava"])
+        assert result.known is True, "calling it unknown would be a lie — we know what it is"
+        assert result.implemented is False
+        assert result.usable is False, "and it must not reach a run"
+
+    def test_the_three_reasons_are_distinguishable(self):
+        known, unimplemented, absent = (
+            availability.check(["clip"])[0],
+            availability.check(["ollama:llava"])[0],
+            availability.check(["nonsense"])[0],
         )
+        assert (known.known, known.implemented) == (True, True)
+        assert (unimplemented.known, unimplemented.implemented) == (True, False)
+        assert (absent.known, absent.implemented) == (False, False)
 
     def test_openai_reports_its_own_extra(self):
         (result,) = availability.check(["openai:gpt-4o-mini"])
@@ -65,15 +91,15 @@ class TestTheInstallHint:
 
     def test_extras_are_combined_into_one_command(self):
         results = [
-            availability.Availability("clip", known=True, extra="metrics", missing=("torch",)),
-            availability.Availability("openai:x", known=True, extra="openai", missing=("openai",)),
+            availability.Availability("clip", known=True, implemented=True, extra="metrics", missing=("torch",)),
+            availability.Availability("openai:x", known=True, implemented=True, extra="openai", missing=("openai",)),
         ]
         assert availability.install_hint(results) == 'pip install "lensguard[metrics,openai]"'
 
     def test_a_repeated_extra_is_named_once(self):
         results = [
-            availability.Availability("clip", known=True, extra="metrics", missing=("torch",)),
-            availability.Availability("dino", known=True, extra="metrics", missing=("torch",)),
+            availability.Availability("clip", known=True, implemented=True, extra="metrics", missing=("torch",)),
+            availability.Availability("dino", known=True, implemented=True, extra="metrics", missing=("torch",)),
         ]
         assert availability.install_hint(results) == 'pip install "lensguard[metrics]"'
 
@@ -85,7 +111,7 @@ class TestTheInstallHint:
 
     def test_the_hint_is_quoted_for_shells_that_glob_brackets(self):
         results = [
-            availability.Availability("clip", known=True, extra="metrics", missing=("torch",))
+            availability.Availability("clip", known=True, implemented=True, extra="metrics", missing=("torch",))
         ]
         hint = availability.install_hint(results)
         assert hint is not None and hint.count('"') == 2, (
