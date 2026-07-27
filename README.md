@@ -13,13 +13,20 @@ for human judgement **on your own data**. And it tells you when none of them can
 </div>
 
 ```bash
-pip install lensguard
+pip install lensguard      # ← not yet: see Status
 lensguard demo
 ```
 
-> **Status: pre-release.** Not on PyPI yet, and the commands below don't all exist.
-> Scoring, threshold derivation and the gate are working, tested code; the CLI, the
-> local server and the Studio are being built now. **[See what's done →](#status)**
+> **Status: pre-release, not on PyPI.** The full pipeline —
+> `init → prepare → label → bake-off → studio` — runs end to end today, from source.
+> `lensguard demo` is the one command in that hero block that does **not** exist yet.
+> **[See what's done →](#status)**
+>
+> ```bash
+> git clone https://github.com/nazmus-ashrafi/LensGuard && cd LensGuard
+> uv sync --all-extras && cd web && pnpm install && pnpm build && cd ..
+> uv run lensguard init --example my-project
+> ```
 >
 > Every *result* in this README was measured. Every *feature* is marked with what it
 > currently is.
@@ -67,6 +74,17 @@ this match the prompt"* was the one that couldn't.
 None of that is knowable without human labels to check against. LensGuard exists to
 make collecting them cheap enough that you actually do it.
 
+## What it works on
+
+🔴 **v1 evaluates image-to-image generation.** Every sample is a **pair** — the source
+image and the generation made from it — because that is what lets all four metrics apply
+to every sample: `clip` and `siglip` compare the output to the prompt, `dino` and `lpips`
+compare it to the source. A corpus without source images is refused at `prepare`, before
+you have spent any time labelling.
+
+Text-to-image returns in a later version, and then only with the candidates that can
+actually judge it.
+
 ## How it works
 
 ```
@@ -81,8 +99,8 @@ init ──► prepare ──► label ──► bake-off ──► studio
 `lensguard init --example` writes a working one you edit rather than author.
 
 ```yaml
-images:   ./renders
-metadata: ./metadata.csv
+images:   ./renders          # your generated images
+metadata: ./metadata.csv     # filename, prompt, reference
 
 sample: 150        # 150 ≈ "does this work at all", 250 ≈ "which is better"
 split:  0.7        # calibration / held-out — frozen at prepare time, never recomputed
@@ -92,6 +110,10 @@ candidates:
   - dino
   - siglip
 ```
+
+`prepare` then checks every candidate is installed, **downloads all model weights**, links
+your metadata, and freezes the split — all before you label anything. Nothing downloads
+mid-run afterwards.
 
 **2 · Label ~150 images blind**, in a local browser UI. Accept or reject, plus a
 failure tag. Scores stay hidden until you decide — a verdict made while looking at
@@ -127,12 +149,16 @@ each one the gate would have passed that you rejected.
 ```python
 from lensguard import Gate
 
-gate = Gate.load("lensguard.json")
+gate = Gate.load("lensguard.json")     # knows the candidate, threshold and direction
 
-for image, prompt in new_batch:
-    if gate.check(image, prompt=prompt) == "failed":
+for image, scores in new_batch:        # scores from your own scoring pass
+    if gate.check(scores) == "failed":
         route_to_human_review(image)
 ```
+
+`check()` takes the scores you already compute, so the gate never loads a model of its
+own — and it returns `"not_scored"` rather than `"failed"` when the winning candidate has
+no score for an image. A verdict nobody computed is the one thing it must never produce.
 
 `lensguard.json` is frozen and carries its own provenance — candidate, model snapshot,
 n, split sizes, J, confidence interval, derivation date. `Gate.load()` fails loudly if
@@ -153,8 +179,16 @@ These are the product, not features:
   that score an upper bound, and the report says so unprompted.
 - **It reports J, not accuracy.** Real corpora are lopsided — ours ran 84% rejects —
   and accuracy flatters any gate on an imbalanced set.
-- **Skipped candidates are reported with a reason.** LPIPS needs a source image; if 60%
-  of your set has none, you're told, not silently handed a shorter list.
+- **Images that share a prompt never straddle the split.** A corpus with three renders
+  per prompt would otherwise fit a threshold on prompts it is then validated against, and
+  Youden's J inflates with nothing crashing. Grouping is on by default.
+- **It tells you when its own intervals are too narrow.** Grouping means the effective
+  sample size is the number of *groups*, not images — so the report says so rather than
+  quietly overstating its precision.
+- **Skipped candidates are reported with a reason**, never silently dropped — including a
+  candidate you listed that scored nothing at all.
+- **It refuses to report a finding it did not measure.** A run with no scores does not
+  conclude "no candidate beat chance"; it declines to freeze anything.
 
 **LensGuard is designed to be able to tell you that every candidate failed.** That
 outcome is a successful run.
@@ -171,6 +205,7 @@ providers are opt-in, bring-your-own-key, and always ask before they spend.
 ## Deliberate non-goals
 
 - **No training, no image generation.** v2 ambitions at most.
+- **No text-to-image, in v1.** Every sample needs a source image — see *What it works on*.
 - **No FID.** It scores a *distribution*, not an image, and is unstable below roughly
   two thousand samples. On a 150-image corpus it would be theatre.
 - **No hosted service.** Local, single-user, one process, one port.
@@ -179,42 +214,55 @@ providers are opt-in, bring-your-own-key, and always ask before they spend.
 
 ## Status
 
+**460 tests** — 408 Python (fast suite: no network, no model downloads, no optional
+extras) and 52 frontend.
+
 | Area | State |
 | --- | --- |
-| Threshold derivation (Youden's J, Wilson CIs) | ✅ working — 21 tests |
-| The gate's decision boundaries | ✅ working — 12 tests |
-| CLIP / DINO / LPIPS scoring | ✅ working, ran in production — see note |
-| Studio (React) — Label + Report screens | 🚧 components exist, being ported |
-| SQLite ledger | 🚧 in progress |
-| FastAPI server | ⏳ not started |
-| CLI (`init` `prepare` `label` `bake-off` `studio` `demo`) | ⏳ not started |
-| SigLIP candidate | ⏳ planned for v1 |
-| LLM judges (Ollama, OpenAI) | ⏳ planned for v1 |
+| Threshold derivation (Youden's J, Wilson CIs) | ✅ working |
+| The gate's decision boundaries | ✅ working |
+| Group-aware split assignment | ✅ working |
+| SQLite ledger, with forward-only migrations | ✅ working |
+| `lensguard.yaml` — schema + validation | ✅ working |
+| `prepare` — link, check, pre-fetch weights, freeze | ✅ working |
+| Label screen — blind verdicts, undo, resumable | ✅ working |
+| CLIP / DINO / SigLIP / LPIPS scoring | ✅ working, wired end to end |
+| Bake-off — fit, validate once, freeze `lensguard.json` | ✅ working |
+| FastAPI server + Studio (Report · Label · Dataset · Failures) | ✅ working |
+| `init` `prepare` `label` `bake-off` `studio` `import` | ✅ working |
+| **`lensguard demo`** | ⏳ **not built** — the one command in the hero block that does not exist |
+| LLM judges (Ollama, OpenAI) | ⏳ not built. A config naming one is **refused at `prepare`**, rather than failing after you have labelled |
 | Self-contained `report.html` export | ⏳ planned |
 | PyPI release | ⏳ not published |
 
-**On the scoring tests, precisely:** the fast suite has 37 tests. Metric coverage is 4
-tests pinning DINO's hand-rolled preprocessing bit-for-bit against the reference
-processor — a real guard, since a silent drift there would change every score the tool
-reports while nothing crashed. **The `clip_score` / `dino_score` / `lpips_score`
-functions themselves have no unit tests.** They were exercised in production by the
-app the −0.052 result came from, which is evidence but not coverage. That gap is known
-and closes as the candidate plugin interface lands.
+**On the scoring tests, precisely.** Seven tests cover the metrics directly. Most pin
+DINO's hand-rolled preprocessing bit-for-bit against the reference processor — a real
+guard, since a silent drift there would change every score the tool reports while nothing
+crashed — and two check `dino_score` behaves (an image against itself scores 1.0; against a
+different image, lower).
+
+**`clip_score`, `siglip_score` and `lpips_score` have no equivalent behavioural tests.**
+They are exercised end to end by the scoring pass, and SigLIP carries a measured sanity
+check in its docstring — a matching prompt scores +0.129, an unrelated one −0.066 — but
+that is evidence rather than coverage. The gap is known and named here rather than left for
+you to discover.
 
 ## Development
 
 ```bash
-uv sync                             # Python deps + the venv
+uv sync --all-extras                # Python deps; omit --all-extras for a scoring-free install
 uv run pytest -m "not integration"  # the fast suite: no network, no model downloads
 uv run ruff check .
 
 cd web && pnpm install && pnpm build   # builds into ../lensguard/static/
+cd web && pnpm test                    # the Label screen's logic
 ```
 
 ```text
 lensguard/          the Python package
-├── core/           derivation + the gate — shared by cli/ and server/
-├── candidates/     the plugin layer: anything scoring an image on [0, 1]
+├── project.py      lensguard.yaml — the config you write
+├── core/           derivation, the split, the leaderboard, the gate
+├── candidates/     the plugin layer: anything scoring an image on a real number
 ├── ledger/         local SQLite
 ├── server/         the local FastAPI app
 ├── cli/            the command surface
