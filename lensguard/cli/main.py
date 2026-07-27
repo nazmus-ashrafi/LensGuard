@@ -57,9 +57,12 @@ def _project_name(directory: Path) -> str:
 
 EXAMPLE_CONFIG = """\
 # LensGuard project — edit the two paths, the rest is sensible defaults.
+#
+# LensGuard v1 evaluates image-to-image generation, so every row needs a `reference`:
+# the source image its generation started from. `filename,prompt,reference`.
 
-images:   ./images            # ← your image folder
-metadata: ./metadata.csv      # ← CSV with a `filename` column and a `prompt` column
+images:   ./images            # ← your generated images
+metadata: ./metadata.csv      # ← CSV: filename, prompt, reference
 
 sample: 150        # 150 ≈ "does this work at all", 250 ≈ "which is better"
 split:  0.7        # calibration / held-out. Frozen at prepare time, never recomputed.
@@ -137,6 +140,10 @@ def prepare_project(
         except (prepare.PrepareError, splitter.SplitError) as exc:
             typer.secho(f"✗ {exc}", fg=typer.colors.RED)
             raise typer.Exit(1) from None
+        # Recorded after the corpus is accepted, so a run that failed validation does not
+        # leave the ledger claiming candidates were prepared for a project that has none.
+        _record_prepared(conn, names)
+        conn.commit()
 
     _print_prepare(summary, ledger_path)
 
@@ -156,6 +163,22 @@ def _report_availability(names: list[str]) -> bool:
         typer.secho(
             f"✗ unknown candidate(s): {', '.join(unknown)}.\n"
             "    Known: " + ", ".join(registry.names()) + ", ollama:<model>, openai:<model>",
+            fg=typer.colors.RED,
+        )
+        return False
+
+    # 🔴 A separate message from "unknown", because it is a different fact. We know exactly
+    # what `ollama:llava` is; we cannot run it. Calling that unknown would send someone
+    # hunting for a typo, and letting it through is worse still: a judge passes the extras
+    # check (it needs none) and the weight pre-fetch (it has no weights), so `prepare` would
+    # freeze the split and `bake-off` would fail *after* the corpus was labelled.
+    unimplemented = [r.candidate for r in results if r.known and not r.implemented]
+    if unimplemented:
+        typer.secho(
+            f"✗ not implemented yet: {', '.join(unimplemented)}.\n"
+            "    LLM judges are planned but have no scorer, so a run naming one would fail\n"
+            "    after you had labelled. Remove them from lensguard.yaml for now.\n"
+            f"    Working today: {', '.join(registry.names())}.",
             fg=typer.colors.RED,
         )
         return False
@@ -215,6 +238,15 @@ def _fetch_weights(names: list[str]) -> bool:
         typer.secho(f"    {'':<8} done ({time.monotonic() - start:.1f}s)",
                     fg=typer.colors.GREEN)
     return True
+
+
+def _record_prepared(conn, names: list[str]) -> None:  # noqa: ANN001 - sqlite3.Connection
+    from lensguard.candidates import registry  # noqa: PLC0415 — stdlib-only
+
+    for name in names:
+        candidate = registry.get(name)
+        if candidate is not None:
+            store.record_prepared(conn, name, candidate.model_id)
 
 
 def _print_prepare(summary: dict, ledger_path: Path) -> None:
@@ -305,6 +337,29 @@ def import_corpus(
         typer.echo(f"\n  Next: {nxt}\n")
 
 
+def _prepare_late_additions(conn, names: list[str]) -> bool:  # noqa: ANN001 - sqlite3.Connection
+    """Fetch weights for anything added to the config since `prepare`.
+
+    🔴 The protected window has a back door without this. `prepare` fetches what the config
+    named *at the time*; edit `lensguard.yaml` afterwards to add `siglip`, and the first
+    `bake-off` would download 800 MB part-way through a run — exactly the surprise the gate
+    exists to prevent, arriving after the labelling rather than before it.
+
+    The story allows this beat (16:25, "two candidates added since prepare — preparing them
+    first") because the user chose it seconds ago and it announces itself before any compute
+    starts. What it may never do is happen silently, mid-run.
+    """
+    late = [n for n in names if n not in store.prepared_candidates(conn)]
+    if not late:
+        return True
+
+    if not _report_availability(late):
+        return False
+    _record_prepared(conn, late)
+    conn.commit()
+    return True
+
+
 def _score_corpus(conn, project_root: Path) -> bool:  # noqa: ANN001 - sqlite3.Connection
     """Run every candidate the config declares. Returns False if it could not finish.
 
@@ -324,6 +379,8 @@ def _score_corpus(conn, project_root: Path) -> bool:  # noqa: ANN001 - sqlite3.C
     names = [c.name for c in config.candidate_list]
     if not names:
         return True
+    if not _prepare_late_additions(conn, names):
+        return False
 
     def started(candidate, pending: int) -> None:
         if pending == 0:
@@ -332,9 +389,11 @@ def _score_corpus(conn, project_root: Path) -> bool:  # noqa: ANN001 - sqlite3.C
                 fg=typer.colors.BRIGHT_BLACK,
             )
             return
-        # Named before the work starts, so a long pass is legible while it runs rather
-        # than only in hindsight.
-        typer.echo(f"  {candidate.name:<20} scoring {pending} images ... ", nl=False)
+        # Named before the work starts (so a long pass is legible while it runs, not only
+        # in hindsight) and finished with a newline: loading a checkpoint prints its own
+        # progress bar, and sharing a line with it garbles both. Same shape as the weight
+        # fetch above.
+        typer.echo(f"  {candidate.name:<20} scoring {pending} images")
 
     def finished(result: scoring.CandidateResult) -> None:
         if result.scored == 0 and result.skipped == 0:
@@ -342,7 +401,7 @@ def _score_corpus(conn, project_root: Path) -> bool:  # noqa: ANN001 - sqlite3.C
         # Elapsed, never a percentage: we cannot compute one per image without pretending
         # each costs the same, and a bar that lies is worse than a number that does not.
         minutes, seconds = divmod(int(result.seconds), 60)
-        typer.secho(f"done ({minutes}:{seconds:02d})", fg=typer.colors.GREEN)
+        typer.secho(f"  {'':<20} done ({minutes}:{seconds:02d})", fg=typer.colors.GREEN)
         if result.reason:
             typer.secho(f"  {'':<20} ⚠ {result.reason}", fg=typer.colors.YELLOW)
 

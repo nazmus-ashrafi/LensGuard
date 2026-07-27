@@ -98,6 +98,29 @@ def split_freeze(conn: sqlite3.Connection) -> dict[str, Any] | None:
     return out
 
 
+def record_prepared(conn: sqlite3.Connection, candidate: str, model_id: str) -> None:
+    """Note that this candidate's weights have been fetched.
+
+    Latest write wins: re-preparing after a model id changes should update the record, not
+    keep the stale one.
+    """
+    conn.execute(
+        "INSERT INTO prepared (candidate, model_id, prepared_at) VALUES (?, ?, ?) "
+        "ON CONFLICT(candidate) DO UPDATE SET "
+        "  model_id = excluded.model_id, prepared_at = excluded.prepared_at",
+        (candidate, model_id, _now()),
+    )
+
+
+def prepared_candidates(conn: sqlite3.Connection) -> set[str]:
+    """Candidates `prepare` has already fetched weights for.
+
+    What `bake-off` diffs the config against, so a candidate added to lensguard.yaml after
+    `prepare` is fetched *before* any compute starts rather than part-way through a run.
+    """
+    return {r["candidate"] for r in conn.execute("SELECT candidate FROM prepared")}
+
+
 def _metadata(row: sqlite3.Row) -> dict[str, str]:
     """A sample's provenance blob, or `{}` — an absent column and an empty one read alike."""
     raw = row["metadata"]

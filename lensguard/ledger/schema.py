@@ -159,6 +159,25 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
             """,
         ],
     ),
+    (
+        5,
+        [
+            # What `prepare` actually fetched weights for.
+            #
+            # Without it, `bake-off` cannot tell a candidate that was prepared from one the
+            # user added to lensguard.yaml afterwards — and the second kind downloads
+            # weights mid-run, inside the window `prepare` exists to protect. Recorded
+            # rather than probed because checking the model cache means importing
+            # huggingface_hub, which is on the retired list.
+            """
+            CREATE TABLE prepared (
+                candidate    TEXT PRIMARY KEY,
+                model_id     TEXT NOT NULL,
+                prepared_at  TEXT NOT NULL
+            )
+            """,
+        ],
+    ),
 ]
 
 LATEST_VERSION = MIGRATIONS[-1][0]

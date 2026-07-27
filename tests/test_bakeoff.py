@@ -293,3 +293,48 @@ class TestDirectionComesFromTheRegistryAndTheConfig:
 
     def test_no_config_means_no_overrides_rather_than_an_error(self, tmp_path):
         assert bakeoff.declared_directions(tmp_path) == {}
+
+
+class TestTheConfigCannotDriftPastPrepare:
+    """🔴 The back door in the protected window.
+
+    `prepare` fetches weights for what the config named *at the time*. Add `siglip` to
+    lensguard.yaml afterwards and the first `bake-off` would download 800 MB part-way
+    through a run — the exact surprise the gate exists to prevent, arriving after the
+    labelling instead of before it.
+
+    The story allows the beat (16:25, "two candidates added since prepare — preparing them
+    first") because the user chose it seconds ago and it announces itself before any compute
+    starts. What it may never do is happen silently, mid-run.
+    """
+
+    def test_prepare_records_what_it_fetched(self, tmp_path):
+        with db.open_ledger(tmp_path / "lensguard.db") as conn:
+            store.record_prepared(conn, "clip", "openai/clip-vit-base-patch32")
+            conn.commit()
+            assert store.prepared_candidates(conn) == {"clip"}
+
+    def test_a_candidate_added_later_is_visible_as_unprepared(self, tmp_path):
+        with db.open_ledger(tmp_path / "lensguard.db") as conn:
+            store.record_prepared(conn, "clip", "openai/clip-vit-base-patch32")
+            conn.commit()
+            config_names = ["clip", "siglip"]
+            late = [n for n in config_names if n not in store.prepared_candidates(conn)]
+        assert late == ["siglip"], (
+            "without this diff, bake-off cannot tell a prepared candidate from one the "
+            "user added afterwards, and the second downloads mid-run"
+        )
+
+    def test_re_preparing_updates_rather_than_duplicates(self, tmp_path):
+        with db.open_ledger(tmp_path / "lensguard.db") as conn:
+            store.record_prepared(conn, "clip", "old/model")
+            store.record_prepared(conn, "clip", "new/model")
+            conn.commit()
+            row = conn.execute("SELECT model_id FROM prepared WHERE candidate='clip'").fetchone()
+        assert row["model_id"] == "new/model"
+
+    def test_an_imported_project_has_prepared_nothing(self, tmp_path):
+        # The `import` side door never runs prepare, so there is nothing to diff against —
+        # and nothing to download either, since its scores arrived in the CSV.
+        with db.open_ledger(tmp_path / "lensguard.db") as conn:
+            assert store.prepared_candidates(conn) == set()
