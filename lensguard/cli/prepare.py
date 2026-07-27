@@ -30,6 +30,7 @@ from lensguard.project import Project
 
 IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp"})
 ORPHANS_FILENAME = "orphans.txt"
+REFERENCE_PROBLEMS_FILENAME = "missing-references.txt"
 
 
 class PrepareError(Exception):
@@ -118,9 +119,13 @@ def link(
     """Join images to metadata. Returns the rows and the orphans.
 
     An orphan is an image with no metadata row. It is **kept**, not dropped: an image
-    without a prompt is still judgeable by a reference-only candidate like DINO, and
-    deciding for the user that it is worthless would be a silent narrowing of their corpus.
-    What matters is that the consequence is stated per candidate.
+    without a *prompt* is still judgeable by the image-to-image candidates, and deciding for
+    the user that it is worthless would be a silent narrowing of their corpus. What matters
+    is that the consequence is stated per candidate.
+
+    An image with no *reference* is a different matter — see `check_references`. Under the
+    img2img lock nothing can score it at all, so keeping it would mean asking a human to
+    spend a verdict on a sample no candidate will ever be compared against.
     """
     rows: list[Row] = []
     orphans: list[str] = []
@@ -145,6 +150,33 @@ def link(
             )
         )
     return rows, orphans
+
+
+def check_references(rows: list[Row], *, project_root: Path) -> list[str]:
+    """Every sample must carry a reference image, and it must be on disk.
+
+    🔴 **v1 is img2img only** (`00-the-story.md` draft 5). A sample is a *pair* — the source
+    image and the generation made from it — and without the source no candidate can score
+    it: `dino` and `lpips` compare against it directly, and a corpus where they cannot run
+    leaves only the text metrics, which is not the product.
+
+    Checked here, before the freeze, for the same reason weights are fetched here: a
+    reference that turns out to be missing at `bake-off` is a failure *after* the labelling,
+    and the labelling is the part that cannot be redone.
+
+    Returns the offending sample ids. The caller decides how loudly to fail.
+    """
+    problems = []
+    for row in rows:
+        if not row.reference:
+            problems.append(f"{row.sample_id}: no reference image")
+            continue
+        path = (project_root / row.reference).resolve()
+        if not path.is_relative_to(project_root.resolve()):
+            problems.append(f"{row.sample_id}: reference {row.reference} is outside the project")
+        elif not path.exists():
+            problems.append(f"{row.sample_id}: reference {row.reference} is not on disk")
+    return problems
 
 
 def _default_group_key(row: Row) -> str | None:
@@ -172,6 +204,12 @@ def prepare(
     exist, and "just re-run with a different seed" is the exact move the frozen split
     exists to prevent.
     """
+    # Resolved once, here, rather than trusted from the caller. The CLI's default is
+    # `Path(".")` — `cd myproject && lensguard prepare` is the most natural invocation there
+    # is — and `scan_images` returns absolute paths, so an unresolved root made
+    # `relative_to` raise a bare ValueError traceback on the commonest command in the tool.
+    project_root = project_root.resolve()
+
     if conn.execute("SELECT 1 FROM samples LIMIT 1").fetchone() is not None:
         raise PrepareError(
             "this project already has a frozen split. Preparing again would reshape it, "
@@ -205,6 +243,27 @@ def prepare(
         raise PrepareError(
             f"two images share the filename {clash!r} in different subfolders, so they "
             "cannot both be identified by it. Rename one."
+        )
+
+    # 🔴 The img2img lock, enforced before anything is frozen.
+    missing_refs = check_references(rows, project_root=project_root)
+    if missing_refs:
+        listing = project_root / REFERENCE_PROBLEMS_FILENAME
+        listing.write_text("\n".join(missing_refs) + "\n", encoding="utf-8")
+        # The first few inline: "12 samples have no usable reference" does not say whether
+        # the column is absent, a file is missing, or a path escapes the project — three
+        # different fixes. The file has them all; the message shows enough to act on.
+        examples = "\n".join(f"      {p}" for p in missing_refs[:3])
+        more = f"\n      … and {len(missing_refs) - 3} more" if len(missing_refs) > 3 else ""
+        raise PrepareError(
+            f"{len(missing_refs)} of {len(rows)} samples have no usable reference image.\n"
+            f"{examples}{more}\n"
+            "    LensGuard v1 evaluates image-to-image generation: every sample is a source\n"
+            "    image plus the generation made from it, and without the source neither\n"
+            "    `dino` nor `lpips` can score it.\n"
+            "    Add a `reference` column to your metadata, or remove those images.\n"
+            f"    Full list → {listing}\n"
+            "    Nothing has been frozen."
         )
 
     keys = [

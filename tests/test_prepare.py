@@ -9,6 +9,7 @@ for grouping.
 from __future__ import annotations
 
 import csv
+from pathlib import Path
 
 import pytest
 
@@ -23,21 +24,27 @@ def conn(tmp_path):
         yield c
 
 
-def build(tmp_path, images: dict[str, str | None]):
+def build(tmp_path, images: dict[str, str | None], *, references: bool = True):
     """A project folder: `{filename: prompt or None}`. None means no metadata row.
 
     Written with `csv.writer` rather than string joins, because real prompts contain
     commas and a helper that quietly produced malformed CSV would test the wrong thing.
+
+    `references=True` gives every sample a source image, which is what the img2img lock
+    requires of a valid corpus. Pass False to build the corpus the lock exists to refuse.
     """
     (tmp_path / "images").mkdir(exist_ok=True)
+    (tmp_path / "refs").mkdir(exist_ok=True)
     for name in images:
         (tmp_path / "images" / name).write_bytes(b"\x89PNG\r\n\x1a\n")
+        (tmp_path / "refs" / name).write_bytes(b"\x89PNG\r\n\x1a\n")
+    columns = ["filename", "prompt"] + (["reference"] if references else [])
     with (tmp_path / "metadata.csv").open("w", newline="", encoding="utf-8") as fh:
         writer = csv.writer(fh)
-        writer.writerow(["filename", "prompt"])
+        writer.writerow(columns)
         for name, prompt in images.items():
             if prompt is not None:
-                writer.writerow([name, prompt])
+                writer.writerow([name, prompt] + ([f"refs/{name}"] if references else []))
     return tmp_path
 
 
@@ -129,9 +136,11 @@ class TestGroupingIsOnByDefault:
         (tmp_path / "images").mkdir()
         for i in range(8):
             (tmp_path / "images" / f"s{i}.png").write_bytes(b"\x89PNG\r\n\x1a\n")
-        rows = ["filename,prompt,subject"]
+        (tmp_path / "refs").mkdir(exist_ok=True)
+        rows = ["filename,prompt,reference,subject"]
         for i in range(8):
-            rows.append(f"s{i}.png,prompt {i},duck{i % 2}")
+            (tmp_path / "refs" / f"s{i}.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+            rows.append(f"s{i}.png,prompt {i},refs/s{i}.png,duck{i % 2}")
         (tmp_path / "metadata.csv").write_text("\n".join(rows) + "\n")
 
         summary = prepare.prepare(
@@ -148,31 +157,95 @@ class TestGroupingIsOnByDefault:
             prepare.prepare(conn, config(), project_root=tmp_path)
 
 
+def blank_prompt(tmp_path, names: list[str], blank: set[str]):
+    """A corpus where some rows have a reference but an empty prompt.
+
+    Under the img2img lock this is what "partial coverage" now looks like: the image-to-
+    image candidates can still score these, the text ones cannot.
+    """
+    build(tmp_path, dict.fromkeys(names, "a prompt"))
+    with (tmp_path / "metadata.csv").open("w", newline="", encoding="utf-8") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["filename", "prompt", "reference"])
+        for name in names:
+            writer.writerow([name, "" if name in blank else "a prompt", f"refs/{name}"])
+    return tmp_path
+
+
 class TestOrphans:
-    def test_an_image_with_no_metadata_is_kept_and_reported(self, tmp_path, conn):
-        """Kept, not dropped: an image with no prompt is still judgeable by DINO.
+    def test_a_row_with_no_prompt_is_kept_and_reported(self, tmp_path, conn):
+        """Kept, not dropped: it is still judgeable by the image-to-image candidates.
 
         Silently narrowing someone's corpus is a decision made on their behalf; the right
         move is to state the per-candidate consequence and let them decide.
         """
-        build(tmp_path, {"a.png": "a duck", "b.png": None, "c.png": "a goose"})
+        blank_prompt(tmp_path, ["a.png", "b.png", "c.png"], blank={"b.png"})
         summary = prepare.prepare(conn, config(), project_root=tmp_path)
-        assert summary["orphans"] == ["b.png"]
-        assert summary["matched"] == 2
-        assert summary["sampled"] == 3, "the orphan is still in the corpus"
+        assert summary["sampled"] == 3, "a promptless sample is still in the corpus"
+        rows = {s["sample_id"]: s for s in store.all_samples(conn)}
+        assert rows["b"]["prompt"] is None
+        assert rows["b"]["reference"] == "refs/b.png"
 
-    def test_the_orphan_list_is_written_to_a_file(self, tmp_path, conn):
-        build(tmp_path, {"a.png": "a duck", **{f"o{i}.png": None for i in range(5)}})
-        summary = prepare.prepare(conn, config(), project_root=tmp_path)
-        assert summary["orphan_file"].read_text().splitlines() == [
-            "o0.png", "o1.png", "o2.png", "o3.png", "o4.png"
-        ]
+    def test_an_image_with_no_metadata_row_at_all_is_refused(self, tmp_path, conn):
+        """Under the lock it has no reference, so nothing could ever score it."""
+        build(tmp_path, {"a.png": "a duck", "b.png": None, "c.png": "a goose"})
+        with pytest.raises(prepare.PrepareError, match="no usable reference"):
+            prepare.prepare(conn, config(), project_root=tmp_path)
 
     def test_no_orphan_file_is_written_when_there_are_none(self, tmp_path, conn):
         duck_corpus(tmp_path, prompts=4)
         summary = prepare.prepare(conn, config(), project_root=tmp_path)
         assert summary["orphan_file"] is None
         assert not (tmp_path / prepare.ORPHANS_FILENAME).exists()
+
+
+class TestTheImg2ImgLock:
+    """🔴 v1 evaluates image-to-image generation: every sample is a pair.
+
+    Without a source image neither `dino` nor `lpips` can score a sample, leaving only the
+    text metrics — which is not the product. Enforced at `prepare`, before the freeze,
+    because a reference discovered missing at `bake-off` fails *after* the labelling, and
+    the labelling is the part that cannot be redone.
+    """
+
+    def test_a_corpus_with_no_references_is_refused(self, tmp_path, conn):
+        build(tmp_path, {f"s{i}.png": f"prompt {i}" for i in range(6)}, references=False)
+        with pytest.raises(prepare.PrepareError, match="image-to-image"):
+            prepare.prepare(conn, config(), project_root=tmp_path)
+
+    def test_nothing_is_frozen_when_it_refuses(self, tmp_path, conn):
+        build(tmp_path, {f"s{i}.png": f"prompt {i}" for i in range(6)}, references=False)
+        with pytest.raises(prepare.PrepareError):
+            prepare.prepare(conn, config(), project_root=tmp_path)
+        assert store.all_samples(conn) == []
+        assert store.split_freeze(conn) is None
+
+    def test_a_reference_that_is_not_on_disk_is_caught_before_the_freeze(self, tmp_path, conn):
+        duck_corpus(tmp_path, prompts=4)
+        (tmp_path / "refs" / "p00_0.png").unlink()
+        with pytest.raises(prepare.PrepareError, match="not on disk"):
+            prepare.prepare(conn, config(), project_root=tmp_path)
+
+    def test_a_reference_outside_the_project_is_refused(self, tmp_path, conn):
+        build(tmp_path, {"a.png": "a duck"})
+        (tmp_path / "metadata.csv").write_text(
+            "filename,prompt,reference\na.png,a duck,../../etc/passwd\n"
+        )
+        with pytest.raises(prepare.PrepareError, match="outside the project"):
+            prepare.prepare(conn, config(), project_root=tmp_path)
+
+    def test_the_offending_samples_are_written_to_a_file(self, tmp_path, conn):
+        build(tmp_path, {f"s{i}.png": f"prompt {i}" for i in range(3)}, references=False)
+        with pytest.raises(prepare.PrepareError):
+            prepare.prepare(conn, config(), project_root=tmp_path)
+        listing = (tmp_path / prepare.REFERENCE_PROBLEMS_FILENAME).read_text()
+        assert listing.count("no reference image") == 3
+
+    def test_a_valid_img2img_corpus_stores_the_reference(self, tmp_path, conn):
+        duck_corpus(tmp_path, prompts=4)
+        prepare.prepare(conn, config(), project_root=tmp_path)
+        sample = store.all_samples(conn)[0]
+        assert sample["reference"].startswith("refs/")
 
 
 class TestSampling:
@@ -252,13 +325,11 @@ class TestInputsAreValidatedBeforeAnythingIsFrozen:
 
 class TestMetadataTravels:
     def test_the_prompt_and_extra_columns_reach_the_ledger(self, tmp_path, conn):
-        (tmp_path / "images").mkdir()
-        (tmp_path / "images" / "a.png").write_bytes(b"\x89PNG\r\n\x1a\n")
-        (tmp_path / "images" / "b.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        build(tmp_path, {"a.png": "a duck", "b.png": "a goose"})
         (tmp_path / "metadata.csv").write_text(
-            "filename,prompt,model_version,seed\n"
-            "a.png,a duck,sd15-lora-v3,42\n"
-            "b.png,a goose,sd15-lora-v3,43\n"
+            "filename,prompt,reference,model_version,seed\n"
+            "a.png,a duck,refs/a.png,sd15-lora-v3,42\n"
+            "b.png,a goose,refs/b.png,sd15-lora-v3,43\n"
         )
         prepare.prepare(conn, config(), project_root=tmp_path)
         sample = next(s for s in store.all_samples(conn) if s["sample_id"] == "a")
@@ -269,3 +340,26 @@ class TestMetadataTravels:
         duck_corpus(tmp_path, prompts=4)
         prepare.prepare(conn, config(), project_root=tmp_path)
         assert store.all_samples(conn)[0]["image"].startswith("images/")
+
+
+class TestItWorksFromInsideTheProject:
+    """`cd myproject && lensguard prepare` — the CLI's default is `Path(".")`.
+
+    Every earlier test passed an absolute `tmp_path`, so a relative root went unexercised
+    and the commonest invocation in the tool raised a bare ValueError traceback out of
+    `Path.relative_to`.
+    """
+
+    def test_a_relative_project_root_works(self, tmp_path, conn, monkeypatch):
+        duck_corpus(tmp_path, prompts=4)
+        monkeypatch.chdir(tmp_path)
+        summary = prepare.prepare(conn, config(), project_root=Path("."))
+        assert summary["sampled"] == 12
+
+    def test_paths_are_stored_relative_to_the_resolved_root(self, tmp_path, conn, monkeypatch):
+        duck_corpus(tmp_path, prompts=4)
+        monkeypatch.chdir(tmp_path)
+        prepare.prepare(conn, config(), project_root=Path("."))
+        sample = store.all_samples(conn)[0]
+        assert sample["image"].startswith("images/"), "an absolute path would leak the machine"
+        assert sample["reference"].startswith("refs/")
