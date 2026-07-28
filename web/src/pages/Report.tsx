@@ -393,7 +393,7 @@ export function Report() {
                 side by side to save vertical space; they stack on narrow screens. */}
             {e.roc ? (
               <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
-                <RocCurve roc={e.roc} candidate={e.candidate} />
+                <RocCurve roc={e.roc} candidate={e.candidate} heldoutPerf={e.heldout} />
                 <ConfusionMatrix samples={r.samples} candidate={e.candidate} />
               </div>
             ) : (

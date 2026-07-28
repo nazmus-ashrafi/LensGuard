@@ -1,3 +1,4 @@
+import { useState } from "react"
 import {
   CartesianGrid,
   ComposedChart,
@@ -10,7 +11,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts"
-import type { Roc } from "@/lib/api"
+import type { Performance, Roc } from "@/lib/api"
 
 /**
  * The trade-off curve, and where the fitted threshold actually landed on unseen data.
@@ -35,8 +36,18 @@ import type { Roc } from "@/lib/api"
  */
 
 const fmt = (v: number) => v.toFixed(2)
+const jfmt = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}`
 
-export function RocCurve({ roc, candidate }: { roc: Roc; candidate: string }) {
+export function RocCurve({
+  roc,
+  candidate,
+  heldoutPerf,
+}: {
+  roc: Roc
+  candidate: string
+  /** The held-out Performance, so the diamond's tooltip can show the counts and CI behind J. */
+  heldoutPerf?: Performance
+}) {
   const { curve, chosen, heldout } = roc
 
   const hasChosen = chosen.fpr !== null && chosen.tpr !== null
@@ -74,6 +85,21 @@ export function RocCurve({ roc, candidate }: { roc: Roc; candidate: string }) {
   // Below the diagonal means the gate is worse than a coin flip on unseen data — worth
   // colouring, because it is the finding rather than a detail.
   const collapsed = hasHeldout && (heldout.tpr as number) < (heldout.fpr as number)
+
+  // The held-out point's full breakdown is opened by a click, not a hover: in a
+  // ComposedChart the calibration Line owns the shared cursor, so the diamond's own tooltip
+  // never wins. Counts are exact — sensitivity IS kept/accepts — not a re-estimate.
+  const [showHeld, setShowHeld] = useState(false)
+  const held =
+    hasHeldout && heldoutPerf
+      ? {
+          sens: heldoutPerf.sensitivity ?? 0,
+          spec: heldoutPerf.specificity ?? 0,
+          kept: Math.round((heldoutPerf.sensitivity ?? 0) * heldoutPerf.accepts),
+          caught: Math.round((heldoutPerf.specificity ?? 0) * heldoutPerf.rejects),
+          j: heldoutPerf.youden_j ?? 0,
+        }
+      : null
 
   return (
     <div className="space-y-2">
@@ -163,6 +189,8 @@ export function RocCurve({ roc, candidate }: { roc: Roc; candidate: string }) {
               shape="diamond"
               legendType="none"
               isAnimationActive={false}
+              cursor="pointer"
+              onClick={() => setShowHeld((v) => !v)}
             >
               <ErrorBar dataKey="yErr" width={4} strokeWidth={1.5} stroke="currentColor" />
               <ErrorBar
@@ -184,15 +212,70 @@ export function RocCurve({ roc, candidate }: { roc: Roc; candidate: string }) {
                   threshold?: number
                   kind?: "calibration" | "chosen" | "heldout"
                 }
+                const s = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}`
+
+                // The held-out diamond gets its full arithmetic: the counts behind each rate,
+                // how J is built from them, and the Wilson interval — the same numbers the
+                // leaderboard row carries, so a reader can check one against the other.
+                if (p.kind === "heldout" && heldoutPerf) {
+                  const sens = heldoutPerf.sensitivity ?? 0
+                  const spec = heldoutPerf.specificity ?? 0
+                  // Exact, not a re-estimate: sensitivity IS kept/accepts, so this recovers the count.
+                  const kept = Math.round(sens * heldoutPerf.accepts)
+                  const caught = Math.round(spec * heldoutPerf.rejects)
+                  const j = heldoutPerf.youden_j ?? sens + spec - 1
+                  return (
+                    <div className="space-y-1 rounded border border-border bg-background px-2.5 py-1.5 text-xs shadow-sm">
+                      <div className="font-medium text-foreground">
+                        Held-out — read once, on unseen data
+                      </div>
+                      {p.threshold !== undefined && (
+                        <div className="text-muted-foreground">
+                          threshold{" "}
+                          <span className="font-mono tabular-nums text-foreground">
+                            {p.threshold.toFixed(4)}
+                          </span>
+                        </div>
+                      )}
+                      <div className="text-muted-foreground">
+                        sensitivity{" "}
+                        <span className="font-mono tabular-nums text-foreground">
+                          {kept}/{heldoutPerf.accepts} = {sens.toFixed(2)}
+                        </span>{" "}
+                        <span className="text-[10px]">of accepts, kept</span>
+                      </div>
+                      <div className="text-muted-foreground">
+                        specificity{" "}
+                        <span className="font-mono tabular-nums text-foreground">
+                          {caught}/{heldoutPerf.rejects} = {spec.toFixed(2)}
+                        </span>{" "}
+                        <span className="text-[10px]">of rejects, caught</span>
+                      </div>
+                      {/* The formula in words, not the rounded decimals plugged in: at 2 dp
+                          0.85 + 0.44 − 1 reads as 0.29 while the true J rounds to +0.30, so a
+                          literal equation would look like broken arithmetic. */}
+                      <div className="border-t border-border pt-1 text-muted-foreground">
+                        J = sensitivity + specificity − 1 ={" "}
+                        <span className="font-mono tabular-nums text-foreground">{s(j)}</span>
+                      </div>
+                      {heldoutPerf.j_low !== null && heldoutPerf.j_high !== null && (
+                        <div className="text-muted-foreground">
+                          95% CI (Wilson){" "}
+                          <span className="font-mono tabular-nums text-foreground">
+                            {s(heldoutPerf.j_low)} – {s(heldoutPerf.j_high)}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )
+                }
+
+                // The calibration sweep and the chosen point: threshold, calibration J, rates.
                 const tpr = p.tpr ?? 0
                 const fpr = p.fpr ?? 0
-                // J is the height above the diagonal — tpr − fpr — by definition, so it is
-                // read off the point itself and never disagrees with the axes it sits on.
                 const j = tpr - fpr
-                const heldout = p.kind === "heldout"
-                const heading = heldout
-                  ? "Held-out — read once, on unseen data"
-                  : p.kind === "chosen"
+                const heading =
+                  p.kind === "chosen"
                     ? "Chosen threshold — the one we froze"
                     : "Calibration sweep — a threshold we could pick"
                 return (
@@ -207,9 +290,7 @@ export function RocCurve({ roc, candidate }: { roc: Roc; candidate: string }) {
                       </div>
                     )}
                     <div className="text-muted-foreground">
-                      {/* Labelled by which split it is measured on — this is the distinction
-                          the leaderboard's held-out J and this curve were being conflated across. */}
-                      {heldout ? "held-out J" : "calibration J"}{" "}
+                      calibration J{" "}
                       <span className="font-mono tabular-nums text-foreground">
                         {j >= 0 ? "+" : ""}
                         {j.toFixed(2)}
@@ -241,15 +322,66 @@ export function RocCurve({ roc, candidate }: { roc: Roc; candidate: string }) {
         <span className="flex items-center gap-1.5">
           <span className="text-primary">★</span> the one we chose
         </span>
-        <span className="flex items-center gap-1.5">
-          <span className={collapsed ? "text-destructive" : "text-primary"}>◆</span>
-          held-out, read once
-        </span>
+        {held ? (
+          <button
+            type="button"
+            onClick={() => setShowHeld((v) => !v)}
+            className="flex items-center gap-1.5 rounded underline decoration-dotted underline-offset-2 hover:text-foreground"
+          >
+            <span className={collapsed ? "text-destructive" : "text-primary"}>◆</span>
+            held-out, read once — {showHeld ? "hide numbers" : "show numbers"}
+          </button>
+        ) : (
+          <span className="flex items-center gap-1.5">
+            <span className={collapsed ? "text-destructive" : "text-primary"}>◆</span>
+            held-out, read once
+          </span>
+        )}
         <span className="flex items-center gap-1.5">
           <span className="inline-block h-px w-4 border-t border-dashed border-muted-foreground/60" />
           chance
         </span>
       </div>
+
+      {/* Clicking the diamond (or the legend) opens its full arithmetic here — the same
+          numbers the leaderboard row carries, with the counts behind each rate. */}
+      {showHeld && held && heldoutPerf && (
+        <div className="space-y-1 rounded-md border border-border bg-muted/30 p-3 text-xs">
+          <div className="font-medium text-foreground">Held-out — read once, on unseen data</div>
+          <div className="text-muted-foreground">
+            threshold{" "}
+            <span className="font-mono tabular-nums text-foreground">
+              {chosen.threshold.toFixed(4)}
+            </span>
+          </div>
+          <div className="text-muted-foreground">
+            sensitivity{" "}
+            <span className="font-mono tabular-nums text-foreground">
+              {held.kept}/{heldoutPerf.accepts} = {held.sens.toFixed(2)}
+            </span>{" "}
+            — of the images a human accepted, how many the gate kept
+          </div>
+          <div className="text-muted-foreground">
+            specificity{" "}
+            <span className="font-mono tabular-nums text-foreground">
+              {held.caught}/{heldoutPerf.rejects} = {held.spec.toFixed(2)}
+            </span>{" "}
+            — of the images a human rejected, how many the gate caught
+          </div>
+          <div className="border-t border-border pt-1 text-muted-foreground">
+            J = sensitivity + specificity − 1 ={" "}
+            <span className="font-mono tabular-nums text-foreground">{jfmt(held.j)}</span>
+          </div>
+          {heldoutPerf.j_low !== null && heldoutPerf.j_high !== null && (
+            <div className="text-muted-foreground">
+              95% CI (Wilson){" "}
+              <span className="font-mono tabular-nums text-foreground">
+                {jfmt(heldoutPerf.j_low)} – {jfmt(heldoutPerf.j_high)}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
 
       <p className="max-w-prose text-xs text-muted-foreground">
         Youden's J is the height above the chance line, marked in amber at the chosen
