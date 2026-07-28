@@ -48,6 +48,9 @@ export function Failures() {
       byTag.set(s.failure_tag, [...(byTag.get(s.failure_tag) ?? []), s])
     }
   }
+  // Rejects a human turned down without recording a reason. They belong in the pool too —
+  // and any note they carry is dropped by the summary — so they get a residual group below.
+  const untagged = (samples.data ?? []).filter((s) => s.verdict === "REJECT" && !s.failure_tag)
 
   if (f.rejected === 0) {
     return (
@@ -61,33 +64,15 @@ export function Failures() {
     )
   }
 
-  // Rejections exist, but none carry a failure tag (no tag groups came back). The pool
-  // groups rejections by the reason a human gave; without a reason there is nothing to
-  // group. Say so plainly rather than render a header that promises a breakdown and then
-  // shows only an "untagged" count — which reads as broken. We state what is observable
-  // (no tags), not why (whether the corpus is rating-based is not known here yet).
-  if (f.tags.length === 0) {
-    return (
-      <section className="space-y-3">
-        <h2 className="text-lg font-semibold">Failure pool</h2>
-        <p className="max-w-prose text-sm text-muted-foreground">
-          {f.rejected} of {f.labelled} labelled images were rejected, but none carry a
-          failure tag — so this corpus has no failure pattern to show. The pool groups
-          rejections by the reason a human recorded alongside them; these were labelled with
-          a verdict but no reason.
-        </p>
-      </section>
-    )
-  }
-
   return (
     <section className="space-y-6">
       <header className="space-y-2">
         <h2 className="text-lg font-semibold">Failure pool</h2>
         <p className="max-w-prose text-sm text-muted-foreground">
-          {f.rejected} of {f.labelled} labelled images were rejected by a human. Grouped by
-          what went wrong, the pattern is a brief for the dataset rather than a verdict on
-          any one image.
+          {f.rejected} of {f.labelled} labelled images were rejected by a human.{" "}
+          {f.tags.length > 0
+            ? "Grouped by what went wrong, the pattern is a brief for the dataset rather than a verdict on any one image."
+            : "None carry a failure tag, so there is no pattern to group — the rejects are shown below."}
         </p>
       </header>
 
@@ -121,16 +106,10 @@ export function Failures() {
         ))}
       </div>
 
-      {f.untagged > 0 && (
-        <p className="text-xs text-muted-foreground">
-          {f.untagged} rejection{f.untagged === 1 ? " carries" : "s carry"} no tag, so{" "}
-          {f.untagged === 1 ? "it is" : "they are"} counted in the total but not in any
-          group above.
-        </p>
-      )}
+      {untagged.length > 0 && <UntaggedGroup samples={untagged} total={f.rejected} />}
 
       <p className="text-xs text-muted-foreground">
-        Comments are added on the Dataset screen and appear here beside the tag they belong
+        Comments are added on the Dataset screen and appear here beside the reject they belong
         to. Every row is a human decision — no metric contributed to this page — which is
         the point: it is the ground truth the candidates are being measured against.
       </p>
@@ -221,6 +200,76 @@ function TagCard({
                 </li>
               )
             })}
+          </ul>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * The rejects that carry no failure tag — shown so the pool is complete rather than empty,
+ * and, more importantly, so a note written on one is not silently dropped. Styled as a
+ * residual (dashed, muted, no share bar): absence of a reason is not a failure *mode*, so it
+ * never earns the headline or a "% of rejections" reading.
+ */
+function UntaggedGroup({ samples, total }: { samples: CorpusSample[]; total: number }) {
+  const withNotes = samples.filter((s) => s.note)
+  return (
+    <div className="space-y-3 rounded-md border border-dashed border-border bg-muted/20 p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-semibold text-muted-foreground">No tag</h3>
+          <div className="text-[11px] text-muted-foreground">
+            rejected without a reason recorded
+          </div>
+        </div>
+        <div className="text-right">
+          <div className="font-mono text-lg font-semibold tabular-nums text-muted-foreground">
+            {samples.length}
+          </div>
+          <div className="text-xs text-muted-foreground">
+            of {total} rejection{total === 1 ? "" : "s"}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        {samples.slice(0, 24).map((s) => (
+          <Thumb
+            key={s.sample_id}
+            sampleId={s.sample_id}
+            alt={s.prompt ?? s.sample_id}
+            side="right"
+            details={corpusSampleDetails(s)}
+          />
+        ))}
+        {samples.length > 24 && (
+          <span className="self-center text-xs text-muted-foreground">
+            +{samples.length - 24} more
+          </span>
+        )}
+      </div>
+
+      {withNotes.length > 0 && (
+        <div className="space-y-2 border-t border-border pt-3">
+          <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            What the labeller wrote
+          </h4>
+          <ul className="space-y-2">
+            {withNotes.map((s) => (
+              <li key={s.sample_id} className="flex items-start gap-2">
+                <Thumb
+                  sampleId={s.sample_id}
+                  alt={s.note ?? s.sample_id}
+                  side="right"
+                  details={corpusSampleDetails(s)}
+                />
+                <p className="flex-1 border-l-2 border-border pl-2 text-xs italic leading-relaxed text-foreground/80">
+                  “{s.note}”
+                </p>
+              </li>
+            ))}
           </ul>
         </div>
       )}
