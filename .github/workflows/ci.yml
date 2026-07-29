@@ -1,0 +1,94 @@
+name: CI
+
+# Runs on every push to main and every pull request. The OpenTimestamps bot commits its
+# proofs with "[skip ci]" in the message, so its stamp commits never trigger this.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same ref cancels an in-flight run — no point finishing a stale one.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Python · ruff + fast tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12" # the floor declared in requires-python
+          enable-cache: true
+      # Base + dev only — NO extras. The fast suite must stay green with no torch and no
+      # model download, which is exactly what CI proves here (AGENTS.md § Tests).
+      - run: uv sync --frozen
+      - name: Lint
+        run: uv run ruff check .
+      - name: Fast tests (no network, no extras)
+        run: uv run pytest -m "not integration"
+
+  web:
+    name: Web · lint, test, build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11 # matches the dev pnpm; lockfileVersion 9.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm build # tsc -b && vite build
+
+  wheel:
+    name: Wheel · two-stage build, bundle inside
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      # Stage 1 — the React bundle → lensguard/static/. `pip install` must never need Node,
+      # so this happens at build time and ships as package data.
+      - name: Build the Studio bundle
+        working-directory: web
+        run: pnpm install --frozen-lockfile && pnpm build
+      # Stage 2 — the wheel, which carries that bundle via the hatch `artifacts` glob.
+      - name: Build the wheel
+        run: uv build --wheel
+      - name: Assert the Studio shipped inside the wheel
+        run: |
+          python - <<'PY'
+          import glob, zipfile
+          whl = glob.glob("dist/*.whl")[0]
+          names = zipfile.ZipFile(whl).namelist()
+          assert "lensguard/static/index.html" in names, f"Studio bundle missing from {whl}!"
+          n = sum(x.startswith("lensguard/static/") for x in names)
+          print(f"OK — {whl} ships the Studio ({n} files)")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel
+          path: dist/*.whl

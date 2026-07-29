@@ -70,7 +70,8 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["lensguard"]
 # The React bundle is package data, built by `vite build` into lensguard/static/ before
-# the wheel is cut. Users must never need Node — see P7.1 for the two-stage build.
+# the wheel is cut (the two-stage build). It is gitignored, so this glob force-includes it.
+# Users must never need Node — .github/workflows/ci.yml runs and verifies both stages.
 artifacts = ["lensguard/static/**"]
 
 [tool.uv]
