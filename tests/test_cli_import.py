@@ -1,0 +1,50 @@
+"""The `import` command's ledger-file lifecycle.
+
+`db.open_ledger` creates and migrates the ledger file the moment the command opens it —
+before the importer has read a line of the CSV. If a rejected CSV leaves that empty ledger
+behind, the command's own "already exists" guard then blocks the retry, forcing a manual
+`rm` before a corrected CSV can be imported. These pin the cleanup.
+"""
+
+from __future__ import annotations
+
+from typer.testing import CliRunner
+
+from lensguard.cli.main import app
+
+runner = CliRunner()
+
+
+def test_rejected_import_removes_the_ledger_it_created(tmp_path):
+    """A CSV the importer rejects must not leave a ledger that blocks the retry."""
+    bad_csv = tmp_path / "bad.csv"
+    bad_csv.write_text("not,a,corpus\n1,2,3\n", encoding="utf-8")  # missing every required column
+    ledger = tmp_path / "lensguard.db"
+
+    result = runner.invoke(
+        app, ["import", str(bad_csv), "--db", str(ledger), "--project", "x"]
+    )
+
+    assert result.exit_code == 1
+    # The bug this guards: open_ledger created the file before the CSV was validated, so a
+    # rejected import leaves an empty ledger, and re-running hits "already exists".
+    assert not ledger.exists()
+
+
+def test_a_good_import_keeps_its_ledger(tmp_path):
+    """The cleanup must fire only on failure — a successful import keeps its ledger."""
+    good_csv = tmp_path / "corpus.csv"
+    good_csv.write_text(
+        "sample_id,split,image,verdict,clip_score\n"
+        "a,calibration,a.png,accept,0.9\n"
+        "b,heldout,b.png,reject,0.1\n",
+        encoding="utf-8",
+    )
+    ledger = tmp_path / "lensguard.db"
+
+    result = runner.invoke(
+        app, ["import", str(good_csv), "--db", str(ledger), "--project", "x"]
+    )
+
+    assert result.exit_code == 0
+    assert ledger.exists()

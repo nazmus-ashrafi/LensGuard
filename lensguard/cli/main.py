@@ -308,33 +308,38 @@ def import_corpus(
 
     name = project or _project_name(ledger.parent)
 
-    # database is created before the CSV is read
-    with db.open_ledger(ledger) as conn:
-        try:
+    try:
+        with db.open_ledger(ledger) as conn:
             summary = importer.load(conn, csv_path, project=name)
-        except importer.CorpusError as exc:
-            typer.secho(f"✗ {exc}", fg=typer.colors.RED)
-            raise typer.Exit(1) from None
+    except importer.CorpusError as exc:
+        # `open_ledger` creates and migrates the file the moment it opens — before `load`
+        # validates the CSV — so a rejected corpus would otherwise leave an empty ledger
+        # behind, and the guard above would then refuse the retry with "already exists".
+        # That guard proved the file did not exist on entry, so removing it here deletes
+        # only what this command just created.
+        ledger.unlink(missing_ok=True)
+        typer.secho(f"✗ {exc}", fg=typer.colors.RED)
+        raise typer.Exit(1) from None
 
-        counts = summary["counts"]
-        typer.echo(f"\n  {summary['samples']} samples → {ledger}")
-        typer.echo(f"  {summary['labelled']} labelled  ·  " + "  ·  ".join(
-            f"{k} {v}" for k, v in sorted(counts["verdicts"].items())
-        ))
-        typer.echo("  splits: " + "  ".join(
-            f"{k} {v}" for k, v in sorted(counts["splits"].items())
-        ))
-        total = summary["samples"]
-        if summary["candidates"]:
-            typer.echo("\n  scored:")
-            for candidate, n in sorted(summary["candidates"].items()):
-                note = "" if n == total else f"   ← only {n} of {total}"
-                typer.echo(f"    {candidate:<12} {n:>4}{note}")
-        # A corpus arrives either ready to derive from or waiting to be judged, and
-        # pointing at `bake-off` before a single verdict exists sends someone to a screen
-        # that can only tell them there is nothing to report.
-        nxt = "lensguard bake-off" if summary["labelled"] else "lensguard label"
-        typer.echo(f"\n  Next: {nxt}\n")
+    counts = summary["counts"]
+    typer.echo(f"\n  {summary['samples']} samples → {ledger}")
+    typer.echo(f"  {summary['labelled']} labelled  ·  " + "  ·  ".join(
+        f"{k} {v}" for k, v in sorted(counts["verdicts"].items())
+    ))
+    typer.echo("  splits: " + "  ".join(
+        f"{k} {v}" for k, v in sorted(counts["splits"].items())
+    ))
+    total = summary["samples"]
+    if summary["candidates"]:
+        typer.echo("\n  scored:")
+        for candidate, n in sorted(summary["candidates"].items()):
+            note = "" if n == total else f"   ← only {n} of {total}"
+            typer.echo(f"    {candidate:<12} {n:>4}{note}")
+    # A corpus arrives either ready to derive from or waiting to be judged, and pointing at
+    # `bake-off` before a single verdict exists sends someone to a screen that can only tell
+    # them there is nothing to report.
+    nxt = "lensguard bake-off" if summary["labelled"] else "lensguard label"
+    typer.echo(f"\n  Next: {nxt}\n")
 
 
 def _prepare_late_additions(conn, names: list[str]) -> bool:  # noqa: ANN001 - sqlite3.Connection
