@@ -7,7 +7,7 @@ import {
 } from "@/lib/api"
 import { useAsync } from "@/lib/useAsync"
 import { ErrorNote } from "@/components/ErrorNote"
-import { Skeleton } from "@/components/ui/skeleton"
+import { LoadingState, EmptyState } from "@/components/PageState"
 import { SeparationPlot } from "@/components/evaluation/SeparationPlot"
 import { ConfusionMatrix } from "@/components/evaluation/ConfusionMatrix"
 import { RocCurve } from "@/components/evaluation/RocCurve"
@@ -111,7 +111,7 @@ export function Report() {
   const report = useAsync(getReport)
   const project = useAsync(getProject)
 
-  if (report.loading) return <Skeleton className="h-96 w-full" />
+  if (report.loading) return <LoadingState label="Reading the frozen report…" />
   if (report.error) {
     return (
       <ErrorNote
@@ -121,7 +121,13 @@ export function Report() {
       />
     )
   }
-  if (!report.data) return null
+  if (!report.data)
+    return (
+      <EmptyState title="No report yet.">
+        Run <code className="font-mono">lensguard bake-off</code> in the project directory to
+        derive and freeze a result, then reload.
+      </EmptyState>
+    )
 
   const r = report.data
   const usable = r.leaderboard.filter((e) => e.applicable && !e.composite)

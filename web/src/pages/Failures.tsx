@@ -9,7 +9,7 @@ import { useAsync } from "@/lib/useAsync"
 import { FAILURE_VECTORS } from "@/lib/constants"
 import { Thumb } from "@/components/Thumb"
 import { ErrorNote } from "@/components/ErrorNote"
-import { Skeleton } from "@/components/ui/skeleton"
+import { LoadingState, EmptyState } from "@/components/PageState"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 
 /**
@@ -34,9 +34,14 @@ export function Failures() {
   const failures = useAsync(getFailures)
   const samples = useAsync(getSamples)
 
-  if (failures.loading) return <Skeleton className="h-72 w-full" />
+  if (failures.loading) return <LoadingState label="Reading the human labels…" />
   if (failures.error) return <ErrorNote error={failures.error} />
-  if (!failures.data) return null
+  if (!failures.data)
+    return (
+      <EmptyState title="No labels yet.">
+        Run <code className="font-mono">lensguard label</code> to collect blind verdicts, then reload.
+      </EmptyState>
+    )
 
   const f = failures.data
   // Full sample objects, so a thumbnail's hover card can show scores, verdict and note —

@@ -5,9 +5,9 @@ import { FAILURE_VECTORS } from "@/lib/constants"
 import { Thumb } from "@/components/Thumb"
 import { NoteEditor } from "@/components/NoteEditor"
 import { ErrorNote } from "@/components/ErrorNote"
+import { LoadingState, EmptyState } from "@/components/PageState"
 import { PaginationControls } from "@/components/PaginationControls"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
 import {
   Table,
   TableBody,
@@ -52,8 +52,15 @@ export function Dataset() {
     return all.filter((s) => s.verdict === filter.toUpperCase())
   }, [samples.data, filter])
 
-  if (samples.loading) return <Skeleton className="h-96 w-full" />
+  if (samples.loading) return <LoadingState label="Loading the corpus from the ledger…" />
   if (samples.error) return <ErrorNote error={samples.error} />
+  if ((samples.data ?? []).length === 0)
+    return (
+      <EmptyState title="No corpus loaded yet.">
+        Run <code className="font-mono">lensguard import</code> or{" "}
+        <code className="font-mono">lensguard prepare</code> in the project directory, then reload.
+      </EmptyState>
+    )
 
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE))
   const current = Math.min(page, pages - 1)
