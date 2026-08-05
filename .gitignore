@@ -104,3 +104,6 @@ Thumbs.db
 # --- Logs ---------------------------------------------------------------------
 *.log
 logs/
+
+# --- Documentation sources (manual, future technical report); only built PDFs ship -
+/documentation/
