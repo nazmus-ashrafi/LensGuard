@@ -1,28 +1,50 @@
 import { Outlet } from "react-router-dom"
+import { getProject } from "@/lib/api"
+import { useAsync } from "@/lib/useAsync"
 import { Nav } from "@/components/Nav"
 import { TooltipProvider } from "@/components/ui/tooltip"
 
 export function Layout() {
+  // Which project the local server has open. Shown on every screen so the header confirms
+  // which corpus you are looking at — you cd into a project and run `lensguard studio`, and
+  // this is what tells you it is the right one. It stays absent while loading or if the server
+  // is unreachable, rather than breaking the shell; a dead server is reported by the page's own
+  // ErrorNote, not here.
+  const project = useAsync(getProject)
+
   return (
     <TooltipProvider>
       <div className="mx-auto flex min-h-svh max-w-5xl flex-col px-4">
-      <header className="flex flex-col gap-3 border-b border-border py-5 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-xl font-semibold text-foreground">LensGuard</h1>
-          <p className="text-sm text-muted-foreground">
-            Which metric can stand in for human judgement — and whether any can.
-          </p>
-        </div>
-        <Nav />
-      </header>
+        <header className="flex flex-col gap-3 border-b border-border py-5 sm:flex-row sm:items-start sm:justify-between">
+          <div className="space-y-1.5">
+            <h1 className="text-xl font-semibold text-foreground">LensGuard</h1>
+            <p className="text-sm text-muted-foreground">
+              Which metric can stand in for human judgement — and whether any can.
+            </p>
+            {project.data && (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pt-0.5 text-xs">
+                <span className="rounded bg-muted px-2 py-0.5 font-medium text-foreground">
+                  {project.data.name ?? "corpus"}
+                </span>
+                <code
+                  className="max-w-[22rem] truncate font-mono text-muted-foreground"
+                  title={project.data.root}
+                >
+                  {project.data.root}
+                </code>
+              </div>
+            )}
+          </div>
+          <Nav />
+        </header>
 
-      <main className="flex-1 py-8">
-        <Outlet />
-      </main>
+        <main className="flex-1 py-8">
+          <Outlet />
+        </main>
 
-      <footer className="border-t border-border py-4 text-xs text-muted-foreground">
-        Running locally. Nothing on this page left your machine.
-      </footer>
+        <footer className="border-t border-border py-4 text-xs text-muted-foreground">
+          Running locally. Nothing on this page left your machine.
+        </footer>
       </div>
     </TooltipProvider>
   )
