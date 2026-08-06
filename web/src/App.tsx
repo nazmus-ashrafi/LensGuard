@@ -4,6 +4,7 @@ import { Report } from "@/pages/Report"
 import { Dataset } from "@/pages/Dataset"
 import { Failures } from "@/pages/Failures"
 import { Label } from "@/pages/Label"
+import { NotFound } from "@/pages/NotFound"
 
 /**
  * Three screens read the ledger; Label is the one that writes to it.
@@ -22,6 +23,7 @@ export default function App() {
           <Route path="label" element={<Label />} />
           <Route path="dataset" element={<Dataset />} />
           <Route path="failures" element={<Failures />} />
+          <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>
     </BrowserRouter>
