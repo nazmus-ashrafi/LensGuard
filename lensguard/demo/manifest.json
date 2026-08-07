@@ -1,0 +1,18 @@
+{
+  "name": "dreambench-concept",
+  "corpus": "corpus.csv",
+  "project_name": "DreamBench++ · concept preservation",
+  "images": {
+    "url": "https://github.com/nazmus-ashrafi/LensGuard/releases/download/demo-assets-v1/dreambench-concept-images.tar.gz",
+    "sha256": "66593c7c1f78c7e471e364fb0ea2c8874a073f3f83b6ad4e0eb46d9810ad78e8",
+    "bytes": 24374538,
+    "sentinel": "images"
+  },
+  "attribution": {
+    "source": "DreamBench++ (yuangpeng/dreambench_plus), group1 rater",
+    "dimension": "concept preservation (cp)",
+    "binarisation": "rating >= 3 = accept (pre-registered, one rater)",
+    "dataset_url": "https://huggingface.co/datasets/yuangpeng/dreambench_plus",
+    "paper": "DreamBench++: A Human-Aligned Benchmark for Personalized Image Generation (Peng et al., 2024)"
+  }
+}
