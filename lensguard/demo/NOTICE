@@ -1,0 +1,21 @@
+LensGuard demo corpus — attribution
+===================================
+
+The `lensguard demo` project ships the concept-preservation slice of DreamBench++.
+
+  Source        DreamBench++ (yuangpeng/dreambench_plus), group1 rater
+  Dimension     concept preservation (cp)
+  Binarisation  rating >= 3 = accept  (pre-registered, one rater)
+  Dataset       https://huggingface.co/datasets/yuangpeng/dreambench_plus
+  Project       https://github.com/yuangpeng/dreambench_plus
+  Paper         "DreamBench++: A Human-Aligned Benchmark for Personalized
+                Image Generation", Peng et al., 2024
+
+The 150 generated images are outputs of open / research diffusion methods
+(Stable Diffusion / SDXL with DreamBooth, IP-Adapter, and Textual Inversion;
+BLIP-Diffusion; Emu2) — no proprietary API outputs.
+
+LensGuard reshapes the benchmark to one generation per concept and computes the
+candidate scores (clipi, dino, dinov2) itself. The prompts, subject images, and
+human ratings are DreamBench++'s work, redistributed here for the demo with
+attribution. Full citation and licence terms: see the dataset page above.
