@@ -109,3 +109,44 @@ def test_manifest_is_wellformed():
     assert images["url"].endswith(".tar.gz")
     assert len(images["sha256"]) == 64
     assert images["sentinel"] == "images"
+
+
+def test_prepare_demo_builds_the_report_even_when_images_fail(tmp_path, monkeypatch):
+    """The demo must open a full report offline — the leaderboard is from the scores, not the
+    images — and re-running must not re-import or re-derive."""
+    import shutil
+
+    from lensguard.cli import main
+    from lensguard.ledger import store
+
+    project = tmp_path / "demo"
+    monkeypatch.setattr(demo, "demo_project_dir", lambda: project)
+
+    def offline_ensure():  # copies the corpus (as the real one does) then fails to fetch images
+        project.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(demo.CORPUS, project / "corpus.csv")
+        raise demo.DemoError("network down")
+
+    monkeypatch.setattr(demo, "ensure_demo_project", offline_ensure)
+
+    out = main._prepare_demo()
+
+    assert out == project
+    with db.open_ledger(project / "lensguard.db") as conn:
+        assert store.counts(conn)["samples"] == 150
+        assert store.latest_run(conn) is not None
+
+    # Idempotent: a second call neither re-imports (which would duplicate) nor re-derives.
+    main._prepare_demo()
+    with db.open_ledger(project / "lensguard.db") as conn:
+        assert store.counts(conn)["samples"] == 150
+
+
+def test_demo_command_is_registered():
+    from typer.testing import CliRunner
+
+    from lensguard.cli.main import app
+
+    result = CliRunner().invoke(app, ["demo", "--help"])
+    assert result.exit_code == 0
+    assert "demo" in result.output.lower()

@@ -74,6 +74,58 @@ candidates:
 """
 
 
+def _prepare_demo() -> Path:
+    """Assemble the demo project and return it ready to serve.
+
+    Extracted from the command so it is testable without starting the server. The image fetch
+    can fail (offline, or the asset not yet public); the report is computed from the corpus
+    scores, so this degrades to blank thumbnails rather than no demo. Idempotent — a second
+    run neither re-imports nor re-derives.
+    """
+    from lensguard import demo  # noqa: PLC0415 — package data, keeps `--help` fast
+
+    project = demo.demo_project_dir()
+    try:
+        demo.ensure_demo_project()
+    except demo.DemoError as exc:
+        typer.secho(f"\n  ⚠ Couldn't fetch the demo images: {exc}", fg=typer.colors.YELLOW)
+        typer.secho(
+            "  Opening the report without them — the leaderboard is from the scores, not the "
+            "images.",
+            fg=typer.colors.YELLOW,
+        )
+
+    with db.open_ledger(project / db.DB_FILENAME) as conn:
+        if store.counts(conn)["samples"] == 0:
+            typer.echo("  Building the demo ledger and deriving (one time)…")
+            importer.load(conn, project / "corpus.csv", project=demo.PROJECT_NAME)
+        if store.latest_run(conn) is None:
+            bakeoff.run(conn, project / artifact.DEFAULT_FILENAME)
+    return project
+
+
+@app.command("demo")
+def demo_command(
+    port: Annotated[int | None, typer.Option("--port", help="Preferred port.")] = None,
+    no_browser: Annotated[bool, typer.Option("--no-browser")] = False,
+) -> None:
+    """Open the Studio on a real, pre-scored demo project — the fastest way to see the tool.
+
+    It ships pre-computed scores (DreamBench++ concept preservation), so the report derives
+    live with no model download, no account, and no config. Images are fetched once on first
+    run and cached; without them the report still opens, just with blank thumbnails.
+    """
+    from lensguard.server.run import serve  # noqa: PLC0415 — keeps `--help` fast
+
+    typer.echo("\n  Opening the demo — DreamBench++ concept preservation.")
+    typer.secho(
+        "  150 blind-labelled image pairs; the report derives live, with no model download.",
+        fg=typer.colors.BRIGHT_BLACK,
+    )
+    project = _prepare_demo()
+    serve(project, port=port, open_browser=not no_browser)
+
+
 @app.command("init")
 def init(
     directory: Annotated[Path, typer.Argument(help="Project directory.")] = Path("."),
