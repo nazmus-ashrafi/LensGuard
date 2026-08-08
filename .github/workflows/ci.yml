@@ -78,15 +78,19 @@ jobs:
       # Stage 2 — the wheel, which carries that bundle via the hatch `artifacts` glob.
       - name: Build the wheel
         run: uv build --wheel
-      - name: Assert the Studio shipped inside the wheel
+      - name: Assert the Studio and demo data shipped inside the wheel
         run: |
           python - <<'PY'
           import glob, zipfile
           whl = glob.glob("dist/*.whl")[0]
           names = zipfile.ZipFile(whl).namelist()
           assert "lensguard/static/index.html" in names, f"Studio bundle missing from {whl}!"
+          # `lensguard demo` derives from these shipped, pre-computed scores — no models, no
+          # download — so a build change that dropped them would silently break the demo.
+          for required in ("lensguard/demo/corpus.csv", "lensguard/demo/manifest.json"):
+              assert required in names, f"{required} missing from {whl}!"
           n = sum(x.startswith("lensguard/static/") for x in names)
-          print(f"OK — {whl} ships the Studio ({n} files)")
+          print(f"OK — {whl} ships the Studio ({n} files) and the demo corpus")
           PY
       - uses: actions/upload-artifact@v4
         with:
