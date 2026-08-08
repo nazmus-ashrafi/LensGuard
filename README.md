@@ -14,17 +14,25 @@ for human judgement **on your own data**. And it tells you when none of them can
 
 </div>
 
-> **Pre-release.** The full pipeline — `init → prepare → label → bake-off → studio` — runs
-> end to end today, from source (below). Coming to PyPI as `pip install lensguard`.
+> **Pre-release.** Everything below runs end to end today, from source. Coming to PyPI, where
+> `pip install lensguard && lensguard demo` is the ten-second onboarding.
 
 ---
 
 ## Quick start
 
+The fastest look — a real report on a pre-scored demo corpus, derived live with no models, no
+account, no config:
+
 ```sh
 git clone https://github.com/nazmus-ashrafi/LensGuard && cd LensGuard
 uv sync --all-extras && (cd web && pnpm install && pnpm build)
+uv run lensguard demo                        # derives live from shipped scores, opens the Studio
+```
 
+On **your own** images, the full workflow:
+
+```sh
 uv run lensguard init --example my-project   # writes a working lensguard.yaml
 cd my-project                                # edit the two paths at the top, then:
 uv run lensguard prepare                     # link the corpus, fetch weights, freeze the split
