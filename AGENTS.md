@@ -21,6 +21,15 @@ the spec), `docs/oss/01-user-flow.md` (the spec), `docs/oss/02-tasks.md` (the ta
 list and schedule), `docs/oss/open-questions.md` (the deferral register). All
 gitignored working documents.
 
+## Collaboration style
+
+Explain unfamiliar commands and design decisions briefly in plain language. State what
+something does, why it is needed, and how it connects to the product.
+
+Work in small, reviewable units. Give the next actionable step after the overall direction
+is clear, avoid unnecessary walls of text, and expand when asked or when an important risk
+requires explanation.
+
 ---
 
 ## 🔴 The rules
