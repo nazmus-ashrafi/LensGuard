@@ -109,8 +109,8 @@ candidates:
 - `sample` is the maximum number of image pairs LensGuard will ask you to label. If your
   project has fewer, LensGuard uses them all.
 - `split` keeps 70% for fitting thresholds and 30% for the one held-out validation.
-- `candidates` are the metrics LensGuard will compare against your verdicts. LensGuard
-  currently implements these metrics:
+- `candidates` are the metrics or local LLM judges LensGuard will compare against your
+  verdicts. LensGuard currently implements:
 
 | Candidate | What it checks | Uses |
 | --- | --- | --- |
@@ -118,8 +118,11 @@ candidates:
 | `siglip` | Prompt matching with a stronger image–text model | Prompt |
 | `dino` | Whether the generated image still contains the same subject | Reference image |
 | `lpips` | How perceptually different the generated image is | Reference image |
+| `ollama:<model>` | Prompt matching judged by a local vision model | Prompt + local Ollama |
 
 For a source checkout, install these local metrics once with `uv sync --extra metrics`.
+To use the free local judge, start Ollama, pull a vision model such as `llava`, and add
+`ollama:llava` to the list. It needs no additional Python package.
 
 Review `sample`, `split`, and `candidates` before continuing. Running `init` again will not
 replace this file or erase your changes.

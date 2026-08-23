@@ -1,7 +1,7 @@
 """What a candidate is: the contract every scorer implements, and the built-in ones.
 
 A **candidate** is anything that turns an image into a number a threshold can be fitted to
-— an image-quality metric today, an LLM judge next. This module is what makes that a
+— an image-quality metric or an LLM judge. This module is what makes that a
 plugin layer rather than a set of strings inferred from CSV column names.
 
 🔴 **Descriptors are stdlib-only and always importable; implementations are not.**
@@ -13,10 +13,9 @@ which may require importing torch, because on most machines torch is not there. 
 metadata below is a plain dataclass, and `score()` / `prefetch()` import the heavy code
 *inside the method*, where a missing extra becomes a clear error at the point of use.
 
-**Scores are floats on whatever scale the candidate naturally produces**, not [0, 1].
-Thresholds are fitted by sweeping observed values, so the scale never enters the maths;
-normalising would mean a rescaling function per candidate — one more place to be quietly
-wrong — and would invalidate every threshold already frozen. `None` means *not scored*,
+Metric scores stay on whatever scale the metric naturally produces. Judge ratings use their
+declared scalar contract and are normalised to [0, 1]. Thresholds are fitted by sweeping
+observed values, so the particular scale never enters the maths. `None` means *not scored*,
 which is different from zero and stays different all the way to the ledger.
 
 **Direction is declared here, not inferred.** Until 2026-07-24 the leaderboard hardcoded
@@ -66,9 +65,9 @@ class Candidate:
     # without importing anything.
     model_id: str = ""
     # 🔴 Whether anything can actually score with this. A descriptor may exist for something
-    # we cannot yet run — a judge, today — and the descriptor is worth having: it is how
-    # `prepare` says "I know what ollama:llava is, and I cannot run it" rather than the lie
-    # "unknown candidate".
+    # we cannot yet run — the OpenAI judge, today — and the descriptor is worth having: it
+    # is how `prepare` says "I know what openai:gpt-4o-mini is, and I cannot run it" rather
+    # than the lie "unknown candidate".
     #
     # Declared rather than inferred, because inferring it means importing `metrics`, and
     # this module must stay importable with no model framework installed.
@@ -104,6 +103,13 @@ class Candidate:
         The heavy import lives here rather than at module scope: this module has to stay
         importable on an install with no model framework at all.
         """
+        if ":" in self.name:
+            from lensguard.candidates import judges  # noqa: PLC0415 — base-install path
+
+            return judges.score(
+                self.name, image, prompt=prompt, reference=reference
+            )
+
         from lensguard.candidates import metrics  # noqa: PLC0415 — see module docstring
 
         if self.name == "clip":
@@ -207,15 +213,14 @@ _JUDGE_PROVIDERS: dict[str, tuple[str, tuple[str, ...], float]] = {
     "openai": ("openai", ("openai",), 0.15),
 }
 
-# 🔴 No judge has a scorer yet, so every judge descriptor is `implemented=False`.
-#
-# This is the exact shape of a bug that reached `prepare` and survived a day: a judge
+# 🔴 Implementation is provider-specific. This is the exact shape of a bug that reached
+# `prepare` and survived a day: a judge
 # declares `extra=""` (right — a local judge is an HTTP call), so the availability check
 # passed; it has no `model_id`, so the weight pre-fetch was a *successful no-op*; `prepare`
 # therefore froze the split, and `bake-off` raised NotImplementedError afterwards — inside
-# the protected window, after the user had labelled. Flip this to True in the same commit
-# that adds the scorer, never before.
-JUDGES_ARE_IMPLEMENTED = False
+# the protected window, after the user had labelled. A provider enters this set in the same
+# change that adds its real scorer, never before.
+IMPLEMENTED_JUDGE_PROVIDERS = frozenset({"ollama"})
 
 
 def get(name: str) -> Candidate | None:
@@ -228,8 +233,8 @@ def get(name: str) -> Candidate | None:
     extra, requires, cost = _JUDGE_PROVIDERS[provider]
     return Candidate(
         name=name,
-        implemented=JUDGES_ARE_IMPLEMENTED,
-        measures=f"Asks {model} whether a human would accept this image.",
+        implemented=provider in IMPLEMENTED_JUDGE_PROVIDERS,
+        measures=f"Asks {model} how well the image matches its prompt.",
         misses="A judge is another opinion, not ground truth — it is on this leaderboard "
                "to be measured against human labels, not trusted ahead of them.",
         higher_is_better=True,

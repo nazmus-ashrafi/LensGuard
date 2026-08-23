@@ -44,6 +44,23 @@ class TestTheRegistryIsUsableWithoutTheModels:
         assert clip.extra == "metrics"
         assert clip.requires == ("torch", "transformers")
 
+    def test_scoring_with_ollama_does_not_import_the_metrics_stack(self):
+        code = (
+            "import sys; "
+            "from lensguard.candidates import judges, registry; "
+            "judges.score = lambda *args, **kwargs: 0.75; "
+            "assert registry.get('ollama:llava').score('image', prompt='p') == 0.75; "
+            "print('torch' in sys.modules or 'transformers' in sys.modules or "
+            "'PIL' in sys.modules)"
+        )
+        out = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, check=True
+        )
+        assert out.stdout.strip() == "False", (
+            "the base-install judge reached the optional metrics stack despite declaring "
+            "that it needs no extra"
+        )
+
 
 class TestDirection:
     def test_lpips_is_a_distance(self):
@@ -105,6 +122,8 @@ class TestJudges:
         assert judge is not None
         assert judge.extra == "", "the local judge must work on a bare install"
         assert judge.cost == 0.0
+        assert judge.needs == (registry.NEEDS_PROMPT,)
+        assert judge.implemented is True
 
     def test_a_paid_judge_declares_a_cost(self):
         assert registry.get("openai:gpt-4o-mini").cost > 0
@@ -130,36 +149,21 @@ class TestUnknownCandidates:
         then fail at the first image. That is worse than not offering it: the check passed,
         so the user believes the run is safe.
 
-        ⚠️ This iterates **everything `registry.get` can return**, not just `BUILTIN`. The
-        earlier version checked `BUILTIN` alone, which is precisely why the judge hole
-        survived — judges are synthesised on demand from `_JUDGE_PROVIDERS` and never appear
-        in that tuple.
+        Judge dispatch is guarded separately below because its scorer is provider-based,
+        rather than one function per full `provider:model` name.
         """
         from lensguard.candidates import metrics  # noqa: PLC0415
 
         pytest.importorskip("torch")
-        gettable = [*registry.BUILTIN]
-        gettable += [registry.get(f"{p}:some-model") for p in registry._JUDGE_PROVIDERS]
-
-        for candidate in gettable:
-            if not candidate.implemented:
-                continue
+        for candidate in registry.BUILTIN:
             assert hasattr(metrics, f"{candidate.name}_score"), (
                 f"{candidate.name} claims implemented=True but metrics.py has no scorer "
                 "for it — prepare would accept it and the run would die at image one"
             )
 
-    def test_a_candidate_that_cannot_score_declares_itself_unimplemented(self):
-        """The other half: if there is no scorer, the descriptor must say so.
-
-        Without this, the guard above passes vacuously by everyone declaring False.
-        """
-        for provider in registry._JUDGE_PROVIDERS:
-            judge = registry.get(f"{provider}:some-model")
-            assert judge.implemented is registry.JUDGES_ARE_IMPLEMENTED
-            if not judge.implemented:
-                with pytest.raises(NotImplementedError):
-                    judge.score(object(), prompt="x")
+    def test_implementation_is_declared_per_provider(self):
+        assert registry.get("ollama:some-model").implemented is True
+        assert registry.get("openai:some-model").implemented is False
 
 
 class TestPrefetch:
@@ -174,6 +178,33 @@ class TestPrefetch:
 
 
 class TestScoringDispatch:
+    def test_ollama_is_dispatched_to_the_judge_scorer(self, monkeypatch, tmp_path):
+        from lensguard.candidates import judges  # noqa: PLC0415
+
+        image = tmp_path / "image.png"
+        image.write_bytes(b"image")
+        received = {}
+
+        def score(name, actual_image, *, prompt, reference):  # noqa: ANN001
+            received.update(
+                name=name, image=actual_image, prompt=prompt, reference=reference
+            )
+            return 0.75
+
+        monkeypatch.setattr(judges, "score", score)
+        reference = object()
+        value = registry.get("ollama:llava").score(
+            image, prompt="a blue mug", reference=reference
+        )
+
+        assert value == 0.75
+        assert received == {
+            "name": "ollama:llava",
+            "image": image,
+            "prompt": "a blue mug",
+            "reference": reference,
+        }
+
     def test_a_candidate_without_a_scorer_says_so(self):
         nameless = registry.Candidate(name="future", measures="", misses="")
         with pytest.raises(NotImplementedError, match="future"):

@@ -18,6 +18,7 @@ that extra is installed.
 
 from __future__ import annotations
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -41,6 +42,11 @@ class Settings(BaseSettings):
     dino_model: str = "facebook/dino-vits16"               # subject identity vs the reference
     lpips_net: str = "alex"                                 # perceptual-distance backbone
     resolution: int = 512                                  # square side images are scored at
+
+    # The free local judge. Kept here rather than read from OLLAMA_BASE_URL at the call
+    # site, so every environment-controlled value has one declared, inspectable home.
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_timeout_seconds: float = Field(default=300.0, gt=0)
 
 
 settings = Settings()  # constructed once, imported everywhere

@@ -21,7 +21,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from lensguard.candidates import registry
+from lensguard.candidates import judges, registry
 from lensguard.ledger import store
 
 
@@ -99,12 +99,21 @@ def score_corpus(
                     f"{sample['image']} is recorded for {sample['sample_id']} but is not "
                     "on disk. Nothing has been derived; fix the corpus and run again."
                 )
+            # Metrics consume decoded pixels. The local Ollama judge consumes file bytes
+            # over HTTP and is part of the base install, where Pillow is deliberately not
+            # installed. Keeping the path intact here makes that dependency boundary real.
+            image = image_path if ":" in candidate.name else _open(image_path)
             reference = None
-            if sample["reference"]:
+            if candidate.needs_reference and sample["reference"]:
                 reference = _open((project_root / sample["reference"]).resolve())
-            value = candidate.score(
-                _open(image_path), prompt=sample["prompt"], reference=reference
-            )
+            try:
+                value = candidate.score(
+                    image, prompt=sample["prompt"], reference=reference
+                )
+            except judges.JudgeError as exc:
+                raise ScoringError(
+                    f"{candidate.name} could not score {sample['sample_id']}: {exc}"
+                ) from exc
             if value is None:
                 skipped += 1
                 continue

@@ -1,1 +1,1 @@
-"""The plugin layer: anything that scores an image on [0, 1]. Metrics today, LLM judges next (P1.3)."""
+"""The plugin layer: metrics and LLM judges that turn an image into a thresholdable score."""

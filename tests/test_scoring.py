@@ -9,6 +9,8 @@ run instead of quietly producing a corpus scored on whatever survived.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from lensguard.candidates import registry
@@ -64,6 +66,33 @@ class TestItScoresTheCorpus:
         scoring.score_corpus(conn, ["clip"], project_root=root)
         with db.open_ledger(root / "lensguard.db") as fresh:
             assert fresh.execute("SELECT COUNT(*) AS n FROM scores").fetchone()["n"] == 6
+
+    def test_ollama_uses_image_paths_without_loading_the_metrics_extra(
+        self, project, monkeypatch
+    ):
+        """The local judge is part of the base install; Pillow is not.
+
+        Opening the image through the metric path would make `extra=""` untrue even though
+        the registry and availability check both said there was nothing to install.
+        """
+        conn, root = project
+        received = []
+
+        def score(self, image, *, prompt=None, reference=None):  # noqa: ANN001, ARG001
+            received.append(image)
+            return 0.75
+
+        monkeypatch.setattr(registry.Candidate, "score", score)
+        monkeypatch.setattr(
+            scoring,
+            "_open",
+            lambda _path: pytest.fail("Ollama must not open Pillow's metric image path"),
+        )
+
+        [result] = scoring.score_corpus(conn, ["ollama:llava"], project_root=root)
+
+        assert result.scored == 6
+        assert all(isinstance(path, Path) for path in received)
 
 
 class TestResumability:

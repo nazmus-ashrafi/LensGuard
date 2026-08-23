@@ -221,7 +221,7 @@ def _report_availability(names: list[str]) -> bool:
         return False
 
     # 🔴 A separate message from "unknown", because it is a different fact. We know exactly
-    # what `ollama:llava` is; we cannot run it. Calling that unknown would send someone
+    # what `openai:gpt-4o-mini` is; we cannot run it yet. Calling that unknown would send someone
     # hunting for a typo, and letting it through is worse still: a judge passes the extras
     # check (it needs none) and the weight pre-fetch (it has no weights), so `prepare` would
     # freeze the split and `bake-off` would fail *after* the corpus was labelled.
@@ -229,9 +229,9 @@ def _report_availability(names: list[str]) -> bool:
     if unimplemented:
         typer.secho(
             f"✗ not implemented yet: {', '.join(unimplemented)}.\n"
-            "    LLM judges are planned but have no scorer, so a run naming one would fail\n"
-            "    after you had labelled. Remove them from lensguard.yaml for now.\n"
-            f"    Working today: {', '.join(registry.names())}.",
+            "    This judge provider has no scorer yet, so a run naming it would fail\n"
+            "    after you had labelled. Remove it from lensguard.yaml for now.\n"
+            f"    Working today: {', '.join(registry.names())}, ollama:<model>.",
             fg=typer.colors.RED,
         )
         return False

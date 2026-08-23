@@ -27,42 +27,57 @@ class TestKnownCandidates:
     def test_ollama_needs_no_extra_at_all(self):
         """The principle this pins: the default local judge installs nothing.
 
-        It used to assert `usable`, which now also means "has a scorer" — and no judge has
-        one yet (`registry.JUDGES_ARE_IMPLEMENTED`). The claim worth keeping is the
-        dependency one: when the scorer lands, an Ollama judge must work on a bare install,
-        because that is what makes local-first structural rather than aspirational.
+        Ollama must work on a bare install because that is what makes local-first
+        structural rather than aspirational.
         """
         (result,) = availability.check(["ollama:llava"])
         assert result.known
         assert result.extra == ""
         assert result.missing == (), "nothing to install for a local judge"
 
-    def test_a_judge_is_known_but_not_yet_runnable(self):
+    def test_ollama_is_known_implemented_and_runnable(self):
         """🔴 The three-way distinction, and why it is not one boolean.
 
         A judge passes the extras check (it needs none) and the weight pre-fetch (it has no
-        weights). Collapsing "known" and "runnable" is what let `prepare` freeze a split for
-        a candidate that then raised NotImplementedError *after* the corpus was labelled.
+        weights). The implementation flag must therefore tell the truth: prepare can accept
+        Ollama only once Candidate.score has a real dispatch path.
         """
         (result,) = availability.check(["ollama:llava"])
         assert result.known is True, "calling it unknown would be a lie — we know what it is"
-        assert result.implemented is False
-        assert result.usable is False, "and it must not reach a run"
+        assert result.implemented is True
+        assert result.usable is True
 
     def test_the_three_reasons_are_distinguishable(self):
         known, unimplemented, absent = (
             availability.check(["clip"])[0],
-            availability.check(["ollama:llava"])[0],
+            availability.check(["openai:gpt-4o-mini"])[0],
             availability.check(["nonsense"])[0],
         )
         assert (known.known, known.implemented) == (True, True)
         assert (unimplemented.known, unimplemented.implemented) == (True, False)
         assert (absent.known, absent.implemented) == (False, False)
 
+    def test_prepare_availability_gate_accepts_ollama(self, capsys):
+        from lensguard.cli.main import _report_availability  # noqa: PLC0415
+
+        assert _report_availability(["ollama:llava"]) is True
+        assert "Candidates available: ollama:llava" in capsys.readouterr().out
+
+    def test_prepare_still_refuses_openai_without_calling_all_judges_unimplemented(
+        self, capsys
+    ):
+        from lensguard.cli.main import _report_availability  # noqa: PLC0415
+
+        assert _report_availability(["openai:gpt-4o-mini"]) is False
+        output = capsys.readouterr().out
+        assert "not implemented yet: openai:gpt-4o-mini" in output
+        assert "ollama:<model>" in output
+
     def test_openai_reports_its_own_extra(self):
         (result,) = availability.check(["openai:gpt-4o-mini"])
         assert result.known
         assert result.extra == "openai"
+        assert result.implemented is False
 
     def test_order_is_preserved(self):
         names = ["dino", "ollama:llava", "clip"]
