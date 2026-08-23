@@ -18,8 +18,21 @@ that extra is installed.
 
 from __future__ import annotations
 
+import os
+import sys
+from pathlib import Path
+
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _default_cache_root() -> Path:
+    """Resolve the platform cache convention in the settings layer, once."""
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
+    else:
+        base = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
+    return Path(base) / "lensguard"
 
 
 class Settings(BaseSettings):
@@ -47,6 +60,11 @@ class Settings(BaseSettings):
     # site, so every environment-controlled value has one declared, inspectable home.
     ollama_base_url: str = "http://localhost:11434"
     ollama_timeout_seconds: float = Field(default=300.0, gt=0)
+
+    # First-run demo assets. The socket timeout bounds each blocked network operation rather
+    # than the whole 24 MB transfer, so a slow but active download can still finish.
+    cache_root: Path = Field(default_factory=_default_cache_root)
+    demo_download_timeout_seconds: float = Field(default=30.0, gt=0)
 
 
 settings = Settings()  # constructed once, imported everywhere

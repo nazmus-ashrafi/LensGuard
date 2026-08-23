@@ -6,7 +6,7 @@
     "url": "https://github.com/nazmus-ashrafi/LensGuard/releases/download/demo-assets-v1/dreambench-concept-images.tar.gz",
     "sha256": "66593c7c1f78c7e471e364fb0ea2c8874a073f3f83b6ad4e0eb46d9810ad78e8",
     "bytes": 24374538,
-    "sentinel": "images"
+    "sentinel": ".demo-assets-ready"
   },
   "attribution": {
     "source": "DreamBench++ (yuangpeng/dreambench_plus), group1 rater",

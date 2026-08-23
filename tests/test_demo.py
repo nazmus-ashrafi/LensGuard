@@ -10,14 +10,18 @@ models.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import tarfile
 
 import pytest
 
 from lensguard import demo
 from lensguard.cli import bakeoff, importer
+from lensguard.config import settings
 from lensguard.demo import CORPUS
 from lensguard.ledger import db
+
+ASSET_MARKER = ".demo-assets-ready"
 
 
 def test_the_corpus_ships_in_the_package():
@@ -69,7 +73,7 @@ def _point_at(monkeypatch, project, tarball, sha):
         demo,
         "_load_manifest",
         lambda: {"images": {"url": tarball.as_uri(), "sha256": sha,
-                            "bytes": tarball.stat().st_size, "sentinel": "images"}},
+                            "bytes": tarball.stat().st_size, "sentinel": ASSET_MARKER}},
     )
 
 
@@ -85,15 +89,58 @@ def test_ensure_demo_project_fetches_and_caches(tmp_path, monkeypatch):
     assert (project / "corpus.csv").exists()  # copied from the packaged corpus
     assert (project / "images" / "a.jpg").read_bytes() == b"generated-a"
     assert (project / "references" / "a.jpg").exists()
+    assert (project / ASSET_MARKER).read_text(encoding="utf-8").strip() == sha
 
     # Idempotent: the sentinel is present, so a second call downloads nothing — proven by
     # pointing the URL at a file that does not exist and still succeeding.
     monkeypatch.setattr(
         demo, "_load_manifest",
-        lambda: {"images": {"url": "file:///no/such/file.tar.gz", "sha256": "x",
-                            "bytes": 0, "sentinel": "images"}},
+        lambda: {"images": {"url": "file:///no/such/file.tar.gz", "sha256": sha,
+                            "bytes": 0, "sentinel": ASSET_MARKER}},
     )
     assert demo.ensure_demo_project() == project
+
+
+def test_an_incomplete_image_directory_is_replaced_not_accepted_as_cache(
+    tmp_path, monkeypatch
+):
+    tarball, sha = _tarball(tmp_path)
+    project = tmp_path / "proj"
+    (project / "images").mkdir(parents=True)
+    (project / "images" / "left-by-an-interrupted-extract.jpg").write_bytes(b"partial")
+    _point_at(monkeypatch, project, tarball, sha)
+
+    demo.ensure_demo_project()
+
+    assert not (project / "images" / "left-by-an-interrupted-extract.jpg").exists()
+    assert (project / "images" / "a.jpg").read_bytes() == b"generated-a"
+    assert (project / "references" / "a.jpg").read_bytes() == b"source-a"
+    assert (project / ASSET_MARKER).read_text(encoding="utf-8").strip() == sha
+
+
+def test_an_interrupted_extraction_is_not_marked_complete(tmp_path, monkeypatch):
+    tarball, sha = _tarball(tmp_path)
+    project = tmp_path / "proj"
+    _point_at(monkeypatch, project, tarball, sha)
+
+    class InterruptedArchive:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def extractall(self, destination, *, filter):  # noqa: A002
+            assert filter == "data"
+            (destination / "images").mkdir(parents=True)
+            raise tarfile.ReadError("interrupted extraction")
+
+    monkeypatch.setattr(demo.tarfile, "open", lambda _archive: InterruptedArchive())
+
+    with pytest.raises(demo.DemoError, match="interrupted extraction"):
+        demo.ensure_demo_project()
+
+    assert not (project / ASSET_MARKER).exists()
 
 
 def test_ensure_demo_project_rejects_a_tampered_archive(tmp_path, monkeypatch):
@@ -107,11 +154,90 @@ def test_ensure_demo_project_rejects_a_tampered_archive(tmp_path, monkeypatch):
     assert not (project / "images").exists()
 
 
+def test_download_uses_the_configured_timeout(tmp_path, monkeypatch):
+    body = b"verified archive bytes"
+    seen = {}
+
+    class Response:
+        headers = {"Content-Length": str(len(body))}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self, _size):
+            chunk, self.body = getattr(self, "body", body), b""
+            return chunk
+
+    def urlopen(_url, *, timeout):
+        seen["timeout"] = timeout
+        return Response()
+
+    monkeypatch.setattr(settings, "demo_download_timeout_seconds", 17.5)
+    monkeypatch.setattr(demo.urllib.request, "urlopen", urlopen)
+
+    demo._download(
+        "https://example.test/demo.tar.gz",
+        tmp_path / "demo.tar.gz",
+        expected_sha256=hashlib.sha256(body).hexdigest(),
+        expected_bytes=len(body),
+    )
+
+    assert seen["timeout"] == 17.5
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [TimeoutError("connection stalled"), http.client.IncompleteRead(b"partial", 100)],
+)
+def test_an_interrupted_download_is_cleaned_up_and_reported(tmp_path, monkeypatch, failure):
+    destination = tmp_path / "demo.tar.gz"
+
+    class InterruptedResponse:
+        headers = {"Content-Length": "100"}
+        reads = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self, _size):
+            self.reads += 1
+            if self.reads == 1:
+                return b"partial"
+            raise failure
+
+    monkeypatch.setattr(
+        demo.urllib.request, "urlopen", lambda *_args, **_kwargs: InterruptedResponse()
+    )
+
+    with pytest.raises(demo.DemoError, match="could not download"):
+        demo._download(
+            "https://example.test/demo.tar.gz",
+            destination,
+            expected_sha256="0" * 64,
+            expected_bytes=100,
+        )
+
+    assert not destination.exists()
+    assert not destination.with_name(destination.name + ".part").exists()
+
+
+def test_demo_cache_location_comes_from_settings(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "cache_root", tmp_path)
+
+    assert demo.demo_project_dir() == tmp_path / "demo" / "dreambench-concept"
+
+
 def test_manifest_is_wellformed():
     images = demo._load_manifest()["images"]
     assert images["url"].endswith(".tar.gz")
     assert len(images["sha256"]) == 64
-    assert images["sentinel"] == "images"
+    assert images["sentinel"] == ASSET_MARKER
 
 
 def test_prepare_demo_builds_the_report_even_when_images_fail(tmp_path, monkeypatch):

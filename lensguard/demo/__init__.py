@@ -15,14 +15,16 @@ images are ~24 MB, too heavy for the wheel, so they are fetched once on first ru
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
-import os
 import shutil
 import sys
 import tarfile
+import tempfile
 import urllib.request
 from pathlib import Path
-from urllib.error import URLError
+
+from lensguard.config import settings
 
 DEMO_DIR = Path(__file__).parent
 
@@ -44,13 +46,8 @@ class DemoError(Exception):
 
 
 def _cache_root() -> Path:
-    """The per-user cache dir. Hand-rolled rather than a dependency: it is ten lines of
-    platform lookup for a local single-user tool, which the dependency policy says to write."""
-    if sys.platform == "win32":
-        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-    else:
-        base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-    return Path(base) / "lensguard"
+    """The per-user cache dir, resolved once by the internal settings layer."""
+    return settings.cache_root
 
 
 def demo_project_dir() -> Path:
@@ -78,9 +75,13 @@ def _download(url: str, dest: Path, *, expected_sha256: str, expected_bytes: int
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.name + ".part")
     tty = sys.stderr.isatty()
+    progress_started = False
     digest = hashlib.sha256()
     try:
-        with urllib.request.urlopen(url) as resp:  # noqa: S310 - our own https release asset (or file:// in tests)
+        # S310: the packaged manifest owns this URL; tests also use a local file:// fixture.
+        with urllib.request.urlopen(  # noqa: S310
+            url, timeout=settings.demo_download_timeout_seconds
+        ) as resp:
             total = int(resp.headers.get("Content-Length") or expected_bytes or 0)
             done = 0
             with tmp.open("wb") as fh:
@@ -89,16 +90,19 @@ def _download(url: str, dest: Path, *, expected_sha256: str, expected_bytes: int
                     digest.update(chunk)
                     done += len(chunk)
                     if tty and total:
+                        progress_started = True
                         print(f"\r    demo images … {100 * done // total:3d}%"
                               f"  ({done / 1e6:.1f}/{total / 1e6:.1f} MB)", end="", file=sys.stderr)
-    except URLError as exc:
+    except (OSError, http.client.HTTPException) as exc:
         tmp.unlink(missing_ok=True)
+        reason = getattr(exc, "reason", exc)
         raise DemoError(
-            f"could not download the demo images from {url}: {exc.reason}. "
+            f"could not download the demo images from {url}: {reason}. "
             "Check your connection and run `lensguard demo` again."
         ) from None
-    if tty:
-        print(file=sys.stderr)
+    finally:
+        if tty and progress_started:
+            print(file=sys.stderr)
 
     actual = digest.hexdigest()
     if actual != expected_sha256:
@@ -107,7 +111,42 @@ def _download(url: str, dest: Path, *, expected_sha256: str, expected_bytes: int
             f"the demo image archive did not match its checksum "
             f"(expected {expected_sha256[:12]}…, got {actual[:12]}…) — not extracting it."
         )
-    tmp.replace(dest)
+    try:
+        tmp.replace(dest)
+    except OSError as exc:
+        tmp.unlink(missing_ok=True)
+        raise DemoError(f"could not save the downloaded demo image archive: {exc}") from None
+
+
+def _extract_assets(archive: Path, project: Path) -> None:
+    """Extract into staging, then replace both asset directories as one completed attempt."""
+    try:
+        with tempfile.TemporaryDirectory(prefix=".demo-assets-", dir=project) as temp_dir:
+            staging = Path(temp_dir)
+            # filter="data" (3.12+) refuses absolute paths, parent traversal, and unsafe
+            # special files. The checksum pins the bytes; the filter pins where they may go.
+            with tarfile.open(archive) as tf:
+                tf.extractall(staging, filter="data")
+
+            asset_directories = ("images", "references")
+            missing = [name for name in asset_directories if not (staging / name).is_dir()]
+            if missing:
+                raise DemoError(
+                    "the demo image archive is missing required directory/directories: "
+                    f"{', '.join(missing)}"
+                )
+
+            for name in asset_directories:
+                destination = project / name
+                if destination.is_symlink() or destination.is_file():
+                    destination.unlink()
+                elif destination.exists():
+                    shutil.rmtree(destination)
+                (staging / name).replace(destination)
+    except DemoError:
+        raise
+    except (OSError, tarfile.TarError) as exc:
+        raise DemoError(f"could not extract the demo image archive: {exc}") from None
 
 
 def ensure_demo_project() -> Path:
@@ -129,17 +168,24 @@ def ensure_demo_project() -> Path:
         shutil.copyfile(CORPUS, project / "corpus.csv")
 
     images = _load_manifest()["images"]
-    if not (project / images["sentinel"]).exists():
+    ready = project / images["sentinel"]
+    expected_sha256 = images["sha256"]
+    try:
+        ready_sha256 = ready.read_text(encoding="utf-8").strip() if ready.is_file() else None
+    except OSError as exc:
+        raise DemoError(f"could not read the demo image cache marker: {exc}") from None
+    if ready_sha256 != expected_sha256:
         if sys.stderr.isatty():
             print(f"    fetching demo images ({images['bytes'] / 1e6:.0f} MB, one time)…",
                   file=sys.stderr)
         archive = project / "images.tar.gz"
         _download(images["url"], archive,
-                  expected_sha256=images["sha256"], expected_bytes=images.get("bytes", 0))
-        # filter="data" (3.12+) refuses absolute paths and parent-directory traversal — the
-        # archive is ours, but extracting a downloaded tarball without it is the classic footgun.
-        with tarfile.open(archive) as tf:
-            tf.extractall(project, filter="data")
-        archive.unlink(missing_ok=True)
+                  expected_sha256=expected_sha256, expected_bytes=images.get("bytes", 0))
+        _extract_assets(archive, project)
+        try:
+            archive.unlink(missing_ok=True)
+            ready.write_text(expected_sha256 + "\n", encoding="utf-8")
+        except OSError as exc:
+            raise DemoError(f"could not finalize the demo image cache: {exc}") from None
 
     return project
