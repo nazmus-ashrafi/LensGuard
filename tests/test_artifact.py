@@ -22,6 +22,7 @@ def payload(**overrides) -> dict:
         "corpus": {"calibration": 69, "heldout": 28},
         "chosen": {
             "candidate": "dino",
+            "model_snapshot": "facebook/dino-vits16@abe3b354cb6a9b6f146096b14a4a9d7eecbcb4bd",
             "threshold": 0.7158,
             "higher_is_better": True,
             "youden_j": 0.61,
@@ -68,6 +69,9 @@ class TestLoad:
     def test_provenance_travels_with_the_threshold(self, artifact_file):
         gate = Gate.load(artifact_file)
         assert gate.candidate == "dino"
+        assert gate.model_snapshot == (
+            "facebook/dino-vits16@abe3b354cb6a9b6f146096b14a4a9d7eecbcb4bd"
+        )
         assert (gate.n_calibration, gate.n_heldout) == (69, 28)
         assert gate.derived_at.startswith("2026-07-23")
 
@@ -97,6 +101,13 @@ class TestLoad:
         path.write_text(json.dumps(payload(chosen=None)), encoding="utf-8")
         with pytest.raises(ArtifactError, match="finding, not a file to load"):
             Gate.load(path)
+
+    def test_an_older_artifact_without_a_snapshot_still_loads(self, tmp_path):
+        chosen = dict(payload()["chosen"])
+        del chosen["model_snapshot"]
+        path = tmp_path / "old.json"
+        path.write_text(json.dumps(payload(chosen=chosen)), encoding="utf-8")
+        assert Gate.load(path).model_snapshot is None
 
 
 class TestWrite:

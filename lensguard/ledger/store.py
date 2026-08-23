@@ -98,27 +98,32 @@ def split_freeze(conn: sqlite3.Connection) -> dict[str, Any] | None:
     return out
 
 
-def record_prepared(conn: sqlite3.Connection, candidate: str, model_id: str) -> None:
+def record_prepared(
+    conn: sqlite3.Connection, candidate: str, model_snapshot: str
+) -> None:
     """Note that this candidate's weights have been fetched.
 
-    Latest write wins: re-preparing after a model id changes should update the record, not
-    keep the stale one.
+    Latest write wins: re-preparing after a model revision changes should update the
+    record, not keep the stale one.
     """
     conn.execute(
-        "INSERT INTO prepared (candidate, model_id, prepared_at) VALUES (?, ?, ?) "
+        "INSERT INTO prepared (candidate, model_snapshot, prepared_at) VALUES (?, ?, ?) "
         "ON CONFLICT(candidate) DO UPDATE SET "
-        "  model_id = excluded.model_id, prepared_at = excluded.prepared_at",
-        (candidate, model_id, _now()),
+        "  model_snapshot = excluded.model_snapshot, prepared_at = excluded.prepared_at",
+        (candidate, model_snapshot, _now()),
     )
 
 
-def prepared_candidates(conn: sqlite3.Connection) -> set[str]:
-    """Candidates `prepare` has already fetched weights for.
+def prepared_snapshots(conn: sqlite3.Connection) -> dict[str, str]:
+    """Exact candidate snapshots `prepare` has already fetched.
 
-    What `bake-off` diffs the config against, so a candidate added to lensguard.yaml after
-    `prepare` is fetched *before* any compute starts rather than part-way through a run.
+    What `bake-off` diffs against the current registry, so both a newly added candidate and
+    a changed revision are fetched before compute starts rather than part-way through it.
     """
-    return {r["candidate"] for r in conn.execute("SELECT candidate FROM prepared")}
+    return {
+        r["candidate"]: r["model_snapshot"]
+        for r in conn.execute("SELECT candidate, model_snapshot FROM prepared")
+    }
 
 
 def _metadata(row: sqlite3.Row) -> dict[str, str]:
@@ -127,12 +132,21 @@ def _metadata(row: sqlite3.Row) -> dict[str, str]:
     return json.loads(raw) if raw else {}
 
 
-def add_score(conn: sqlite3.Connection, sample_id: str, candidate: str, value: float) -> None:
+def add_score(
+    conn: sqlite3.Connection,
+    sample_id: str,
+    candidate: str,
+    value: float,
+    *,
+    model_snapshot: str | None = None,
+) -> None:
     conn.execute(
-        "INSERT INTO scores (sample_id, candidate, value, scored_at) VALUES (?, ?, ?, ?) "
+        "INSERT INTO scores "
+        "(sample_id, candidate, value, scored_at, model_snapshot) VALUES (?, ?, ?, ?, ?) "
         "ON CONFLICT(sample_id, candidate) DO UPDATE SET "
-        "  value = excluded.value, scored_at = excluded.scored_at",
-        (sample_id, candidate, value, _now()),
+        "  value = excluded.value, scored_at = excluded.scored_at, "
+        "  model_snapshot = excluded.model_snapshot",
+        (sample_id, candidate, value, _now(), model_snapshot),
     )
 
 
@@ -245,14 +259,33 @@ def unlabelled_samples(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     ]
 
 
-def samples_to_score(conn: sqlite3.Connection, candidate: str) -> list[dict[str, Any]]:
-    """Samples this candidate has not scored yet, in a stable order.
+def samples_to_score(
+    conn: sqlite3.Connection,
+    candidate: str,
+    *,
+    model_snapshot: str | None = None,
+) -> list[dict[str, Any]]:
+    """Samples this exact candidate snapshot has not scored yet, in a stable order.
 
     Already-scored samples are skipped rather than recomputed. Scoring is deterministic, so
     a second pass would produce identical numbers at full cost — and it makes an
     interrupted run resumable, which matters most on the corpus where it matters at all:
     the big one, where someone pressed Ctrl-C at image 400.
     """
+    if model_snapshot is None:
+        where = (
+            "SELECT 1 FROM scores sc "
+            "WHERE sc.sample_id = s.sample_id AND sc.candidate = ?"
+        )
+        params = (candidate,)
+    else:
+        where = (
+            "SELECT 1 FROM scores sc "
+            "WHERE sc.sample_id = s.sample_id AND sc.candidate = ? "
+            "AND sc.model_snapshot = ?"
+        )
+        params = (candidate, model_snapshot)
+
     return [
         {
             "sample_id": r["sample_id"],
@@ -262,12 +295,33 @@ def samples_to_score(conn: sqlite3.Connection, candidate: str) -> list[dict[str,
         }
         for r in conn.execute(
             "SELECT s.sample_id, s.image, s.prompt, s.reference FROM samples s "
-            "WHERE NOT EXISTS ("
-            "  SELECT 1 FROM scores sc WHERE sc.sample_id = s.sample_id AND sc.candidate = ?"
-            ") ORDER BY s.sample_id",
-            (candidate,),
+            f"WHERE NOT EXISTS ({where}) ORDER BY s.sample_id",
+            params,
         )
     ]
+
+
+def score_snapshots(conn: sqlite3.Connection) -> dict[str, str | None]:
+    """The one snapshot that produced each candidate's stored scores.
+
+    Mixed snapshots are refused rather than attributed to whichever row happened to be
+    read first. The normal scoring path replaces every stale row before derivation, so a
+    mixture means the ledger is incomplete or was written outside that path.
+    """
+    grouped: dict[str, set[str | None]] = {}
+    for row in conn.execute("SELECT candidate, model_snapshot FROM scores"):
+        grouped.setdefault(row["candidate"], set()).add(row["model_snapshot"])
+
+    snapshots: dict[str, str | None] = {}
+    for candidate, values in grouped.items():
+        if len(values) != 1:
+            rendered = ", ".join(sorted(value or "unknown" for value in values))
+            raise ValueError(
+                f"{candidate} has scores from multiple model snapshots: {rendered}. "
+                "Re-run scoring before deriving a threshold."
+            )
+        snapshots[candidate] = next(iter(values))
+    return snapshots
 
 
 def failure_tags_used(conn: sqlite3.Connection) -> list[str]:

@@ -159,6 +159,39 @@ class TestUpgradingAnExistingLedger:
             assert row["verdict"] == "accept"
             assert row["provenance"] == "imported"
 
+    def test_existing_scores_survive_and_become_explicitly_unpinned(
+        self, tmp_path, monkeypatch
+    ):
+        path = tmp_path / "lensguard.db"
+        older = [m for m in db.MIGRATIONS if m[0] <= 5]
+        monkeypatch.setattr(db, "MIGRATIONS", older)
+        with db.open_ledger(path) as conn:
+            conn.execute(
+                "INSERT INTO samples "
+                "(sample_id, split, image, prompt, reference, created_at) "
+                "VALUES ('s1','calibration','a.png','p',NULL,'2026-01-01')"
+            )
+            conn.execute(
+                "INSERT INTO scores (sample_id, candidate, value, scored_at) "
+                "VALUES ('s1','clip',0.5,'2026-01-01')"
+            )
+            conn.execute(
+                "INSERT INTO prepared (candidate, model_id, prepared_at) "
+                "VALUES ('clip','openai/clip-vit-base-patch32','2026-01-01')"
+            )
+            conn.commit()
+
+        monkeypatch.undo()
+        with db.open_ledger(path) as conn:
+            score = conn.execute("SELECT * FROM scores").fetchone()
+            assert score["value"] == 0.5
+            assert score["model_snapshot"] is None
+            prepared = conn.execute("SELECT * FROM prepared").fetchone()
+            assert prepared["model_snapshot"] == "openai/clip-vit-base-patch32"
+            assert "model_id" not in {
+                row[1] for row in conn.execute("PRAGMA table_info(prepared)")
+            }
+
 
 class TestTheSchemaEnforcesWhatItClaims:
     def test_split_is_constrained(self, ledger):
@@ -188,7 +221,8 @@ class TestTheSchemaEnforcesWhatItClaims:
     def test_a_score_cannot_reference_a_missing_sample(self, ledger):
         with pytest.raises(sqlite3.IntegrityError):
             ledger.execute(
-                "INSERT INTO scores VALUES ('ghost','clip',0.5,'2026-01-01')"
+                "INSERT INTO scores (sample_id, candidate, value, scored_at) "
+                "VALUES ('ghost','clip',0.5,'2026-01-01')"
             )
 
     def test_one_score_per_sample_per_candidate(self, ledger):
@@ -196,9 +230,15 @@ class TestTheSchemaEnforcesWhatItClaims:
             "INSERT INTO samples (sample_id, split, image, created_at) "
             "VALUES ('s','calibration','a.png','2026-01-01')"
         )
-        ledger.execute("INSERT INTO scores VALUES ('s','clip',0.5,'2026-01-01')")
+        ledger.execute(
+            "INSERT INTO scores (sample_id, candidate, value, scored_at) "
+            "VALUES ('s','clip',0.5,'2026-01-01')"
+        )
         with pytest.raises(sqlite3.IntegrityError):
-            ledger.execute("INSERT INTO scores VALUES ('s','clip',0.9,'2026-01-01')")
+            ledger.execute(
+                "INSERT INTO scores (sample_id, candidate, value, scored_at) "
+                "VALUES ('s','clip',0.9,'2026-01-01')"
+            )
 
     def test_the_project_table_holds_exactly_one_row(self, ledger):
         ledger.execute("INSERT INTO project VALUES (1,'demo','2026-01-01')")

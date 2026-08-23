@@ -27,7 +27,7 @@ somewhere else.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 # What a candidate needs from a sample beyond the image itself. A sample missing one of
@@ -64,6 +64,9 @@ class Candidate:
     # here rather than reached for inside the scorer because `prefetch` has to know it
     # without importing anything.
     model_id: str = ""
+    # An immutable Hugging Face commit. A mutable branch name here would make an existing
+    # candidate produce different scores without changing its name.
+    model_revision: str = ""
     # 🔴 Whether anything can actually score with this. A descriptor may exist for something
     # we cannot yet run — the OpenAI judge, today — and the descriptor is worth having: it
     # is how `prepare` says "I know what openai:gpt-4o-mini is, and I cannot run it" rather
@@ -80,6 +83,17 @@ class Candidate:
     @property
     def needs_reference(self) -> bool:
         return NEEDS_REFERENCE in self.needs
+
+    @property
+    def model_snapshot(self) -> str | None:
+        """The exact checkpoint identity stored with scores and frozen artifacts."""
+        if not self.model_id:
+            return None
+        return (
+            f"{self.model_id}@{self.model_revision}"
+            if self.model_revision
+            else self.model_id
+        )
 
     def can_score(self, sample: dict[str, Any]) -> bool:
         """Does this sample carry what the candidate needs?
@@ -139,8 +153,10 @@ class Candidate:
         # The hub's own download progress is untouched: a real 600 MB fetch still narrates
         # itself, with genuine byte counts rather than a percentage we invented.
         with quiet_checkpoint_reports():
-            AutoModel.from_pretrained(self.model_id)
-            AutoProcessor.from_pretrained(self.model_id, backend="pil")
+            AutoModel.from_pretrained(self.model_id, revision=self.model_revision)
+            AutoProcessor.from_pretrained(
+                self.model_id, revision=self.model_revision, backend="pil"
+            )
 
 
 # The built-ins. Deliberately a plain list rather than a decorator-based plugin system:
@@ -158,6 +174,7 @@ BUILTIN: tuple[Candidate, ...] = (
         needs=(NEEDS_PROMPT,),
         speed="fast",
         model_id="openai/clip-vit-base-patch32",
+        model_revision="3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268",
     ),
     Candidate(
         name="dino",
@@ -170,6 +187,7 @@ BUILTIN: tuple[Candidate, ...] = (
         needs=(NEEDS_REFERENCE,),
         speed="fast",
         model_id="facebook/dino-vits16",
+        model_revision="abe3b354cb6a9b6f146096b14a4a9d7eecbcb4bd",
     ),
     Candidate(
         name="siglip",
@@ -188,6 +206,7 @@ BUILTIN: tuple[Candidate, ...] = (
         needs=(NEEDS_PROMPT,),
         speed="fast",
         model_id="google/siglip-base-patch16-224",
+        model_revision="7fd15f0689c79d79e38b1c2e2e2370a7bf2761ed",
     ),
     Candidate(
         name="lpips",
@@ -204,6 +223,12 @@ BUILTIN: tuple[Candidate, ...] = (
 )
 
 _BY_NAME = {c.name: c for c in BUILTIN}
+
+_MODEL_SETTINGS = {
+    "clip": ("clip_model", "clip_model_revision"),
+    "siglip": ("siglip_model", "siglip_model_revision"),
+    "dino": ("dino_model", "dino_model_revision"),
+}
 
 # Judges are addressed `provider:model`, so they match on prefix. Ollama needs nothing at
 # all — an HTTP POST to a local server — which is what keeps the default judge working on a
@@ -226,7 +251,21 @@ IMPLEMENTED_JUDGE_PROVIDERS = frozenset({"ollama"})
 def get(name: str) -> Candidate | None:
     """The candidate by name, or None if nothing here provides it."""
     if name in _BY_NAME:
-        return _BY_NAME[name]
+        candidate = _BY_NAME[name]
+        setting_names = _MODEL_SETTINGS.get(name)
+        if setting_names:
+            # Internal settings are a base dependency, but imported only when a configured
+            # model is requested. This keeps the descriptor table itself stdlib-only while
+            # ensuring prepare and scoring resolve the same id/revision pair.
+            from lensguard.config import settings  # noqa: PLC0415
+
+            model_field, revision_field = setting_names
+            return replace(
+                candidate,
+                model_id=getattr(settings, model_field),
+                model_revision=getattr(settings, revision_field),
+            )
+        return candidate
     provider, _, model = name.partition(":")
     if not model or provider not in _JUDGE_PROVIDERS:
         return None

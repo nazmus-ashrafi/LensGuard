@@ -49,10 +49,15 @@ class Settings(BaseSettings):
     device: str = "auto"
 
     # The models the metric candidates load — established hub implementations, never
-    # hand-rolled. Read only when the `[metrics]` extra is installed and a candidate runs.
+    # hand-rolled. Each id is paired with an immutable Hub commit so the same candidate
+    # cannot silently change underneath a frozen threshold. Override both fields together
+    # when deliberately testing a different checkpoint.
     clip_model: str = "openai/clip-vit-base-patch32"       # image <-> text agreement
+    clip_model_revision: str = "3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268"
     siglip_model: str = "google/siglip-base-patch16-224"   # image <-> text, sigmoid-trained
+    siglip_model_revision: str = "7fd15f0689c79d79e38b1c2e2e2370a7bf2761ed"
     dino_model: str = "facebook/dino-vits16"               # subject identity vs the reference
+    dino_model_revision: str = "abe3b354cb6a9b6f146096b14a4a9d7eecbcb4bd"
     lpips_net: str = "alex"                                 # perceptual-distance backbone
     resolution: int = 512                                  # square side images are scored at
 

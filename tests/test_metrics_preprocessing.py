@@ -17,6 +17,8 @@ So this file is the tripwire. The equality test is the load-bearing one.
 
 from __future__ import annotations
 
+from unittest.mock import Mock
+
 import pytest
 
 # The fast suite must stay green with no optional extras installed (AGENTS.md), and
@@ -83,6 +85,70 @@ class TestWithoutNetwork:
         assert metrics._to_dino_tensor(Image.new("L", (64, 64), 128)).shape == (1, 3, 224, 224)
 
 
+class TestPinnedModelLoaders:
+    """Prepare and scoring must resolve the same immutable Hub checkpoint."""
+
+    @staticmethod
+    def _model():
+        model = Mock()
+        model.to.return_value = model
+        model.eval.return_value = model
+        return model
+
+    def test_clip_loads_model_and_processor_at_the_pinned_revision(self, monkeypatch):
+        import transformers
+
+        model_loader = Mock(return_value=self._model())
+        processor_loader = Mock(return_value=object())
+        monkeypatch.setattr(metrics, "_clip", None)
+        monkeypatch.setattr(transformers.CLIPModel, "from_pretrained", model_loader)
+        monkeypatch.setattr(transformers.CLIPProcessor, "from_pretrained", processor_loader)
+
+        metrics._load_clip()
+
+        model_loader.assert_called_once_with(
+            settings.clip_model, revision=settings.clip_model_revision
+        )
+        processor_loader.assert_called_once_with(
+            settings.clip_model,
+            revision=settings.clip_model_revision,
+            backend="pil",
+        )
+
+    def test_siglip_loads_model_and_processor_at_the_pinned_revision(self, monkeypatch):
+        import transformers
+
+        model_loader = Mock(return_value=self._model())
+        processor_loader = Mock(return_value=object())
+        monkeypatch.setattr(metrics, "_siglip", None)
+        monkeypatch.setattr(transformers.SiglipModel, "from_pretrained", model_loader)
+        monkeypatch.setattr(transformers.AutoProcessor, "from_pretrained", processor_loader)
+
+        metrics._load_siglip()
+
+        model_loader.assert_called_once_with(
+            settings.siglip_model, revision=settings.siglip_model_revision
+        )
+        processor_loader.assert_called_once_with(
+            settings.siglip_model,
+            revision=settings.siglip_model_revision,
+            backend="pil",
+        )
+
+    def test_dino_loads_the_model_at_the_pinned_revision(self, monkeypatch):
+        import transformers
+
+        model_loader = Mock(return_value=self._model())
+        monkeypatch.setattr(metrics, "_dino", None)
+        monkeypatch.setattr(transformers.AutoModel, "from_pretrained", model_loader)
+
+        metrics._load_dino()
+
+        model_loader.assert_called_once_with(
+            settings.dino_model, revision=settings.dino_model_revision
+        )
+
+
 @pytest.mark.integration
 class TestAgainstTheRealProcessor:
     """Needs the hub (and torchvision, which exists locally but not on the Space)."""
@@ -95,7 +161,11 @@ class TestAgainstTheRealProcessor:
         """
         from transformers import AutoImageProcessor
 
-        processor = AutoImageProcessor.from_pretrained(settings.dino_model, backend="pil")
+        processor = AutoImageProcessor.from_pretrained(
+            settings.dino_model,
+            revision=settings.dino_model_revision,
+            backend="pil",
+        )
         image = _fixture_image()
         reference = processor(images=[image], return_tensors="pt")["pixel_values"]
         assert torch.allclose(metrics._to_dino_tensor(image), reference, atol=1e-6)
@@ -111,8 +181,16 @@ class TestAgainstTheRealProcessor:
         from transformers import AutoImageProcessor
 
         image = _fixture_image()
-        pil = AutoImageProcessor.from_pretrained(settings.dino_model, backend="pil")
-        tv = AutoImageProcessor.from_pretrained(settings.dino_model, backend="torchvision")
+        pil = AutoImageProcessor.from_pretrained(
+            settings.dino_model,
+            revision=settings.dino_model_revision,
+            backend="pil",
+        )
+        tv = AutoImageProcessor.from_pretrained(
+            settings.dino_model,
+            revision=settings.dino_model_revision,
+            backend="torchvision",
+        )
 
         a = pil(images=[image], return_tensors="pt")["pixel_values"]
         b = tv(images=[image], return_tensors="pt")["pixel_values"]

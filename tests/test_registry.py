@@ -176,6 +176,48 @@ class TestPrefetch:
         assert registry.get("clip").model_id == "openai/clip-vit-base-patch32"
         assert registry.get("dino").model_id == "facebook/dino-vits16"
 
+    def test_every_hugging_face_model_pins_an_immutable_revision(self):
+        expected = {
+            "clip": "3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268",
+            "siglip": "7fd15f0689c79d79e38b1c2e2e2370a7bf2761ed",
+            "dino": "abe3b354cb6a9b6f146096b14a4a9d7eecbcb4bd",
+        }
+        assert {
+            name: registry.get(name).model_revision for name in expected
+        } == expected
+        for name in expected:
+            candidate = registry.get(name)
+            assert candidate.model_snapshot == (
+                f"{candidate.model_id}@{candidate.model_revision}"
+            )
+
+    def test_prefetch_uses_the_pinned_revision_for_model_and_processor(
+        self, monkeypatch
+    ):
+        transformers = pytest.importorskip("transformers")
+        calls = []
+
+        def model(model_id, **kwargs):  # noqa: ANN001
+            calls.append(("model", model_id, kwargs))
+
+        def processor(model_id, **kwargs):  # noqa: ANN001
+            calls.append(("processor", model_id, kwargs))
+
+        monkeypatch.setattr(transformers.AutoModel, "from_pretrained", model)
+        monkeypatch.setattr(transformers.AutoProcessor, "from_pretrained", processor)
+
+        candidate = registry.get("clip")
+        candidate.prefetch()
+
+        assert calls == [
+            ("model", candidate.model_id, {"revision": candidate.model_revision}),
+            (
+                "processor",
+                candidate.model_id,
+                {"revision": candidate.model_revision, "backend": "pil"},
+            ),
+        ]
+
 
 class TestScoringDispatch:
     def test_ollama_is_dispatched_to_the_judge_scorer(self, monkeypatch, tmp_path):

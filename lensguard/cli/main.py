@@ -273,7 +273,7 @@ def _fetch_weights(names: list[str]) -> bool:
         # On its own line, finished with a newline: a first fetch prints the hub's real
         # byte-count progress bar, and sharing a line with it garbles both. Elapsed time
         # follows underneath.
-        typer.echo(f"    {candidate.name:<8} {candidate.model_id}")
+        typer.echo(f"    {candidate.name:<8} {candidate.model_snapshot}")
         start = time.monotonic()
         try:
             candidate.prefetch()
@@ -299,7 +299,7 @@ def _record_prepared(conn, names: list[str]) -> None:  # noqa: ANN001 - sqlite3.
     for name in names:
         candidate = registry.get(name)
         if candidate is not None:
-            store.record_prepared(conn, name, candidate.model_id)
+            store.record_prepared(conn, name, candidate.model_snapshot or "")
 
 
 def _print_prepare(summary: dict, ledger_path: Path) -> None:
@@ -407,7 +407,15 @@ def _prepare_late_additions(conn, names: list[str]) -> bool:  # noqa: ANN001 - s
     first") because the user chose it seconds ago and it announces itself before any compute
     starts. What it may never do is happen silently, mid-run.
     """
-    late = [n for n in names if n not in store.prepared_candidates(conn)]
+    from lensguard.candidates import registry  # noqa: PLC0415 — stdlib-only
+
+    prepared = store.prepared_snapshots(conn)
+    late = []
+    for name in names:
+        candidate = registry.get(name)
+        expected = candidate.model_snapshot if candidate else None
+        if prepared.get(name) != (expected or ""):
+            late.append(name)
     if not late:
         return True
 
@@ -452,12 +460,25 @@ def _score_corpus(conn, project_root: Path) -> bool:  # noqa: ANN001 - sqlite3.C
         # progress bar, and sharing a line with it garbles both. Same shape as the weight
         # fetch above.
         typer.echo(f"  {candidate.name:<20} scoring {pending} images")
+        if ":" in candidate.name:
+            typer.secho(
+                f"  {'':<20} waiting for Ollama — the first response may load the model",
+                fg=typer.colors.BRIGHT_BLACK,
+            )
+
+    def progressed(candidate, completed: int, total: int) -> None:  # noqa: ARG001
+        # This percentage is exact work completed, not an ETA. Image costs vary, especially
+        # when the first request loads a model, so LensGuard deliberately predicts no time.
+        percent = completed * 100 // total
+        typer.echo(
+            f"\r  {'':<20} processed {completed}/{total} images ({percent:>3}%)",
+            nl=completed == total,
+        )
 
     def finished(result: scoring.CandidateResult) -> None:
         if result.scored == 0 and result.skipped == 0:
             return
-        # Elapsed, never a percentage: we cannot compute one per image without pretending
-        # each costs the same, and a bar that lies is worse than a number that does not.
+        # Elapsed is retrospective; the progress percentage above never pretends it is an ETA.
         minutes, seconds = divmod(int(result.seconds), 60)
         typer.secho(f"  {'':<20} done ({minutes}:{seconds:02d})", fg=typer.colors.GREEN)
         if result.reason:
@@ -466,7 +487,12 @@ def _score_corpus(conn, project_root: Path) -> bool:  # noqa: ANN001 - sqlite3.C
     typer.echo("")
     try:
         scoring.score_corpus(
-            conn, names, project_root=project_root, on_start=started, on_finish=finished
+            conn,
+            names,
+            project_root=project_root,
+            on_start=started,
+            on_progress=progressed,
+            on_finish=finished,
         )
     except scoring.ScoringError as exc:
         typer.secho(f"\n✗ {exc}", fg=typer.colors.RED)

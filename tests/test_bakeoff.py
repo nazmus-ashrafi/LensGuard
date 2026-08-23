@@ -81,6 +81,22 @@ class TestInputsHash:
             cal, ho, ["good", "noise"]
         )
 
+    def test_changing_a_model_revision_changes_the_hash(self, project):
+        conn, _ = project
+        cal, ho = rows_of(conn)
+        before = bakeoff.inputs_hash(
+            cal,
+            ho,
+            ["clip"],
+            model_snapshots={"clip": "model@first-revision"},
+        )
+        assert bakeoff.inputs_hash(
+            cal,
+            ho,
+            ["clip"],
+            model_snapshots={"clip": "model@different-revision"},
+        ) != before
+
 
 class TestTheCachedRunGuard:
     def test_an_unchanged_rerun_is_served_from_cache(self, project):
@@ -182,6 +198,42 @@ class TestTheReport:
         conn.commit()
         report, _ = bakeoff.run(conn, tmp / "lensguard.json")
         assert report["corpus"]["all_labels_blind"] is False
+
+    def test_a_builtin_model_snapshot_is_frozen_beside_its_result(self, tmp_path):
+        from lensguard.candidates import registry
+
+        with db.open_ledger(tmp_path / "lensguard.db") as conn:
+            store.set_project(conn, "snapshot")
+            candidate = registry.get("clip")
+            for i in range(80):
+                accept = i % 2 == 0
+                sid = f"s{i}"
+                store.add_sample(
+                    conn,
+                    sid,
+                    "calibration" if i < 56 else "heldout",
+                    "i.png",
+                    prompt="p",
+                )
+                store.add_score(
+                    conn,
+                    sid,
+                    "clip",
+                    0.9 if accept else 0.1,
+                    model_snapshot=candidate.model_snapshot,
+                )
+                store.add_label(
+                    conn,
+                    sid,
+                    "accept" if accept else "reject",
+                    provenance=store.STUDIO,
+                    scores_were_blind=True,
+                )
+            conn.commit()
+            report = bakeoff.build_report(conn, ["clip"])
+
+        assert report["leaderboard"][0]["model_snapshot"] == candidate.model_snapshot
+        assert report["chosen"]["model_snapshot"] == candidate.model_snapshot
 
 
 class TestRefusals:
@@ -341,31 +393,60 @@ class TestTheConfigCannotDriftPastPrepare:
 
     def test_prepare_records_what_it_fetched(self, tmp_path):
         with db.open_ledger(tmp_path / "lensguard.db") as conn:
-            store.record_prepared(conn, "clip", "openai/clip-vit-base-patch32")
+            store.record_prepared(conn, "clip", "openai/clip-vit-base-patch32@revision")
             conn.commit()
-            assert store.prepared_candidates(conn) == {"clip"}
+            assert store.prepared_snapshots(conn) == {
+                "clip": "openai/clip-vit-base-patch32@revision"
+            }
 
     def test_a_candidate_added_later_is_visible_as_unprepared(self, tmp_path):
         with db.open_ledger(tmp_path / "lensguard.db") as conn:
-            store.record_prepared(conn, "clip", "openai/clip-vit-base-patch32")
+            store.record_prepared(conn, "clip", "openai/clip-vit-base-patch32@revision")
             conn.commit()
             config_names = ["clip", "siglip"]
-            late = [n for n in config_names if n not in store.prepared_candidates(conn)]
+            prepared = store.prepared_snapshots(conn)
+            late = [n for n in config_names if n not in prepared]
         assert late == ["siglip"], (
             "without this diff, bake-off cannot tell a prepared candidate from one the "
             "user added afterwards, and the second downloads mid-run"
         )
+
+    def test_a_changed_model_revision_is_prepared_again(
+        self, tmp_path, monkeypatch
+    ):
+        from lensguard.candidates import registry
+        from lensguard.cli import main
+
+        current = registry.get("clip").model_snapshot
+        with db.open_ledger(tmp_path / "lensguard.db") as conn:
+            store.record_prepared(
+                conn, "clip", "openai/clip-vit-base-patch32@old-revision"
+            )
+            conn.commit()
+            requested = []
+
+            def prepare(names):  # noqa: ANN001
+                requested.extend(names)
+                return True
+
+            monkeypatch.setattr(main, "_report_availability", prepare)
+            assert main._prepare_late_additions(conn, ["clip"]) is True
+            assert store.prepared_snapshots(conn)["clip"] == current
+
+        assert requested == ["clip"]
 
     def test_re_preparing_updates_rather_than_duplicates(self, tmp_path):
         with db.open_ledger(tmp_path / "lensguard.db") as conn:
             store.record_prepared(conn, "clip", "old/model")
             store.record_prepared(conn, "clip", "new/model")
             conn.commit()
-            row = conn.execute("SELECT model_id FROM prepared WHERE candidate='clip'").fetchone()
-        assert row["model_id"] == "new/model"
+            row = conn.execute(
+                "SELECT model_snapshot FROM prepared WHERE candidate='clip'"
+            ).fetchone()
+        assert row["model_snapshot"] == "new/model"
 
     def test_an_imported_project_has_prepared_nothing(self, tmp_path):
         # The `import` side door never runs prepare, so there is nothing to diff against —
         # and nothing to download either, since its scores arrived in the CSV.
         with db.open_ledger(tmp_path / "lensguard.db") as conn:
-            assert store.prepared_candidates(conn) == set()
+            assert store.prepared_snapshots(conn) == {}

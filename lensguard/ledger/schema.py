@@ -178,6 +178,18 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
             """,
         ],
     ),
+    (
+        6,
+        [
+            # A score without the checkpoint that produced it is not safely reusable.
+            # Existing rows become NULL deliberately: their model revision is unknown, so
+            # a future built-in scoring pass recomputes them instead of guessing.
+            "ALTER TABLE scores ADD COLUMN model_snapshot TEXT",
+            # This table always stored what prepare fetched; now the value includes the
+            # immutable revision, so name it after the fact it actually carries.
+            "ALTER TABLE prepared RENAME COLUMN model_id TO model_snapshot",
+        ],
+    ),
 ]
 
 LATEST_VERSION = MIGRATIONS[-1][0]

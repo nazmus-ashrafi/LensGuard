@@ -36,6 +36,7 @@ class Gate:
     """
 
     candidate: str
+    model_snapshot: str | None
     threshold: float
     #: False for a distance like LPIPS, where a LOW score is good. Frozen with the threshold
     #: because a gate evaluated in the wrong direction passes exactly what it should block.
@@ -77,6 +78,7 @@ class Gate:
             )
         return cls(
             candidate=chosen["candidate"],
+            model_snapshot=chosen.get("model_snapshot"),
             threshold=chosen["threshold"],
             # Defaults True only so an artifact written before this field existed still
             # loads; every artifact this build writes carries it explicitly.

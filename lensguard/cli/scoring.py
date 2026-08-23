@@ -54,6 +54,7 @@ def score_corpus(
     *,
     project_root: Path,
     on_start=None,
+    on_progress=None,
     on_finish=None,
 ) -> list[CandidateResult]:
     """Score every sample each candidate can judge. Returns one result per candidate.
@@ -74,7 +75,9 @@ def score_corpus(
                 f"Known: {', '.join(registry.names())}, ollama:<model>, openai:<model>."
             )
 
-        pending = store.samples_to_score(conn, name)
+        pending = store.samples_to_score(
+            conn, name, model_snapshot=candidate.model_snapshot
+        )
         total = conn.execute("SELECT COUNT(*) AS n FROM samples").fetchone()["n"]
         already = total - len(pending)
 
@@ -83,14 +86,17 @@ def score_corpus(
 
         started = time.monotonic()
         scored = skipped = 0
-        for sample in pending:
+        for completed, sample in enumerate(pending, start=1):
             if not candidate.can_score(sample):
                 # Not a failure: a text metric cannot judge an image with no prompt. It is
                 # reported as coverage, and the leaderboard skips a candidate whose
                 # coverage is too thin *with its reason* rather than ranking it on whatever
                 # subset it happened to manage.
                 skipped += 1
+                if on_progress:
+                    on_progress(candidate, completed, len(pending))
                 continue
+
             image_path = (project_root / sample["image"]).resolve()
             if not image_path.is_relative_to(project_root.resolve()):
                 raise ScoringError(f"{sample['image']} lies outside the project directory.")
@@ -116,9 +122,18 @@ def score_corpus(
                 ) from exc
             if value is None:
                 skipped += 1
-                continue
-            store.add_score(conn, sample["sample_id"], name, float(value))
-            scored += 1
+            else:
+                store.add_score(
+                    conn,
+                    sample["sample_id"],
+                    name,
+                    float(value),
+                    model_snapshot=candidate.model_snapshot,
+                )
+                scored += 1
+
+            if on_progress:
+                on_progress(candidate, completed, len(pending))
 
         conn.commit()
         result = CandidateResult(

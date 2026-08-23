@@ -24,7 +24,13 @@ from lensguard.core import artifact, leaderboard
 from lensguard.ledger import store
 
 
-def inputs_hash(calibration: list[dict], heldout: list[dict], candidates: list[str]) -> str:
+def inputs_hash(
+    calibration: list[dict],
+    heldout: list[dict],
+    candidates: list[str],
+    *,
+    model_snapshots: dict[str, str | None] | None = None,
+) -> str:
     """A digest of everything that could change the answer.
 
     Deliberately covers the labels themselves, not just their count: relabelling one image
@@ -33,6 +39,10 @@ def inputs_hash(calibration: list[dict], heldout: list[dict], candidates: list[s
     """
     material = {
         "candidates": sorted(candidates),
+        # A pinned model revision is part of the input even if it happens to produce the
+        # same floating-point scores. Otherwise a cached artifact could keep naming the
+        # previous snapshot after the implementation deliberately changes checkpoints.
+        "model_snapshots": model_snapshots or {},
         "rows": [
             [r["sample_id"], r["verdict"], *(
                 f"{k}={r[k]!r}" for k in sorted(r) if k.endswith("_score")
@@ -134,6 +144,7 @@ def build_report(
     # deployable gate, contradicting the refusal to rank inside the noise band.
     chosen = winners[0] if winners and not winners[0].ties_with else None
     counts = store.counts(conn)
+    score_snapshots = store.score_snapshots(conn)
 
     return {
         "artifact_version": artifact.ARTIFACT_VERSION,
@@ -155,6 +166,7 @@ def build_report(
         "leaderboard": [
             {
                 "candidate": e.candidate,
+                "model_snapshot": score_snapshots.get(e.candidate),
                 # A conjunction has no single threshold — it is its components' thresholds.
                 "threshold": None if (e.skipped_reason or e.is_composite) else e.threshold,
                 "applicable": e.applicable,
@@ -173,6 +185,7 @@ def build_report(
         "chosen": (
             {
                 "candidate": chosen.candidate,
+                "model_snapshot": score_snapshots.get(chosen.candidate),
                 "threshold": chosen.threshold,
                 # Frozen with the threshold: without it, `Gate.check()` in a user's own
                 # pipeline would evaluate a distance backwards and pass exactly the images
@@ -306,7 +319,12 @@ def run(conn: sqlite3.Connection, out: Path, *, force: bool = False) -> tuple[di
             "against these labels. `bake-off` reports measurements; with none, it has no "
             "finding to report — not even a negative one."
         )
-    digest = inputs_hash(calibration, heldout, names)
+    digest = inputs_hash(
+        calibration,
+        heldout,
+        names,
+        model_snapshots=store.score_snapshots(conn),
+    )
 
     cached = store.find_run(conn, digest)
     if cached is not None and not force:

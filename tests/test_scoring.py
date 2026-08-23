@@ -94,6 +94,23 @@ class TestItScoresTheCorpus:
         assert result.scored == 6
         assert all(isinstance(path, Path) for path in received)
 
+    def test_progress_reports_each_processed_image_exactly(self, project, fake_clip):
+        conn, root = project
+        store.add_sample(conn, "noprompt", "calibration", "images/s0.png")
+        conn.commit()
+        progress = []
+
+        scoring.score_corpus(
+            conn,
+            ["clip"],
+            project_root=root,
+            on_progress=lambda candidate, completed, total: progress.append(
+                (candidate.name, completed, total)
+            ),
+        )
+
+        assert progress == [("clip", completed, 7) for completed in range(1, 8)]
+
 
 class TestResumability:
     def test_a_second_pass_recomputes_nothing(self, project, fake_clip):
@@ -112,8 +129,9 @@ class TestResumability:
 
     def test_a_partially_scored_corpus_finishes_the_rest(self, project, fake_clip):
         conn, root = project
-        store.add_score(conn, "s0", "clip", 0.9)
-        store.add_score(conn, "s1", "clip", 0.9)
+        snapshot = registry.get("clip").model_snapshot
+        store.add_score(conn, "s0", "clip", 0.9, model_snapshot=snapshot)
+        store.add_score(conn, "s1", "clip", 0.9, model_snapshot=snapshot)
         conn.commit()
         [result] = scoring.score_corpus(conn, ["clip"], project_root=root)
         assert result.scored == 4
@@ -121,13 +139,40 @@ class TestResumability:
 
     def test_an_existing_score_is_not_overwritten(self, project, fake_clip):
         conn, root = project
-        store.add_score(conn, "s0", "clip", 0.9123)
+        store.add_score(
+            conn,
+            "s0",
+            "clip",
+            0.9123,
+            model_snapshot=registry.get("clip").model_snapshot,
+        )
         conn.commit()
         scoring.score_corpus(conn, ["clip"], project_root=root)
         value = conn.execute(
             "SELECT value FROM scores WHERE sample_id='s0' AND candidate='clip'"
         ).fetchone()["value"]
         assert value == 0.9123
+
+    def test_a_score_from_an_old_model_snapshot_is_recomputed(self, project, fake_clip):
+        conn, root = project
+        store.add_score(
+            conn,
+            "s0",
+            "clip",
+            0.9123,
+            model_snapshot="openai/clip-vit-base-patch32@old-revision",
+        )
+        conn.commit()
+
+        [result] = scoring.score_corpus(conn, ["clip"], project_root=root)
+
+        assert result.scored == 6
+        row = conn.execute(
+            "SELECT value, model_snapshot FROM scores "
+            "WHERE sample_id='s0' AND candidate='clip'"
+        ).fetchone()
+        assert row["value"] == 0.5
+        assert row["model_snapshot"] == registry.get("clip").model_snapshot
 
 
 class TestWhatACandidateCannotJudge:

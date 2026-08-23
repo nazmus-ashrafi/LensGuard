@@ -107,10 +107,19 @@ def _load_clip():
     if _clip is None:
         from transformers import CLIPModel, CLIPProcessor
 
-        log.info("loading CLIP: %s", settings.clip_model)
+        log.info("loading CLIP: %s@%s", settings.clip_model, settings.clip_model_revision)
         with quiet_checkpoint_reports():
-            model = CLIPModel.from_pretrained(settings.clip_model).to(_device()).eval()
-            _clip = (model, CLIPProcessor.from_pretrained(settings.clip_model, backend="pil"))
+            model = CLIPModel.from_pretrained(
+                settings.clip_model, revision=settings.clip_model_revision
+            ).to(_device()).eval()
+            _clip = (
+                model,
+                CLIPProcessor.from_pretrained(
+                    settings.clip_model,
+                    revision=settings.clip_model_revision,
+                    backend="pil",
+                ),
+            )
     return _clip
 
 
@@ -119,13 +128,26 @@ def _load_siglip():
     if _siglip is None:
         from transformers import AutoProcessor, SiglipModel
 
-        log.info("loading SigLIP: %s", settings.siglip_model)
+        log.info(
+            "loading SigLIP: %s@%s",
+            settings.siglip_model,
+            settings.siglip_model_revision,
+        )
         with quiet_checkpoint_reports():
-            model = SiglipModel.from_pretrained(settings.siglip_model).to(_device()).eval()
+            model = SiglipModel.from_pretrained(
+                settings.siglip_model, revision=settings.siglip_model_revision
+            ).to(_device()).eval()
         # `backend="pil"` for the same two reasons CLIP pins it: torchvision may be absent,
         # and two preprocessing paths would produce two slightly different scores against
         # one shared threshold.
-        _siglip = (model, AutoProcessor.from_pretrained(settings.siglip_model, backend="pil"))
+        _siglip = (
+            model,
+            AutoProcessor.from_pretrained(
+                settings.siglip_model,
+                revision=settings.siglip_model_revision,
+                backend="pil",
+            ),
+        )
     return _siglip
 
 
@@ -164,9 +186,11 @@ def _load_dino():
     if _dino is None:
         from transformers import AutoModel
 
-        log.info("loading DINO: %s", settings.dino_model)
+        log.info("loading DINO: %s@%s", settings.dino_model, settings.dino_model_revision)
         with quiet_checkpoint_reports():
-            _dino = AutoModel.from_pretrained(settings.dino_model).to(_device()).eval()
+            _dino = AutoModel.from_pretrained(
+                settings.dino_model, revision=settings.dino_model_revision
+            ).to(_device()).eval()
     return _dino
 
 
