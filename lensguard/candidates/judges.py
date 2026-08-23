@@ -108,6 +108,11 @@ def _ollama(model: str, image: Any, prompt: str) -> float:
             }
         ],
         "stream": False,
+        # A reasoning-capable vision model can spend its entire response budget thinking
+        # and return empty content for this one-number task. Observed with qwen3.5:4b:
+        # done_reason="length", 15k characters of thinking, content="". Disabling thinking
+        # returned the rating in two tokens and preserves the scalar judge contract.
+        "think": False,
     }
     request = urllib.request.Request(
         url,

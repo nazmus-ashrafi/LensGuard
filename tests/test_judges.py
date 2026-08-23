@@ -86,6 +86,7 @@ class TestOllamaRequest:
         assert seen["timeout"] == 12.5
         assert seen["payload"]["model"] == "llava"
         assert seen["payload"]["stream"] is False
+        assert seen["payload"]["think"] is False
         [message] = seen["payload"]["messages"]
         assert message["role"] == "user"
         assert "A blue mug in snow" in message["content"]
