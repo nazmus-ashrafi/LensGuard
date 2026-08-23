@@ -35,11 +35,13 @@ def test_packaged_demo_reproduces_the_finding(tmp_path):
     assert summary["samples"] == 150
     assert not cached
 
-    # The finding the demo exists to show: clipi wins, but only just.
-    assert report["chosen"]["candidate"] == "clipi"
-    assert report["chosen"]["youden_j"] == pytest.approx(0.5714, abs=1e-3)
+    # The finding the demo exists to show: three metrics work, but the evidence cannot
+    # separate them. The first leaderboard row must not silently become a frozen choice.
+    assert report["chosen"] is None
+    assert report["honesty"]["no_candidate_beat_chance"] is False
 
     board = {e["candidate"]: e for e in report["leaderboard"] if e.get("applicable")}
+    assert board["clipi"]["heldout"]["youden_j"] == pytest.approx(0.5714, abs=1e-3)
     for name in ("clipi", "dino", "dinov2"):
         assert board[name]["heldout"]["beats_chance"] is True
     # The honesty machinery on display: the three identity metrics cannot be separated at
@@ -79,6 +81,7 @@ def test_ensure_demo_project_fetches_and_caches(tmp_path, monkeypatch):
     out = demo.ensure_demo_project()
 
     assert out == project
+    assert demo.is_demo_project(project)
     assert (project / "corpus.csv").exists()  # copied from the packaged corpus
     assert (project / "images" / "a.jpg").read_bytes() == b"generated-a"
     assert (project / "references" / "a.jpg").exists()

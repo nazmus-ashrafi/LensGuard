@@ -15,7 +15,7 @@ import typer
 
 from lensguard import project as config_file
 from lensguard.cli import bakeoff, importer, prepare, scoring
-from lensguard.core import artifact
+from lensguard.core import artifact, leaderboard
 from lensguard.core import split as splitter
 from lensguard.ledger import db, store
 
@@ -659,9 +659,13 @@ def _print_report(report: dict, *, cached: bool, out: Path, conn) -> None:
     if honesty["selection_effect"]:
         typer.secho(f"  ⚠ Selection effect. {honesty['selection_effect']}", fg=typer.colors.YELLOW)
     if honesty["labels_to_separate"]:
+        label_estimate = honesty["labels_to_separate"]
+        if type(label_estimate) in (int, float):
+            label_estimate = leaderboard.rough_label_scale(label_estimate)
         typer.secho(
             f"  ⚠ Cannot separate the leaders at this sample size. "
-            f"~{honesty['labels_to_separate']} more labels would.",
+            f"A rough estimate suggests {label_estimate} more labels "
+            "would be needed.",
             fg=typer.colors.YELLOW,
         )
     if honesty["majority_baseline"]:

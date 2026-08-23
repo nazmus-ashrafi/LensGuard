@@ -136,6 +136,37 @@ class TestTheReport:
         noise = next(r for r in report["leaderboard"] if r["candidate"] == "noise")
         assert not noise["heldout"]["beats_chance"]
 
+    def test_indistinguishable_candidates_do_not_become_the_frozen_choice(self, tmp_path):
+        """🔴 A ranked row is not necessarily a statistically supported winner.
+
+        Two identical candidates both work, but choosing the first one would invent a
+        distinction the held-out evidence does not contain and freeze it for deployment.
+        """
+        with db.open_ledger(tmp_path / "lensguard.db") as conn:
+            store.set_project(conn, "tied")
+            for i in range(80):
+                accept = i % 2 == 0
+                split = "calibration" if i < 56 else "heldout"
+                sid = f"s{i}"
+                store.add_sample(conn, sid, split, "i.png")
+                for candidate in ("x", "y"):
+                    store.add_score(conn, sid, candidate, 0.9 if accept else 0.1)
+                store.add_label(
+                    conn,
+                    sid,
+                    "accept" if accept else "reject",
+                    provenance=store.STUDIO,
+                    scores_were_blind=True,
+                )
+            conn.commit()
+
+            report = bakeoff.build_report(conn)
+
+        assert report["honesty"]["no_candidate_beat_chance"] is False
+        assert report["chosen"] is None, (
+            "overlapping leaders must remain equally supported, not freeze the first row"
+        )
+
     def test_the_artifact_is_written_and_loadable(self, project):
         conn, tmp = project
         out = tmp / "lensguard.json"

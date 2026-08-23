@@ -129,7 +129,10 @@ def build_report(
         if e.applicable and not e.is_composite and e.heldout.youden_j is not None
     ]
     winners = [e for e in usable if e.heldout.beats_chance]
-    chosen = winners[0] if winners else None
+    # A leading row is not a supported choice when its interval overlaps another
+    # candidate's. Freezing the first row anyway would turn arbitrary sort order into a
+    # deployable gate, contradicting the refusal to rank inside the noise band.
+    chosen = winners[0] if winners and not winners[0].ties_with else None
     counts = store.counts(conn)
 
     return {
@@ -179,10 +182,7 @@ def build_report(
                 "j_low": chosen.heldout.j_low,
                 "j_high": chosen.heldout.j_high,
                 "enforceable": True,
-                "caveat": (
-                    f"ties with {', '.join(chosen.ties_with)} at this sample size"
-                    if chosen.ties_with else None
-                ),
+                "caveat": None,
             }
             if chosen else None
         ),

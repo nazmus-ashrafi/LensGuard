@@ -121,6 +121,8 @@ export interface Report {
   artifact_version: number
   derived_at: string
   project: string | null
+  /** True only for the curated project assembled by `lensguard demo`. */
+  demo: boolean
   run_id?: string
   corpus: {
     total: number
@@ -146,7 +148,7 @@ export interface Report {
   } | null
   honesty: {
     selection_effect: string | null
-    labels_to_separate: number | null
+    labels_to_separate: string | null
     majority_baseline: number | null
     no_candidate_beat_chance: boolean
   }

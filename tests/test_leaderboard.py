@@ -184,6 +184,14 @@ class TestTiesAndHonesty:
         cal = separable()
         assert leaderboard.labels_needed_to_separate(leaderboard.build(cal, cal, ["good"], {"good": True})) is None
 
+    def test_label_estimates_are_reported_as_rough_scales(self):
+        assert [
+            leaderboard.rough_label_scale(80),
+            leaderboard.rough_label_scale(800),
+            leaderboard.rough_label_scale(6_850),
+            leaderboard.rough_label_scale(68_500),
+        ] == ["dozens", "hundreds", "several thousand", "tens of thousands"]
+
 
 class TestMetricDirection:
     """A distance metric must not be scored as though higher were better.

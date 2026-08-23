@@ -31,7 +31,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from lensguard import labelmodel, project
+from lensguard import demo, labelmodel, project
+from lensguard.core import leaderboard
 from lensguard.ledger import db, store
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
@@ -132,6 +133,15 @@ def create_app(project_root: Path) -> FastAPI:
                     detail="No bake-off has been run yet. Run `lensguard bake-off`.",
                 )
             report = json.loads(run["metrics"])
+            legacy_estimate = report["honesty"].get("labels_to_separate")
+            if type(legacy_estimate) in (int, float):
+                report["honesty"]["labels_to_separate"] = leaderboard.rough_label_scale(
+                    legacy_estimate
+                )
+            # Presentation context only; it does not enter the frozen result or its maths.
+            # The packaged benchmark has known provenance, so the Studio can avoid treating
+            # it like an arbitrary user-imported CSV while still describing it honestly.
+            report["demo"] = demo.is_demo_project(project_root)
             # The contamination counter, surfaced where the numbers it qualifies are read.
             report["holdout_queries"] = [dict(q) for q in store.holdout_queries(conn)]
             return report

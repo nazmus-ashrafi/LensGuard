@@ -404,17 +404,33 @@ def selection_effect(entries: list[Entry], n_heldout: int) -> str | None:
     leader = usable[0]
     return (
         f"{len(usable)} candidates were scored on the same {n_heldout} held-out images and "
-        f"the leader was chosen by that result. {leader.candidate}'s "
-        f"J = {leader.heldout.youden_j:+.2f} is an upper bound, not an estimate."
+        f"the highest observed result was {leader.candidate} at "
+        f"J = {leader.heldout.youden_j:+.2f}. That number is an upper bound, not an estimate."
     )
 
 
-def labels_needed_to_separate(entries: list[Entry]) -> int | None:
-    """A rough count of extra labels that would resolve the leader's ties.
+def rough_label_scale(needed: float) -> str:
+    """Turn a planning calculation into the coarse scale the evidence supports."""
+    if needed < 100:
+        return "dozens"
+    if needed < 1_000:
+        return "hundreds"
+    if needed < 10_000:
+        return "several thousand"
+    if needed < 100_000:
+        return "tens of thousands"
+    if needed < 1_000_000:
+        return "hundreds of thousands"
+    return "millions"
+
+
+def labels_needed_to_separate(entries: list[Entry]) -> str | None:
+    """A rough scale of extra labels that might resolve the leader's ties.
 
     Interval width scales roughly as 1/sqrt(n), so halving it takes about four times the
-    data. Deliberately reported as an order of magnitude, rounded to something a person
-    would actually act on, because pretending to know it precisely would be its own lie.
+    data. The assumptions are too strong for an exact count, so only the order of magnitude
+    leaves this function; exposing the intermediate number would imply certainty we do not
+    have.
     """
     usable = [
         e for e in entries
@@ -433,5 +449,5 @@ def labels_needed_to_separate(entries: list[Entry]) -> int | None:
         return None
     width = leader.heldout.j_high - leader.heldout.j_low
     factor = (width / closest) ** 2
-    needed = leader.heldout.n * (factor - 1)
-    return max(25, int(round(needed / 25) * 25))
+    needed = max(25, leader.heldout.n * (factor - 1))
+    return rough_label_scale(needed)

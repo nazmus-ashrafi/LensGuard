@@ -11,7 +11,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from lensguard import labelmodel
+from lensguard import demo, labelmodel
 from lensguard.project import ConfigError
 from lensguard.cli import bakeoff
 from lensguard.ledger import db, store
@@ -67,12 +67,35 @@ class TestReport:
         report = client.get("/api/report").json()
         assert report["corpus"]["calibration"] == 8
         assert report["leaderboard"][0]["candidate"] == "good"
+        assert report["demo"] is False
+
+    def test_the_packaged_demo_is_identified_by_its_marker(self, project):
+        (project / demo.MARKER).write_text("packaged demo\n", encoding="utf-8")
+
+        report = TestClient(create_app(project)).get("/api/report").json()
+
+        assert report["demo"] is True
 
     def test_the_holdout_counter_travels_with_the_numbers(self, client):
         report = client.get("/api/report").json()
         assert len(report["holdout_queries"]) == 1, (
             "the count belongs where the numbers it qualifies are read, not in a footnote"
         )
+
+    def test_a_legacy_exact_label_estimate_is_coarsened_when_read(self, project):
+        with db.open_ledger(project / db.DB_FILENAME) as conn:
+            run = store.latest_run(conn)
+            report = json.loads(run["metrics"])
+            report["honesty"]["labels_to_separate"] = 6_850
+            conn.execute(
+                "UPDATE runs SET metrics = ? WHERE run_id = ?",
+                (json.dumps(report), run["run_id"]),
+            )
+            conn.commit()
+
+        report = TestClient(create_app(project)).get("/api/report").json()
+
+        assert report["honesty"]["labels_to_separate"] == "several thousand"
 
     def test_reading_the_report_never_runs_a_bakeoff(self, client, project):
         """Opening or refreshing the Studio must not touch the held-out split.

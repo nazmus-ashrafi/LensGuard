@@ -35,6 +35,9 @@ MANIFEST = DEMO_DIR / "manifest.json"
 #: The project name the demo ledger is created under.
 PROJECT_NAME = "DreamBench++ · concept preservation"
 
+#: Identifies the packaged demo without relying on its display name or cache path.
+MARKER = ".lensguard-demo"
+
 
 class DemoError(Exception):
     """The demo project could not be prepared, with a reason the user can act on."""
@@ -53,6 +56,11 @@ def _cache_root() -> Path:
 def demo_project_dir() -> Path:
     """Where the demo project is assembled and its images cached."""
     return _cache_root() / "demo" / "dreambench-concept"
+
+
+def is_demo_project(project: Path) -> bool:
+    """Whether a project was assembled by ``lensguard demo``."""
+    return (project / MARKER).is_file()
 
 
 def _load_manifest() -> dict:
@@ -112,6 +120,9 @@ def ensure_demo_project() -> Path:
     """
     project = demo_project_dir()
     project.mkdir(parents=True, exist_ok=True)
+    marker = project / MARKER
+    if not marker.exists():
+        marker.write_text("LensGuard packaged demo\n", encoding="utf-8")
 
     # The scores + labels, copied out of the wheel so the report works offline.
     if not (project / "corpus.csv").exists():

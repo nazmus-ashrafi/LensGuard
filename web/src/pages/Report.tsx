@@ -19,10 +19,9 @@ import { RocCurve } from "@/components/evaluation/RocCurve"
  * page that re-derives what it displays can drift from what was actually frozen, and then
  * the page and the record disagree about what was measured.
  *
- * The honesty blocks are deliberately placed **above** the per-candidate detail rather than
- * in a footer. A reader who stops after the leaderboard must still have seen them, because
- * the leaderboard on its own is exactly the misleading artifact this product exists to
- * criticise elsewhere.
+ * The decision card sits above the per-candidate detail rather than in a footer. A reader who
+ * stops after the leaderboard must still see whether there is one winner, several supported
+ * candidates, or none, because the leaderboard alone invites a ranking the evidence may not.
  */
 
 function signed(value: number | null | undefined) {
@@ -55,13 +54,6 @@ function IntervalBar({ p }: { p: Performance }) {
 function Verdict({ entry }: { entry: LeaderboardEntry }) {
   if (!entry.applicable) {
     return <span className="text-xs text-muted-foreground">{entry.skipped_reason}</span>
-  }
-  if (entry.composite) {
-    return (
-      <span className="text-xs text-muted-foreground">
-        {entry.heldout.beats_chance ? "beats chance · " : ""}measured, not fitted
-      </span>
-    )
   }
   if (entry.heldout.beats_chance) {
     return <span className="text-sm font-medium text-emerald-600 dark:text-emerald-400">beats chance</span>
@@ -131,7 +123,12 @@ export function Report() {
 
   const r = report.data
   const usable = r.leaderboard.filter((e) => e.applicable && !e.composite)
-  const combined = r.leaderboard.find((e) => e.composite && e.applicable)
+  const tiedLeaders = usable.filter(
+    (e) => e.heldout.beats_chance && e.ties_with.length > 0,
+  )
+  const tiedLeaderNames = new Intl.ListFormat("en", { type: "conjunction" }).format(
+    tiedLeaders.map((e) => e.candidate),
+  )
 
   return (
     <section className="space-y-8">
@@ -154,7 +151,8 @@ export function Report() {
         </p>
       </header>
 
-      {(r.corpus.label_provenance === "imported" || r.corpus.label_provenance === "mixed") && (
+      {!r.demo &&
+        (r.corpus.label_provenance === "imported" || r.corpus.label_provenance === "mixed") && (
         <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-4 text-sm">
           <span className="font-semibold">These verdicts were imported.</span> LensGuard did
           not run the labelling session, so it cannot verify that the labeller was unable to
@@ -200,21 +198,11 @@ export function Report() {
             </tr>
           </thead>
           <tbody>
-            {r.leaderboard.map((e) => (
-              <tr
-                key={e.candidate}
-                className={`border-t border-border align-top ${
-                  e.composite ? "bg-muted/40" : ""
-                }`}
-              >
+            {r.leaderboard.filter((e) => !e.composite).map((e) => (
+              <tr key={e.candidate} className="border-t border-border align-top">
                 <td className="py-3 pr-4">
                   <span className="font-mono text-sm font-semibold">{e.candidate}</span>
-                  {e.composite && (
-                    <div className="text-xs text-muted-foreground">
-                      {e.components.join(" AND ")}
-                    </div>
-                  )}
-                  {e.applicable && !e.composite && e.threshold !== null && (
+                  {e.applicable && e.threshold !== null && (
                     <div className="text-xs text-muted-foreground">
                       threshold {e.threshold.toFixed(4)}
                     </div>
@@ -243,40 +231,52 @@ export function Report() {
         </table>
       </div>
 
-      {r.leaderboard.some((e) => e.composite) && (
-        <div className="rounded-md border border-border bg-muted/30 p-4 text-sm">
-          <span className="font-semibold">About “all of them”.</span> That row is the rule a
-          pipeline would actually deploy — an image passes only if{" "}
-          <span className="font-medium">every</span> candidate passes. It is{" "}
-          <span className="font-medium">measured, not fitted</span>: each threshold was
-          chosen to maximise its own candidate's J, and the conjunction of individually
-          optimal thresholds is generally not the best conjunction. Fitting it jointly would
-          mean sweeping a grid of threshold pairs against a handful of accepts, which finds a
-          corner that separates the calibration split perfectly and generalises to nothing.
-          So this number is what <em>this specific rule</em> does — neither the best
-          achievable combined gate nor an estimate of one. It is also excluded from the
-          winner above, because the frozen artifact carries one candidate and one threshold.
+      {/* The decision, stated plainly. */}
+      {r.honesty.no_candidate_beat_chance ? (
+        <div className="space-y-2 rounded-md border border-destructive/50 bg-destructive/5 p-4">
+          <h3 className="text-base font-semibold">No candidate beat chance on held-out data</h3>
+          <p className="text-sm">
+            That is a finding, not a failure. None of these can stand in for human judgement
+            on this corpus, and shipping one anyway would be a verdict wearing authority it
+            has not earned.
+          </p>
         </div>
+      ) : tiedLeaders.length > 1 ? (
+        <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/5 p-4">
+          <h3 className="text-base font-semibold">
+            Several candidates work, but there is no clear winner
+          </h3>
+          <p className="text-sm">
+            <span className="font-mono">{tiedLeaderNames}</span> beat chance, but their
+            uncertainty ranges overlap. LensGuard therefore treats them as equally supported
+            rather than ranking them.
+          </p>
+          {r.honesty.labels_to_separate && (
+            <p className="text-sm">
+              A rough estimate suggests that{" "}
+              <span className="font-medium">{r.honesty.labels_to_separate} more labels</span>{" "}
+              would be needed to separate them.
+            </p>
+          )}
+          {r.honesty.selection_effect && (
+            <p className="text-xs text-muted-foreground">{r.honesty.selection_effect}</p>
+          )}
+        </div>
+      ) : (
+        r.chosen && (
+          <div className="space-y-2 rounded-md border border-emerald-500/40 bg-emerald-500/5 p-4">
+            <h3 className="text-base font-semibold">
+              {r.chosen.candidate} at {r.chosen.threshold.toFixed(4)}
+            </h3>
+            {r.chosen.caveat && <p className="text-sm text-muted-foreground">{r.chosen.caveat}</p>}
+            {r.honesty.selection_effect && (
+              <p className="text-xs text-muted-foreground">{r.honesty.selection_effect}</p>
+            )}
+          </div>
+        )
       )}
 
-      {/* Placed here, directly beneath the table, and never below the fold: a reader who
-          stops after the leaderboard must still have seen these. */}
       <div className="space-y-3">
-        {r.honesty.selection_effect && (
-          <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-4 text-sm">
-            <span className="font-semibold">⚠ Selection effect.</span>{" "}
-            {r.honesty.selection_effect}
-          </div>
-        )}
-        {r.honesty.labels_to_separate && (
-          <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-4 text-sm">
-            <span className="font-semibold">⚠ Cannot separate the leaders.</span> Their
-            intervals overlap at this sample size, so ordering them would invent a precision
-            this corpus does not have. About{" "}
-            <span className="font-medium">{r.honesty.labels_to_separate} more labels</span>{" "}
-            would resolve it.
-          </div>
-        )}
         {r.holdout_queries.length > 1 && (
           <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-4 text-sm">
             <span className="font-semibold">⚠ The held-out split has been read</span>{" "}
@@ -293,27 +293,6 @@ export function Report() {
         )}
       </div>
 
-      {/* The decision, stated plainly. */}
-      {r.honesty.no_candidate_beat_chance ? (
-        <div className="space-y-2 rounded-md border border-destructive/50 bg-destructive/5 p-4">
-          <h3 className="text-base font-semibold">No candidate beat chance on held-out data</h3>
-          <p className="text-sm">
-            That is a finding, not a failure. None of these can stand in for human judgement
-            on this corpus, and shipping one anyway would be a verdict wearing authority it
-            has not earned.
-          </p>
-        </div>
-      ) : (
-        r.chosen && (
-          <div className="space-y-2 rounded-md border border-emerald-500/40 bg-emerald-500/5 p-4">
-            <h3 className="text-base font-semibold">
-              {r.chosen.candidate} at {r.chosen.threshold.toFixed(4)}
-            </h3>
-            {r.chosen.caveat && <p className="text-sm text-muted-foreground">{r.chosen.caveat}</p>}
-          </div>
-        )
-      )}
-
       {/* Per-candidate evidence. */}
       <div className="space-y-5">
         <h3 className="text-base font-semibold">Does each candidate separate the classes?</h3>
@@ -323,37 +302,6 @@ export function Report() {
           candidate's best case. If the two rows overlap across the line, it cannot separate
           what a human could.
         </p>
-        {/* The composite comes first and is styled apart: it is the rule a pipeline would
-            actually deploy, so it is the row a reader should meet before the parts it is
-            built from. A primary-tinted border and ground set it off from the individual
-            candidates without competing with the green/red verdict colours. */}
-        {combined && (
-          <div className="space-y-1 rounded-md border-2 border-primary/50 bg-primary/5 p-4">
-            <div className="flex flex-wrap items-baseline gap-x-3">
-              <h4 className="font-mono text-sm font-semibold text-primary">
-                {combined.candidate}
-              </h4>
-              <span className="rounded bg-primary/15 px-1.5 py-0.5 text-[11px] font-medium text-primary">
-                the rule you'd deploy
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {combined.components.join(" AND ")} · calibration{" "}
-                {signed(combined.calibration.youden_j)} → held-out{" "}
-                {signed(combined.heldout.youden_j)}
-              </span>
-            </div>
-            <p className="max-w-prose pt-1 text-xs text-muted-foreground">
-              An image passes only if every candidate passes. Measured, not fitted — see the
-              note under the leaderboard.
-            </p>
-            {/* No separation plot: a conjunction has no single axis to plot along. The
-                matrix is the only honest picture of it. */}
-            <div className="pt-3">
-              <ConfusionMatrix samples={r.samples} candidate={combined.candidate} />
-            </div>
-          </div>
-        )}
-
         {usable.map((e) => (
           <div
             key={e.candidate}
@@ -415,9 +363,16 @@ export function Report() {
             Project at <code className="font-mono">{project.data.root}</code>.{" "}
           </>
         )}
-        Artifact v{r.artifact_version}, derived {r.derived_at.slice(0, 10)}. The split was
-        assigned before any labelling and stored, so it could not be reshaped once the
-        outcomes were visible.
+        Artifact v{r.artifact_version}, derived {r.derived_at.slice(0, 10)}. {r.demo ? (
+          <>The labels and frozen split come from the DreamBench++ benchmark.</>
+        ) : r.corpus.split_freeze ? (
+          <>
+            The split was assigned before any labelling and stored, so it could not be
+            reshaped once the outcomes were visible.
+          </>
+        ) : (
+          <>The split arrived with the imported corpus; LensGuard did not assign it.</>
+        )}
       </p>
     </section>
   )
