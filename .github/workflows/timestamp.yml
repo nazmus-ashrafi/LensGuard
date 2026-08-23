@@ -37,19 +37,19 @@ jobs:
     if: "github.event_name == 'push' && !contains(github.event.head_commit.message, '[skip ci]')"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           fetch-depth: 0
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
 
       - name: Stamp HEAD commit hash
         run: |
           mkdir -p ots-proofs
           HASH=$(git rev-parse HEAD)
           echo "$HASH" > "ots-proofs/${HASH}.txt"
-          uvx --from opentimestamps-client ots stamp "ots-proofs/${HASH}.txt"
+          uvx --from opentimestamps-client==0.7.2 ots stamp "ots-proofs/${HASH}.txt"
 
       - name: Commit proof back to the repository
         run: |
@@ -65,16 +65,16 @@ jobs:
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
 
       - name: Upgrade pending proofs
         run: |
           # `ots upgrade` exits non-zero while a proof is still pending; expected.
           find ots-proofs -name '*.ots' -print0 \
-            | xargs -0 -r -n1 uvx --from opentimestamps-client ots upgrade || true
+            | xargs -0 -r -n1 uvx --from opentimestamps-client==0.7.2 ots upgrade || true
 
       - name: Commit completed proofs
         run: |
