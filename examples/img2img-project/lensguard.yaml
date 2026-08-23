@@ -1,0 +1,12 @@
+# Format example only — replace the single pair with your own corpus.
+
+images: ./images
+metadata: ./metadata.csv
+
+sample: 150  # start here; use about 250 to compare closely performing candidates
+split: 0.7
+
+candidates:
+  - clip
+  - dino
+  - siglip

@@ -57,6 +57,8 @@ def _project_name(directory: Path) -> str:
 
 EXAMPLE_CONFIG = """\
 # LensGuard project — edit the two paths, the rest is sensible defaults.
+# `init` writes this config only; it never copies or generates your data.
+# Recommended layout: ./images, ./references, and ./metadata.csv.
 #
 # LensGuard v1 evaluates image-to-image generation, so every row needs a `reference`:
 # the source image its generation started from. `filename,prompt,reference`.
@@ -131,11 +133,10 @@ def init(
     directory: Annotated[Path, typer.Argument(help="Project directory.")] = Path("."),
     example: Annotated[bool, typer.Option("--example", help="Write a working config.")] = False,
 ) -> None:
-    """Write a `lensguard.yaml` you can run, not a blank one to fill in.
+    """Write a working `lensguard.yaml`; do not copy or generate any user data.
 
-    Scaffolding something that works and letting it be edited beats an empty template: the
-    file is nine lines, three of which are never touched, and seeing them filled in is
-    what makes that obvious.
+    The command may create the project directory, but the only file it writes is the config.
+    Point that config at your generated images and metadata CSV before running `prepare`.
     """
     if not example:
         typer.secho(

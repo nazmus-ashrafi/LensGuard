@@ -9,9 +9,13 @@ and the code have diverged.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from lensguard import project as cfg
+
+REPO_ROOT = Path(__file__).parents[1]
 
 # Verbatim from docs/oss/00-the-story.md, 15:53. Do not "tidy" it — its shape is the claim.
 STORY_CONFIG = """
@@ -97,6 +101,14 @@ class TestTheNineLineFile:
         clip = p.candidate_list[0]
         assert clip.column is None
         assert clip.higher_is_better is True
+
+
+def test_the_public_img2img_template_parses():
+    """A published template that LensGuard rejects is worse than no template."""
+    config = cfg.load(REPO_ROOT / "examples" / "img2img-project" / cfg.CONFIG_FILENAME)
+
+    assert config.images == Path("images")
+    assert [candidate.name for candidate in config.candidate_list] == ["clip", "dino", "siglip"]
 
 
 class TestTheDreamBenchFile:
