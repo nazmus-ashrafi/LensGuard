@@ -17,7 +17,10 @@ export function Layout() {
       <div className="mx-auto flex min-h-svh max-w-5xl flex-col px-4">
         <header className="flex flex-col gap-3 border-b border-border py-5 sm:flex-row sm:items-start sm:justify-between">
           <div className="space-y-1.5">
-            <h1 className="text-xl font-semibold text-foreground">LensGuard</h1>
+            <div className="flex items-center gap-2.5">
+              <img src="/favicon.svg" alt="" aria-hidden="true" className="size-8" />
+              <h1 className="text-xl font-semibold text-foreground">LensGuard</h1>
+            </div>
             <p className="text-sm text-muted-foreground">
               Which metric can stand in for human judgement — and whether any can.
             </p>
