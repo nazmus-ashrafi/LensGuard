@@ -515,7 +515,6 @@ def bake_off(
     out: Annotated[Path, typer.Option("--out", help="Where to freeze the result.")] = Path(
         artifact.DEFAULT_FILENAME
     ),
-    force: Annotated[bool, typer.Option("--force", help="Re-read held-out even if nothing changed.")] = False,
 ) -> None:
     """Score the corpus, fit thresholds on calibration, validate once on held-out, freeze.
 
@@ -529,10 +528,14 @@ def bake_off(
         raise typer.Exit(1)
 
     with db.open_ledger(ledger) as conn:
-        if not _score_corpus(conn, ledger.parent):
+        # After the first successful held-out evaluation, even computing a newly-added
+        # candidate would be wasted work: this project can only return its exact cached
+        # result. Check the lock before model loading or image scoring.
+        locked = bool(store.holdout_queries(conn))
+        if not locked and not _score_corpus(conn, ledger.parent):
             raise typer.Exit(1)
         try:
-            report, cached = bakeoff.run(conn, out, force=force)
+            report, cached = bakeoff.run(conn, out)
         except RuntimeError as exc:
             typer.secho(f"✗ {exc}", fg=typer.colors.RED)
             raise typer.Exit(1) from None
@@ -623,7 +626,7 @@ def _print_report(report: dict, *, cached: bool, out: Path, conn) -> None:
     if cached:
         typer.secho(
             "  Nothing changed since the last run — showing the stored result.\n"
-            "  Held-out data was not re-read. Use --force to override.",
+            "  Held-out data was not evaluated again.",
             fg=typer.colors.BRIGHT_BLACK,
         )
         typer.echo("")

@@ -111,6 +111,6 @@ def write(path: Path, payload: dict[str, Any], *, force: bool = False) -> None:
     if path.exists() and not force:
         raise ArtifactError(
             f"{path} already exists. A derivation is frozen evidence, not a draft — "
-            "re-run with --force only if you intend to replace it."
+            "write a new derivation to a new path instead of replacing it."
         )
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")

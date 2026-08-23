@@ -465,12 +465,11 @@ def record_holdout_query(
     conn: sqlite3.Connection, run_id: str, inputs_hash: str,
     n_candidates: int, n_heldout: int,
 ) -> None:
-    """Log one read of the held-out split.
+    """Record the successful held-out evaluation that locks this project.
 
-    Called only when the cached-run guard did NOT serve the result, so a row here means a
-    human changed something and then re-queried the held-out data. That is the only count
-    worth showing — a tally that also fired on innocent re-runs would be noise, and noisy
-    warnings get ignored including on the day they matter.
+    An identical rerun is served from the run cache and records nothing. Once this row
+    exists, the bake-off refuses every different input hash: new evidence needs a new
+    project with fresh held-out samples.
     """
     conn.execute(
         "INSERT INTO holdout_queries (run_id, inputs_hash, n_candidates, n_heldout, "
@@ -581,5 +580,5 @@ def reference_path_for(conn: sqlite3.Connection, sample_id: str) -> str | None:
 
 
 def holdout_queries(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-    """Every held-out read ever made, oldest first. The contamination counter."""
+    """Every held-out evaluation, oldest first; new projects enforce at most one."""
     return list(conn.execute("SELECT * FROM holdout_queries ORDER BY id"))

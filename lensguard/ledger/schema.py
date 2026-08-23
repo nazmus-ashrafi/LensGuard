@@ -89,10 +89,10 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
             )
             """,
             "CREATE INDEX idx_runs_hash ON runs(inputs_hash, status)",
-            # The contamination counter. One row per read of the held-out split, written
-            # only when the cached-run guard did NOT serve the result — so a row means a
-            # human changed something and then re-queried the exam, which is the only
-            # count worth showing. See docs/oss/open-questions.md.
+            # The held-out lock and its audit record. New projects write one row after the
+            # first successful evaluation; the bake-off then returns only that exact cached
+            # run and refuses changed evidence. Older ledgers may retain several rows from
+            # before the lock became enforcing.
             """
             CREATE TABLE holdout_queries (
                 id             INTEGER PRIMARY KEY AUTOINCREMENT,

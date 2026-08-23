@@ -293,7 +293,7 @@ def declared_directions(project_root: Path) -> dict[str, bool]:
     return {c.name: c.higher_is_better for c in config.candidate_list}
 
 
-def run(conn: sqlite3.Connection, out: Path, *, force: bool = False) -> tuple[dict, bool]:
+def run(conn: sqlite3.Connection, out: Path) -> tuple[dict, bool]:
     """Run the bake-off. Returns `(report, was_cached)`."""
     calibration = store.rows_for_split(conn, "calibration")
     heldout = store.rows_for_split(conn, "heldout")
@@ -327,8 +327,15 @@ def run(conn: sqlite3.Connection, out: Path, *, force: bool = False) -> tuple[di
     )
 
     cached = store.find_run(conn, digest)
-    if cached is not None and not force:
+    if cached is not None:
         return json.loads(cached["metrics"]), True
+
+    if store.holdout_queries(conn):
+        raise RuntimeError(
+            "this project's held-out data has already been evaluated. The stored result "
+            "remains available through `lensguard studio`, but changed labels, scores, or "
+            "candidates need a new project with fresh held-out samples."
+        )
 
     run_id = str(uuid.uuid4())
     store.start_run(conn, run_id, "bake-off", digest, names, len(calibration) + len(heldout))
@@ -341,8 +348,8 @@ def run(conn: sqlite3.Connection, out: Path, *, force: bool = False) -> tuple[di
 
     report["run_id"] = run_id
     store.finish_run(conn, run_id, report)
-    # Recorded only on a real read. The guard filtered out the unchanged re-runs above,
-    # so every row here means somebody changed something and asked again.
+    # The row is the lock as well as the audit record. Once it exists, only the exact cached
+    # result above may be returned; changed evidence must bring fresh held-out samples.
     store.record_holdout_query(conn, run_id, digest, len(names), len(heldout))
     conn.commit()
 

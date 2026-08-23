@@ -1,9 +1,9 @@
-"""The bake-off: the cached-run guard, the holdout counter, and the whole loop.
+"""The bake-off: the cached-run guard, the held-out lock, and the whole loop.
 
-The guard's correctness is the interesting part. It decides when the held-out split gets
-re-read, so a hash that is too coarse serves a stale number as current, and one that is too
-fine records a contamination event for a re-run that changed nothing. Both failures are
-silent, and both corrupt the one number this product exists to protect.
+The guard's correctness is the interesting part. Identical inputs must return the frozen
+result; changed inputs must be refused once held-out has been evaluated. A coarse hash could
+serve a stale number as current, while a missing lock could quietly turn the final exam into
+more fitting data. Both failures corrupt the one number this product exists to protect.
 """
 
 from __future__ import annotations
@@ -11,8 +11,10 @@ from __future__ import annotations
 import json
 
 import pytest
+from typer.testing import CliRunner
 
-from lensguard.cli import bakeoff
+from lensguard.cli import bakeoff, main
+from lensguard.cli.main import app
 from lensguard.ledger import db, store
 
 
@@ -118,26 +120,54 @@ class TestTheCachedRunGuard:
             "ignored on the day they matter"
         )
 
-    def test_changing_a_label_forces_a_real_rerun_and_is_counted(self, project):
+    def test_changing_a_label_after_validation_is_refused(self, project):
         conn, tmp = project
         out = tmp / "lensguard.json"
         bakeoff.run(conn, out)
         store.add_label(conn, "s1", "accept", provenance=store.STUDIO, scores_were_blind=True)
         conn.commit()
-        _, cached = bakeoff.run(conn, out)
-        assert cached is False
-        assert len(store.holdout_queries(conn)) == 2, (
-            "this is the case worth counting: a human changed something and re-queried "
-            "the held-out split"
-        )
 
-    def test_force_re_reads_and_is_counted(self, project):
+        with pytest.raises(RuntimeError, match="held-out data has already been evaluated"):
+            bakeoff.run(conn, out)
+
+        assert len(store.holdout_queries(conn)) == 1
+
+    def test_adding_a_candidate_after_validation_is_refused(self, project):
         conn, tmp = project
         out = tmp / "lensguard.json"
         bakeoff.run(conn, out)
-        _, cached = bakeoff.run(conn, out, force=True)
-        assert cached is False
-        assert len(store.holdout_queries(conn)) == 2
+        for i in range(12):
+            store.add_score(conn, f"s{i}", "later", 0.9 if i % 2 == 0 else 0.1)
+        conn.commit()
+
+        with pytest.raises(RuntimeError, match="held-out data has already been evaluated"):
+            bakeoff.run(conn, out)
+
+        assert len(store.holdout_queries(conn)) == 1
+
+    def test_the_public_cli_has_no_force_escape_hatch(self):
+        result = CliRunner().invoke(app, ["bake-off", "--help"])
+
+        assert result.exit_code == 0
+        assert "--force" not in result.output
+
+    def test_a_locked_cli_run_never_enters_scoring(self, project, monkeypatch):
+        conn, tmp = project
+        ledger = tmp / "lensguard.db"
+        out = tmp / "lensguard.json"
+        bakeoff.run(conn, out)
+
+        def scoring_would_violate_the_lock(*_args, **_kwargs):
+            raise AssertionError("a locked project must refuse before candidate scoring")
+
+        monkeypatch.setattr(main, "_score_corpus", scoring_would_violate_the_lock)
+        result = CliRunner().invoke(
+            app,
+            ["bake-off", "--db", str(ledger), "--out", str(out)],
+        )
+
+        assert result.exit_code == 0
+        assert "showing the stored result" in result.output
 
 
 class TestTheReport:
