@@ -10,7 +10,7 @@ for human judgement **on your own data**. And it tells you when none of them can
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 
-[Demo](#demo) · [Quick start](#quick-start) · [The problem](#the-problem) · [Why trust LensGuard](#why-trust-lensguard)
+[Demo](#demo) · [The problem](#the-problem) · [Quick start](#quick-start) · [Why trust LensGuard](#why-trust-lensguard)
 
 </div>
 
@@ -31,9 +31,40 @@ uv run lensguard demo                        # derives live from shipped scores,
 ```
 
 <p align="center">
-  <!-- <img src="assets/demo-studio.png" alt="The LensGuard demo report" width="760"> -->
-  <em>📸 <strong>Demo screenshot placeholder</strong> — add during the final image pass.</em>
+  <img src="assets/demo-studio.png" alt="The LensGuard demo report" width="760">
 </p>
+
+## The problem
+
+Somewhere in your pipeline is a line like `if clip_score > 0.25`. It may have been copied from
+another project or chosen long ago. Nobody has checked whether it separates good images from
+bad ones on the images you produce.
+
+Meanwhile, warped edges and garbled text keep sailing through. When someone asks whether DINO,
+SigLIP, or an LLM judge would do better, nobody can answer that either.
+
+**A metric that agrees with nothing still produces confident-looking numbers.** It never
+crashes. It quietly passes the wrong images, and the dashboard stays green.
+
+## What LensGuard found on its own data
+
+LensGuard grew out of an image-generation app gated by CLIP and DINO. Its rule was fitted to
+97 blind human labels on a calibration split, then validated once on held-out data:
+
+<p align="center">
+  <img src="assets/calibration-trap-branded.png" alt="LensGuard's measured calibration trap: the rule scored Youden's J plus 0.582 on the calibration data where it was fitted, but the same frozen rule scored minus 0.052 on held-out data, with 60 percent sensitivity and 34.8 percent specificity. CLIP separately scored J 0.121 with specificity 0.12 on prompt drift." width="760">
+</p>
+
+The rule fit its calibration data beautifully and generalised to nothing. We did not re-tune
+it after seeing the held-out result; doing that would defeat the purpose of holding data out.
+
+The second finding was just as important. Prompt drift was the largest failure category—35 of
+81 rejections—yet **CLIP, the image–text metric, was nearly blind to it** (J = 0.121,
+specificity = 0.12). The metric people reach for to answer “does this match the prompt?” was
+the one that could not answer it on this corpus.
+
+None of that is knowable without checking candidate scores against human decisions. LensGuard
+exists to make that check repeatable on your own data.
 
 ## Quick start
 
@@ -118,11 +149,25 @@ candidates:
 | `siglip` | Prompt matching with a stronger image–text model | Prompt |
 | `dino` | Whether the generated image still contains the same subject | Reference image |
 | `lpips` | How perceptually different the generated image is | Reference image |
-| `ollama:<model>` | Prompt matching judged by a local vision model | Prompt + local Ollama |
+| `ollama:<model>` | Prompt matching judged by a local open-source vision LLM | Prompt + local Ollama |
 
 For a source checkout, install these local metrics once with `uv sync --extra metrics`.
-To use the free local judge, start Ollama, pull a vision model such as `llava`, and add
-`ollama:llava` to the list. It needs no additional Python package.
+
+To use the free local LLM judge, start Ollama and pull a model with vision support:
+
+```sh
+ollama pull qwen3.5:4b
+```
+
+Then select it in `lensguard.yaml`:
+
+```yaml
+candidates:
+  - ollama:qwen3.5:4b
+```
+
+The Ollama candidate needs no additional Python package, and your images remain on your
+machine.
 
 Review `sample`, `split`, and `candidates` before continuing. Running `init` again will not
 replace this file or erase your changes.
@@ -161,8 +206,7 @@ uv run lensguard label my-project
 ```
 
 <p align="center">
-  <!-- <img src="assets/label-studio.png" alt="Blind labelling in LensGuard Studio" width="760"> -->
-  <em>📸 <strong>Label screenshot placeholder</strong> — add during the final image pass.</em>
+  <img src="assets/label-studio.png" alt="Blind labelling in LensGuard Studio" width="760">
 </p>
 
 For each pair, the Studio shows the generated image, its prompt, and its reference image. It
@@ -203,12 +247,13 @@ evidence is shown with its reason, and LensGuard reports when none beat chance�
 finding, not a failed run.
 
 <p align="center">
-  <img src="assets/bakeoff-outcomes.png" alt="Decision diagram for interpreting skipped, no-better-than-chance, indistinguishable, and clear-candidate bake-off results" width="760">
+  <img src="assets/bakeoff-outcomes-branded.png" alt="Decision diagram for interpreting skipped, no-better-than-chance, indistinguishable, and clear-candidate bake-off results" width="760">
 </p>
 
 Scores and completed results are cached. Running the same command again without changing the
-inputs returns the stored result without reading the held-out split again. Do not change labels
-or force another run to rescue an unfavourable result; evaluate new evidence in a new project.
+inputs returns the stored result without evaluating the held-out split again. After that first
+result, LensGuard refuses changed labels, scores, or candidates in the same project. Evaluate
+new evidence in a new project with fresh held-out samples.
 
 ### 6. Read the report in Studio
 
@@ -223,31 +268,71 @@ clear candidate includes the threshold LensGuard validated. If no candidate work
 cannot be separated—the report says so instead of forcing a winner.
 
 <p align="center">
-  <!-- <img src="assets/report-studio.png" alt="A completed LensGuard report in Studio" width="760"> -->
-  <em>📸 <strong>Report screenshot placeholder</strong> — add during the final image pass.</em>
+  <img src="assets/report-studio.png" alt="A completed LensGuard report in Studio" width="760">
 </p>
 
 Studio only reads the last bake-off stored in `lensguard.db`. Opening or refreshing it does not
 score images, fit another threshold, or read the held-out split again. Stop the local server with
 `Ctrl-C`; `lensguard.json` remains the frozen result for your pipeline.
 
-## The problem
+## Use the frozen result
 
-Image-quality metrics always produce confident-looking scores, but those scores may not agree
-with what people consider acceptable. A threshold copied from another project can quietly pass
-bad images or reject good ones. LensGuard tests each candidate against human decisions made on
-your own data and tells you when none of them are reliable enough.
+When a candidate validates, `lensguard.json` records its threshold, direction, model snapshot,
+sample sizes, held-out J, confidence interval, and derivation date. Load it in your pipeline:
+
+```python
+from lensguard import Gate
+
+gate = Gate.load("lensguard.json")
+
+for image, scores in new_batch:  # scores produced by your own scoring pass
+    if gate.check(scores) == "failed":
+        route_to_human_review(image)
+```
+
+`Gate` does not load or run the model. It applies the frozen decision to the scores your
+pipeline already computes. If the chosen candidate has no score for an image, it returns
+`"not_scored"` instead of pretending the image failed.
 
 ## Why trust LensGuard
 
-- People label images without seeing candidate scores.
-- The calibration and held-out groups are fixed before labelling.
-- Thresholds are learned only from calibration data and checked once on held-out data.
-- Candidates that cannot be separated are treated as equal, not given a false ranking.
-- If no candidate works, LensGuard reports that result instead of forcing a winner.
+<p align="center">
+  <img src="assets/why-lensguard-branded.png" alt="Three LensGuard promises: honest evidence through blind labels, a frozen split, and one held-out read; local operation through SQLite, localhost, local metrics, and Ollama; and deliberate scope that evaluates image-to-image pairs without training, hosting, or requiring Node. Together they produce a defensible gate or an honest refusal to create one." width="760">
+</p>
 
-Everything runs locally. Your images stay on your machine, and opening the report never reruns
-the experiment.
+**LensGuard is designed to tell you that every candidate failed.** That is a successful run.
+
+<details>
+<summary><strong>The guarantees behind the diagram</strong></summary>
+
+### Honest evidence
+
+- **Labels are blind.** People give verdicts without seeing candidate scores.
+- **The split is frozen before labelling.** Images sharing a prompt stay together, preventing
+  repeated examples from leaking across calibration and held-out data.
+- **Held-out data is used once.** Thresholds are fitted only on calibration data; LensGuard
+  does not re-fit them to rescue a disappointing result.
+- **Uncertainty is reported.** Candidates with overlapping intervals are treated as
+  indistinguishable instead of being given a false ranking.
+- **Youden's J is reported instead of accuracy.** Accuracy can look impressive simply because
+  one verdict is much more common than the other.
+- **Failures remain findings.** Skipped candidates keep their reason, and if nothing beats
+  chance, LensGuard says so instead of forcing a winner.
+
+### Local by default
+
+Everything runs on your machine: a SQLite ledger in the project folder and a Studio server
+bound to `127.0.0.1`. There is no account, upload, or telemetry. Opening the report never
+reruns the experiment. The metrics and Ollama judge run locally, so images never leave your
+machine. Paid providers are optional and must never become part of the default path.
+
+### Deliberate scope
+
+LensGuard evaluates image-to-image outputs; every sample has a generated image, its prompt,
+and the source image it started from. It does not train models, generate images, or run as a
+hosted service. The Studio is pre-built into the Python package, so users do not need Node.
+
+</details>
 
 ## License
 
