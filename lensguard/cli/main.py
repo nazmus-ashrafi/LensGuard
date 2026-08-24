@@ -349,8 +349,9 @@ def import_corpus(
 ) -> None:
     """Load a pre-scored corpus into a ledger.
 
-    This is the path a project takes when its scores already exist. It does not replace
-    labelling: every verdict in the CSV was given by a human who could not see a score.
+    This is the path for a corpus whose scores and human verdicts already exist. LensGuard
+    records the verdicts as imported; it cannot verify whether the labellers could see
+    candidate scores.
     """
     if ledger.exists():
         typer.secho(

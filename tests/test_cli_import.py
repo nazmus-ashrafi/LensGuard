@@ -15,6 +15,16 @@ from lensguard.cli.main import app
 runner = CliRunner()
 
 
+def test_help_describes_imported_label_blindness_as_unverified():
+    result = runner.invoke(app, ["import", "--help"])
+    output = " ".join(result.output.split())
+
+    assert result.exit_code == 0
+    assert (
+        "cannot verify whether the labellers could see candidate scores" in output
+    )
+
+
 def test_rejected_import_removes_the_ledger_it_created(tmp_path):
     """A CSV the importer rejects must not leave a ledger that blocks the retry."""
     bad_csv = tmp_path / "bad.csv"
