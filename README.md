@@ -1,21 +1,18 @@
 <div align="center">
 
-<h1><img src="web/public/favicon.svg" alt="LensGuard shield and lens logo" width="42" align="absmiddle"> LensGuard</h1>
+<h1><img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/web/public/favicon.svg" alt="LensGuard shield and lens logo" width="42" align="absmiddle"> LensGuard</h1>
 
 **Your image-quality metric is probably lying to you. This finds out.**
 
 LensGuard tells you which image-quality metric — or LLM judge — can actually stand in
 for human judgement **on your own data**. And it tells you when none of them can.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/nazmus-ashrafi/LensGuard/blob/main/LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 
 [Demo](#demo) · [The problem](#the-problem) · [Quick start](#quick-start) · [Why trust LensGuard](#why-trust-lensguard)
 
 </div>
-
-> **Pre-release.** Everything below runs end to end today, from source. Coming to PyPI, where
-> `pip install lensguard && lensguard demo` is the ten-second onboarding.
 
 ---
 
@@ -25,13 +22,12 @@ See LensGuard first: a real report on a pre-scored demo corpus, derived live wit
 account, no config:
 
 ```sh
-git clone https://github.com/nazmus-ashrafi/LensGuard && cd LensGuard
-uv sync && (cd web && pnpm install && pnpm build)
-uv run lensguard demo                        # derives live from shipped scores, opens the Studio
+pip install lensguard
+lensguard demo                 # derives live from shipped scores and opens the Studio
 ```
 
 <p align="center">
-  <img src="assets/demo-studio.png" alt="The LensGuard demo report" width="760">
+  <img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/assets/demo-studio.png" alt="The LensGuard demo report" width="760">
 </p>
 
 ## The problem
@@ -52,7 +48,7 @@ LensGuard grew out of an image-generation app gated by CLIP and DINO. Its rule w
 97 blind human labels on a calibration split, then validated once on held-out data:
 
 <p align="center">
-  <img src="assets/calibration-trap-branded.png" alt="LensGuard's measured calibration trap: the rule scored Youden's J plus 0.582 on the calibration data where it was fitted, but the same frozen rule scored minus 0.052 on held-out data, with 60 percent sensitivity and 34.8 percent specificity. CLIP separately scored J 0.121 with specificity 0.12 on prompt drift." width="760">
+  <img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/assets/calibration-trap-branded.png" alt="LensGuard's measured calibration trap: the rule scored Youden's J plus 0.582 on the calibration data where it was fitted, but the same frozen rule scored minus 0.052 on held-out data, with 60 percent sensitivity and 34.8 percent specificity. CLIP separately scored J 0.121 with specificity 0.12 on prompt drift." width="760">
 </p>
 
 The rule fit its calibration data beautifully and generalised to nothing. We did not re-tune
@@ -69,6 +65,10 @@ exists to make that check repeatable on your own data.
 ## Quick start
 
 LensGuard takes one local project through six stages:
+
+```sh
+pip install lensguard
+```
 
 1. **Raw images and metadata** — organize generated images, their prompts, and source images.
 2. **`lensguard init`** — add `lensguard.yaml` to the project folder.
@@ -100,7 +100,7 @@ result-002.png,"A product in snow",references/source-002.png
 ```
 
 Generated filenames must be unique, and reference paths are relative to the project folder.
-Browse the repository's [`examples/img2img-project`](examples/img2img-project/) template for
+Browse the repository's [`examples/img2img-project`](https://github.com/nazmus-ashrafi/LensGuard/tree/main/examples/img2img-project) template for
 the same structure as one complete image-to-image pair. Copy its structure, then replace the
 example pair with your own data.
 
@@ -118,7 +118,7 @@ when nearly every human verdict is the same.
 Add LensGuard's project configuration to the folder:
 
 ```sh
-uv run lensguard init --example my-project
+lensguard init --example my-project
 ```
 
 This creates `my-project/lensguard.yaml`. It does not move or modify your images. The generated
@@ -151,7 +151,11 @@ candidates:
 | `lpips` | How perceptually different the generated image is | Reference image |
 | `ollama:<model>` | Prompt matching judged by a local open-source vision LLM | Prompt + local Ollama |
 
-For a source checkout, install these local metrics once with `uv sync --extra metrics`.
+To use the local CLIP, DINO, SigLIP, or LPIPS candidates, install their model dependencies once:
+
+```sh
+pip install "lensguard[metrics]"
+```
 
 To use the free local LLM judge, start Ollama and pull a model with vision support:
 
@@ -177,7 +181,7 @@ replace this file or erase your changes.
 Check the inputs and create the project ledger:
 
 ```sh
-uv run lensguard prepare my-project
+lensguard prepare my-project
 ```
 
 Before asking you to label anything, `prepare` checks that the images, metadata, references,
@@ -202,11 +206,11 @@ folder rather than preparing this one again.
 Open the Studio's Label screen:
 
 ```sh
-uv run lensguard label my-project
+lensguard label my-project
 ```
 
 <p align="center">
-  <img src="assets/label-studio.png" alt="Blind labelling in LensGuard Studio" width="760">
+  <img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/assets/label-studio.png" alt="Blind labelling in LensGuard Studio" width="760">
 </p>
 
 For each pair, the Studio shows the generated image, its prompt, and its reference image. It
@@ -228,7 +232,7 @@ When every image has a verdict, the screen points you to `lensguard bake-off`.
 Once you have labelled every image, run the bake-off:
 
 ```sh
-uv run lensguard bake-off \
+lensguard bake-off \
   --db my-project/lensguard.db \
   --out my-project/lensguard.json
 ```
@@ -247,7 +251,7 @@ evidence is shown with its reason, and LensGuard reports when none beat chance�
 finding, not a failed run.
 
 <p align="center">
-  <img src="assets/bakeoff-outcomes-branded.png" alt="Decision diagram for interpreting skipped, no-better-than-chance, indistinguishable, and clear-candidate bake-off results" width="760">
+  <img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/assets/bakeoff-outcomes-branded.png" alt="Decision diagram for interpreting skipped, no-better-than-chance, indistinguishable, and clear-candidate bake-off results" width="760">
 </p>
 
 Scores and completed results are cached. Running the same command again without changing the
@@ -260,7 +264,7 @@ new evidence in a new project with fresh held-out samples.
 Open the completed report:
 
 ```sh
-uv run lensguard studio my-project
+lensguard studio my-project
 ```
 
 Studio shows the leaderboard, the final decision, and the evidence behind each candidate. A
@@ -268,7 +272,7 @@ clear candidate includes the threshold LensGuard validated. If no candidate work
 cannot be separated—the report says so instead of forcing a winner.
 
 <p align="center">
-  <img src="assets/report-studio.png" alt="A completed LensGuard report in Studio" width="760">
+  <img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/assets/report-studio.png" alt="A completed LensGuard report in Studio" width="760">
 </p>
 
 Studio only reads the last bake-off stored in `lensguard.db`. Opening or refreshing it does not
@@ -297,7 +301,7 @@ pipeline already computes. If the chosen candidate has no score for an image, it
 ## Why trust LensGuard
 
 <p align="center">
-  <img src="assets/why-lensguard-branded.png" alt="Three LensGuard promises: honest evidence through blind labels, a frozen split, and one held-out read; local operation through SQLite, localhost, local metrics, and Ollama; and deliberate scope that evaluates image-to-image pairs without training, hosting, or requiring Node. Together they produce a defensible gate or an honest refusal to create one." width="760">
+  <img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/assets/why-lensguard-branded.png" alt="Three LensGuard promises: honest evidence through blind labels, a frozen split, and one held-out read; local operation through SQLite, localhost, local metrics, and Ollama; and deliberate scope that evaluates image-to-image pairs without training, hosting, or requiring Node. Together they produce a defensible gate or an honest refusal to create one." width="760">
 </p>
 
 **LensGuard is designed to tell you that every candidate failed.** That is a successful run.
@@ -336,4 +340,4 @@ hosted service. The Studio is pre-built into the Python package, so users do not
 
 ## License
 
-[MIT](LICENSE).
+[MIT](https://github.com/nazmus-ashrafi/LensGuard/blob/main/LICENSE).

@@ -3,6 +3,27 @@ name = "lensguard"
 version = "0.1.0"
 description = "A bake-off harness that tells you which image-quality metric can stand in for human judgement on your own data — and when none of them can."
 readme = "README.md"
+authors = [
+    { name = "Nazmus Ashrafi", email = "nazmus.s.ashrafi@gmail.com" },
+]
+keywords = [
+    "computer vision",
+    "human evaluation",
+    "image evaluation",
+    "image quality metrics",
+    "llm judge",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
@@ -25,6 +46,11 @@ dependencies = [
 
 [project.scripts]
 lensguard = "lensguard.cli.main:main"
+
+[project.urls]
+Homepage = "https://github.com/nazmus-ashrafi/LensGuard"
+Repository = "https://github.com/nazmus-ashrafi/LensGuard"
+Issues = "https://github.com/nazmus-ashrafi/LensGuard/issues"
 
 [project.optional-dependencies]
 # Scoring images. ~2 GB on a cold machine, which is the entire reason it is opt-in:
