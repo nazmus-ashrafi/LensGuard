@@ -8,6 +8,7 @@ behind, the command's own "already exists" guard then blocks the retry, forcing 
 
 from __future__ import annotations
 
+from click import unstyle
 from typer.testing import CliRunner
 
 from lensguard.cli.main import app
@@ -17,7 +18,9 @@ runner = CliRunner()
 
 def test_help_describes_imported_label_blindness_as_unverified():
     result = runner.invoke(app, ["import", "--help"])
-    output = " ".join(result.output.split())
+    # Rich keeps ANSI styling in CliRunner output on Linux but not on every macOS
+    # terminal. Remove presentation codes before asserting the words users can read.
+    output = " ".join(unstyle(result.output).split())
 
     assert result.exit_code == 0
     assert (
