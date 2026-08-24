@@ -1,7 +1,9 @@
 LensGuard demo corpus — attribution
 ===================================
 
-The `lensguard demo` project ships the concept-preservation slice of DreamBench++.
+The `lensguard demo` project redistributes a concept-preservation slice of DreamBench++,
+which its official GitHub repository and Hugging Face dataset identify as Apache-2.0.
+The applicable terms are included beside this file in `LICENSE-DREAMBENCH-PLUS`.
 
   Source        DreamBench++ (yuangpeng/dreambench_plus), group1 rater
   Dimension     concept preservation (cp)
@@ -15,7 +17,16 @@ The 150 generated images are outputs of open / research diffusion methods
 (Stable Diffusion / SDXL with DreamBooth, IP-Adapter, and Textual Inversion;
 BLIP-Diffusion; Emu2) — no proprietary API outputs.
 
-LensGuard reshapes the benchmark to one generation per concept and computes the
-candidate scores (clipi, dino, dinov2) itself. The prompts, subject images, and
-human ratings are DreamBench++'s work, redistributed here for the demo with
-attribution. Full citation and licence terms: see the dataset page above.
+DreamBench++ says its reference images come from the authors' collection,
+Unsplash, Rawpixel, and Google Image Search, and that their copyright status was
+checked for academic suitability. LensGuard makes no broader representation about
+the rights in an individual image.
+
+Changes made by LensGuard
+-------------------------
+
+LensGuard selects one generation per concept, reorganises the files into
+`images/` and `references/`, binarises the concept-preservation rating at
+rating >= 3, and computes the candidate scores (clipi, dino, dinov2) itself.
+The prompts, subject images, generated outputs, and human ratings remain
+DreamBench++'s work. LensGuard's source code remains licensed separately under MIT.

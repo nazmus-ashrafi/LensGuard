@@ -22,12 +22,24 @@ from lensguard.demo import CORPUS
 from lensguard.ledger import db
 
 ASSET_MARKER = ".demo-assets-ready"
+DEMO_LICENSE = "LICENSE-DREAMBENCH-PLUS"
+DEMO_NOTICE = "NOTICE"
 
 
 def test_the_corpus_ships_in_the_package():
     # The wheel must carry this: it is what lets the demo run with no data to download.
     assert CORPUS.exists()
     assert CORPUS.read_text(encoding="utf-8").startswith("sample_id,split,image")
+
+
+def test_the_third_party_licence_ships_beside_the_corpus():
+    licence = demo.DEMO_DIR / DEMO_LICENSE
+    notice = demo.DEMO_DIR / DEMO_NOTICE
+
+    assert hashlib.sha256(licence.read_bytes()).hexdigest() == (
+        "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    )
+    assert "DreamBench++" in notice.read_text(encoding="utf-8")
 
 
 def test_packaged_demo_reproduces_the_finding(tmp_path):
@@ -53,17 +65,25 @@ def test_packaged_demo_reproduces_the_finding(tmp_path):
     assert set(board["clipi"]["ties_with"]) == {"dino", "dinov2"}
 
 
-def _tarball(tmp_path):
-    """A tiny images/ + references/ archive, and its sha256 — stands in for the release asset."""
+def _tarball(tmp_path, *, omitted_legal=None):
+    """A tiny release archive and its sha256 — stands in for the public asset."""
     src = tmp_path / "src"
     (src / "images").mkdir(parents=True)
     (src / "references").mkdir(parents=True)
     (src / "images" / "a.jpg").write_bytes(b"generated-a")
     (src / "references" / "a.jpg").write_bytes(b"source-a")
+    if omitted_legal != DEMO_LICENSE:
+        (src / DEMO_LICENSE).write_text("Apache License\n", encoding="utf-8")
+    if omitted_legal != DEMO_NOTICE:
+        (src / DEMO_NOTICE).write_text("DreamBench++ attribution\n", encoding="utf-8")
     tarball = tmp_path / "images.tar.gz"
     with tarfile.open(tarball, "w:gz") as tf:
         tf.add(src / "images", arcname="images")
         tf.add(src / "references", arcname="references")
+        if omitted_legal != DEMO_LICENSE:
+            tf.add(src / DEMO_LICENSE, arcname=DEMO_LICENSE)
+        if omitted_legal != DEMO_NOTICE:
+            tf.add(src / DEMO_NOTICE, arcname=DEMO_NOTICE)
     return tarball, hashlib.sha256(tarball.read_bytes()).hexdigest()
 
 
@@ -72,8 +92,14 @@ def _point_at(monkeypatch, project, tarball, sha):
     monkeypatch.setattr(
         demo,
         "_load_manifest",
-        lambda: {"images": {"url": tarball.as_uri(), "sha256": sha,
-                            "bytes": tarball.stat().st_size, "sentinel": ASSET_MARKER}},
+        lambda: {
+            "images": {
+                "url": tarball.as_uri(),
+                "sha256": sha,
+                "bytes": tarball.stat().st_size,
+                "sentinel": ASSET_MARKER,
+            }
+        },
     )
 
 
@@ -89,21 +115,42 @@ def test_ensure_demo_project_fetches_and_caches(tmp_path, monkeypatch):
     assert (project / "corpus.csv").exists()  # copied from the packaged corpus
     assert (project / "images" / "a.jpg").read_bytes() == b"generated-a"
     assert (project / "references" / "a.jpg").exists()
+    assert (project / DEMO_LICENSE).read_text(encoding="utf-8") == "Apache License\n"
+    assert (project / DEMO_NOTICE).read_text(encoding="utf-8") == "DreamBench++ attribution\n"
     assert (project / ASSET_MARKER).read_text(encoding="utf-8").strip() == sha
 
     # Idempotent: the sentinel is present, so a second call downloads nothing — proven by
     # pointing the URL at a file that does not exist and still succeeding.
     monkeypatch.setattr(
-        demo, "_load_manifest",
-        lambda: {"images": {"url": "file:///no/such/file.tar.gz", "sha256": sha,
-                            "bytes": 0, "sentinel": ASSET_MARKER}},
+        demo,
+        "_load_manifest",
+        lambda: {
+            "images": {
+                "url": "file:///no/such/file.tar.gz",
+                "sha256": sha,
+                "bytes": 0,
+                "sentinel": ASSET_MARKER,
+            }
+        },
     )
     assert demo.ensure_demo_project() == project
 
 
-def test_an_incomplete_image_directory_is_replaced_not_accepted_as_cache(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize("missing_name", [DEMO_LICENSE, DEMO_NOTICE])
+def test_an_archive_without_redistribution_material_is_rejected(
+    tmp_path, monkeypatch, missing_name
 ):
+    tarball, sha = _tarball(tmp_path, omitted_legal=missing_name)
+    project = tmp_path / "proj"
+    _point_at(monkeypatch, project, tarball, sha)
+
+    with pytest.raises(demo.DemoError, match="redistribution material"):
+        demo.ensure_demo_project()
+
+    assert not (project / ASSET_MARKER).exists()
+
+
+def test_an_incomplete_image_directory_is_replaced_not_accepted_as_cache(tmp_path, monkeypatch):
     tarball, sha = _tarball(tmp_path)
     project = tmp_path / "proj"
     (project / "images").mkdir(parents=True)

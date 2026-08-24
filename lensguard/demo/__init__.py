@@ -34,6 +34,9 @@ CORPUS = DEMO_DIR / "corpus.csv"
 #: Where the image archive URL, checksum, and attribution live.
 MANIFEST = DEMO_DIR / "manifest.json"
 
+#: Third-party terms that must travel with every redistributed copy of the demo images.
+REDISTRIBUTION_FILES = ("LICENSE-DREAMBENCH-PLUS", "NOTICE")
+
 #: The project name the demo ledger is created under.
 PROJECT_NAME = "DreamBench++ · concept preservation"
 
@@ -91,8 +94,12 @@ def _download(url: str, dest: Path, *, expected_sha256: str, expected_bytes: int
                     done += len(chunk)
                     if tty and total:
                         progress_started = True
-                        print(f"\r    demo images … {100 * done // total:3d}%"
-                              f"  ({done / 1e6:.1f}/{total / 1e6:.1f} MB)", end="", file=sys.stderr)
+                        print(
+                            f"\r    demo images … {100 * done // total:3d}%"
+                            f"  ({done / 1e6:.1f}/{total / 1e6:.1f} MB)",
+                            end="",
+                            file=sys.stderr,
+                        )
     except (OSError, http.client.HTTPException) as exc:
         tmp.unlink(missing_ok=True)
         reason = getattr(exc, "reason", exc)
@@ -119,7 +126,7 @@ def _download(url: str, dest: Path, *, expected_sha256: str, expected_bytes: int
 
 
 def _extract_assets(archive: Path, project: Path) -> None:
-    """Extract into staging, then replace both asset directories as one completed attempt."""
+    """Extract into staging, validate the payload, then replace the cached assets."""
     try:
         with tempfile.TemporaryDirectory(prefix=".demo-assets-", dir=project) as temp_dir:
             staging = Path(temp_dir)
@@ -136,7 +143,24 @@ def _extract_assets(archive: Path, project: Path) -> None:
                     f"{', '.join(missing)}"
                 )
 
+            missing_legal = [
+                name for name in REDISTRIBUTION_FILES if not (staging / name).is_file()
+            ]
+            if missing_legal:
+                raise DemoError(
+                    "the demo image archive is missing required redistribution material: "
+                    f"{', '.join(missing_legal)}"
+                )
+
             for name in asset_directories:
+                destination = project / name
+                if destination.is_symlink() or destination.is_file():
+                    destination.unlink()
+                elif destination.exists():
+                    shutil.rmtree(destination)
+                (staging / name).replace(destination)
+
+            for name in REDISTRIBUTION_FILES:
                 destination = project / name
                 if destination.is_symlink() or destination.is_file():
                     destination.unlink()
@@ -176,11 +200,17 @@ def ensure_demo_project() -> Path:
         raise DemoError(f"could not read the demo image cache marker: {exc}") from None
     if ready_sha256 != expected_sha256:
         if sys.stderr.isatty():
-            print(f"    fetching demo images ({images['bytes'] / 1e6:.0f} MB, one time)…",
-                  file=sys.stderr)
+            print(
+                f"    fetching demo images ({images['bytes'] / 1e6:.0f} MB, one time)…",
+                file=sys.stderr,
+            )
         archive = project / "images.tar.gz"
-        _download(images["url"], archive,
-                  expected_sha256=expected_sha256, expected_bytes=images.get("bytes", 0))
+        _download(
+            images["url"],
+            archive,
+            expected_sha256=expected_sha256,
+            expected_bytes=images.get("bytes", 0),
+        )
         _extract_assets(archive, project)
         try:
             archive.unlink(missing_ok=True)
