@@ -15,8 +15,10 @@ than chance" for a metric that separates the classes exactly.
 
 from __future__ import annotations
 
+import ast
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -152,11 +154,15 @@ class TestUnknownCandidates:
         Judge dispatch is guarded separately below because its scorer is provider-based,
         rather than one function per full `provider:model` name.
         """
-        from lensguard.candidates import metrics  # noqa: PLC0415
-
-        pytest.importorskip("torch")
+        # Inspect the implementation without importing it. Importing metrics here made
+        # this guard itself fail on the base install it is supposed to protect.
+        metrics_path = Path(registry.__file__).with_name("metrics.py")
+        module = ast.parse(metrics_path.read_text(encoding="utf-8"))
+        functions = {
+            node.name for node in module.body if isinstance(node, ast.FunctionDef)
+        }
         for candidate in registry.BUILTIN:
-            assert hasattr(metrics, f"{candidate.name}_score"), (
+            assert f"{candidate.name}_score" in functions, (
                 f"{candidate.name} claims implemented=True but metrics.py has no scorer "
                 "for it — prepare would accept it and the run would die at image one"
             )

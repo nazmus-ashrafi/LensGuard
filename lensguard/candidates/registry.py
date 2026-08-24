@@ -124,6 +124,12 @@ class Candidate:
                 self.name, image, prompt=prompt, reference=reference
             )
 
+        # Reject an unknown descriptor before importing the optional metrics stack. On a
+        # base install, importing that stack would otherwise turn our clear contract error
+        # into an unrelated "No module named numpy" failure.
+        if self.name not in _BY_NAME:
+            raise NotImplementedError(f"{self.name} has no scorer yet")
+
         from lensguard.candidates import metrics  # noqa: PLC0415 — see module docstring
 
         if self.name == "clip":
@@ -134,7 +140,7 @@ class Candidate:
             return metrics.dino_score(image, reference)
         if self.name == "lpips":
             return metrics.lpips_score(image, reference)
-        raise NotImplementedError(f"{self.name} has no scorer yet")
+        raise AssertionError(f"registered candidate {self.name} has no dispatch branch")
 
     def prefetch(self) -> None:
         """Download this candidate's weights so no run has to.

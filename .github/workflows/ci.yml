@@ -20,9 +20,10 @@ jobs:
     name: Python · ruff + fast tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
+          version: "0.12.1"
           python-version: "3.12" # the floor declared in requires-python
           enable-cache: true
       # Base + dev only — NO extras. The fast suite must stay green with no torch and no
@@ -40,15 +41,17 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # pnpm/setup replaces both pnpm/action-setup and actions/setup-node. Exact tool
+      # versions keep a future pnpm or Node release from silently changing this build.
+      - uses: pnpm/setup@84cb39b217b10273981911c288cd62326dc7c6d2 # v2.0.2
         with:
-          version: 11 # matches the dev pnpm; lockfileVersion 9.0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: pnpm
+          version: "11.23.0"
+          runtime: "node@24.19.0"
+          cache: true
           cache-dependency-path: web/pnpm-lock.yaml
+          package-json-file: web/package.json
+          install: false
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm test
@@ -58,17 +61,18 @@ jobs:
     name: Wheel · two-stage build, bundle inside
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/setup@84cb39b217b10273981911c288cd62326dc7c6d2 # v2.0.2
         with:
-          version: 11
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: pnpm
+          version: "11.23.0"
+          runtime: "node@24.19.0"
+          cache: true
           cache-dependency-path: web/pnpm-lock.yaml
-      - uses: astral-sh/setup-uv@v5
+          package-json-file: web/package.json
+          install: false
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
+          version: "0.12.1"
           python-version: "3.12"
       # Stage 1 — the React bundle → lensguard/static/. `pip install` must never need Node,
       # so this happens at build time and ships as package data.
@@ -91,12 +95,13 @@ jobs:
               "lensguard/demo/corpus.csv",
               "lensguard/demo/manifest.json",
               "lensguard/demo/NOTICE",
+              "lensguard/demo/LICENSE-DREAMBENCH-PLUS",
           ):
               assert required in names, f"{required} missing from {whl}!"
           n = sum(x.startswith("lensguard/static/") for x in names)
           print(f"OK — {whl} ships the Studio ({n} files) and the demo corpus")
           PY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: wheel
           path: dist/*.whl
