@@ -2,6 +2,7 @@ import { Outlet } from "react-router-dom"
 import { getProject } from "@/lib/api"
 import { useAsync } from "@/lib/useAsync"
 import { Nav } from "@/components/Nav"
+import { ThemeToggle } from "@/components/ThemeToggle"
 import { TooltipProvider } from "@/components/ui/tooltip"
 
 export function Layout() {
@@ -38,7 +39,10 @@ export function Layout() {
               </div>
             )}
           </div>
-          <Nav />
+          <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+            <Nav />
+            <ThemeToggle />
+          </div>
         </header>
 
         <main className="flex-1 py-8">
