@@ -1,18 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="LensGuard">
   <path
-    fill="#9f8ad4"
+    fill="#8e8e8e"
     d="M32 3 56 12v17c0 15.2-9.5 26.2-24 32C17.5 55.2 8 44.2 8 29V12L32 3Z"
   />
-  <circle cx="32" cy="29" r="15" fill="#211b2b" />
-  <circle cx="32" cy="29" r="11" fill="none" stroke="#eee9f7" stroke-width="3" />
+  <circle cx="32" cy="29" r="15" fill="#1a1a1a" />
+  <circle cx="32" cy="29" r="11" fill="none" stroke="#e5e5e5" stroke-width="3" />
   <path
     fill="none"
-    stroke="#b9a7e3"
+    stroke="#a0a0a0"
     stroke-linecap="round"
     stroke-linejoin="round"
     stroke-width="2.5"
     d="m32 18 9.5 5.5v11L32 40l-9.5-5.5v-11L32 18Z"
   />
-  <circle cx="32" cy="29" r="4.5" fill="#eee9f7" />
+  <circle cx="32" cy="29" r="4.5" fill="#e5e5e5" />
   <circle cx="34" cy="27" r="1.5" fill="#fff" />
 </svg>
