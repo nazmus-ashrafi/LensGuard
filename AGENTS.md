@@ -1,7 +1,10 @@
-# Agent Instructions
+# Contributing to LensGuard
 
-This file is the source of truth for any coding agent (Claude Code, Codex,
-Antigravity, Cursor) working in this repo. Read it before touching code.
+This file is the guide for anyone changing LensGuard's code, human contributors and
+coding agents alike. Read it before touching code.
+
+If an `AGENTS.local.md` sits beside this file, read it too. It holds local
+instructions for this machine and is not tracked.
 
 **Project:** LensGuard — a bake-off harness that tells you which image-quality
 metric, or LLM judge, can actually stand in for human judgement **on your own
@@ -13,22 +16,7 @@ data, and reports which candidates beat chance — refusing to rank the ones it 
 statistically separate. Output is a frozen `lensguard.json` you can load in six lines
 in your own pipeline.
 
-**It does not train models and it does not generate images.** That was the previous
-incarnation of this repo (see *History*, below) and is a v2 ambition at most.
-
-**Read before writing code:** `docs/oss/00-the-story.md` (the intent — it outranks
-the spec), `docs/oss/01-user-flow.md` (the spec), `docs/oss/02-tasks.md` (the task
-list and schedule), `docs/oss/open-questions.md` (the deferral register). All
-gitignored working documents.
-
-## Collaboration style
-
-Explain unfamiliar commands and design decisions briefly in plain language. State what
-something does, why it is needed, and how it connects to the product.
-
-Work in small, reviewable units. Give the next actionable step after the overall direction
-is clear, avoid unnecessary walls of text, and expand when asked or when an important risk
-requires explanation.
+**It does not train models and it does not generate images.**
 
 ---
 
@@ -57,28 +45,6 @@ comments, and the README about the software itself.
 detail. Limits are stated, not hidden. Errors surface real information. No spinner
 is ever a substitute for an explanation. **Show a percentage only when you can
 compute one** — elapsed time is honest, a fabricated progress bar is not.
-
-**5. Scope discipline.** `docs/oss/02-tasks.md` holds the task list; work the **one**
-item the driver has opened. No speculative work, no building ahead, no starting the
-next task because it seems efficient — later tasks are deliberately underspecified
-and are expected to change once the current one lands. **When the open item is done,
-stop and report. Do not open the next one yourself.**
-
-**6. Version control is driver-operated.** Do not `commit`, `push`, or `pull` unless
-explicitly asked to. Prepare the change, say it's ready, and wait.
-
-**7. Drift is reported, never silently fixed.** If your reading finds active files
-describing a retired architecture (or any inconsistency between the code and the
-docs), **surface the specific findings to the driver and wait.** Do not auto-rewrite
-them. A wrong "fix" to the control plane (AGENTS.md, README, config) is as dangerous
-as the drift itself, and a sweep of "corrections" the driver hasn't seen is exactly
-what we must avoid. Detect → report → wait for the go-ahead.
-
-*(`scripts/check_drift.py` automated the detection half of this rule until
-2026-07-23. It was retired to `graveyard/` because its forbidden-term list banned
-FastAPI, uvicorn and SSE — all three now required — making it a tripwire aimed at the
-correct architecture. The rule stands without it. Its successor is expected to assert
-the dependency layering described below.)*
 
 ---
 
@@ -168,9 +134,15 @@ LensGuard/
 ├── AGENTS.md           # this file
 ├── CLAUDE.md           # imports this file (Claude Code reads CLAUDE.md, not AGENTS.md)
 ├── README.md           # public product README
-├── NEXT.md             # cross-agent handoff baton (gitignored)
+├── LICENSE
 ├── pyproject.toml      # the `lensguard` package
-├── docs/               # story, user flow, tasks, open questions (gitignored)
+├── uv.lock             # pinned Python dependencies
+├── .env.example        # the optional internal settings, all with working defaults
+├── .github/workflows/  # CI, and the timestamp action that writes ots-proofs/
+├── assets/             # the README's images
+├── examples/           # img2img-project, a small labelled project to try
+├── tools/              # scripts that assembled the ImagenHub evaluation corpus
+├── ots-proofs/         # OpenTimestamps proofs for pushed commits (written by CI)
 ├── lensguard/          # THE PACKAGE — what `pip install lensguard` installs
 │   ├── config.py       #   internal settings (pydantic-settings)
 │   ├── core/           #   derivation + gate: shared by cli/ and server/, owned by neither
@@ -180,8 +152,7 @@ LensGuard/
 │   ├── cli/            #   the `lensguard` command surface
 │   └── static/         #   the built React bundle, package data (gitignored; built from web/)
 ├── tests/
-├── web/                # React SPA source (see web/AGENTS.md) — builds into lensguard/static/
-└── graveyard/          # retired demo-app code, reference only (gitignored)
+└── web/                # React SPA source (see web/AGENTS.md) — builds into lensguard/static/
 ```
 
 **`lensguard/` is the importable package**, which is why the old `backend/app/` had
@@ -202,31 +173,6 @@ Six commands. Three open the browser; the terminal owns what is genuinely files.
 
 **The human writes the config.** `lensguard.yaml` is authoritative and hand-edited;
 the Studio never generates it. That is why there is no round-trip problem.
-
----
-
-## Working across agents
-
-Multiple agents work this repo in turns. Continuity comes from git and one file.
-
-- **`NEXT.md` is the baton.** Before you stop working, update it: what you finished,
-  what is in flight, what is blocked, what the next agent should pick up, and any
-  decision that was made and should not be relitigated.
-- **Read `NEXT.md` first**, before planning anything.
-- **Commit your work.** A turn that ends with uncommitted changes hands the next
-  agent a mess.
-- **Commits are prefixed with the task and scoped to it: `P0.4: <what changed>`.**
-  A task is the *scope* of a commit series, not the unit — **one task normally
-  produces several small, focused commits**, each doing one thing. Split by what
-  changed, not by what is convenient to stage. Work that belongs to no task
-  (control-plane edits, doc rewrites) uses a plain prefix like `docs:` rather
-  than borrowing a task number it did not do.
-- **After every `git push`, wait and then `git pull --rebase origin main`.** A GitHub
-  Action timestamps each pushed commit (OpenTimestamps) and commits the proof back
-  into `ots-proofs/` on `main`. That means `origin/main` moves ahead of you after
-  every push. Skip the pull and your next push is rejected.
-- Decisions belong in `NEXT.md` or `docs/`, never only in a chat transcript — the
-  next agent cannot see your conversation.
 
 ---
 
@@ -261,9 +207,7 @@ Before adding a runtime dep, answer in the commit message:
 4. **Core or extra?** If it isn't needed to derive a threshold from labelled images,
    it is an extra.
 
-Frontend specifics live in `web/AGENTS.md`. *(The backend equivalent went to the
-graveyard on 2026-07-23 — it was entirely about native Gradio and ZeroGPU. Its
-replacement gets written when the FastAPI server lands.)*
+Frontend specifics live in `web/AGENTS.md`.
 
 ## Configuration — three layers, do not confuse them
 
@@ -299,8 +243,7 @@ replacement gets written when the FastAPI server lands.)*
   user-supplied paths, untrusted parsing.
 - **Never swallow an exception to make a failure look like a success.** Catch to add
   context, to release a resource, or to degrade *visibly*. A caught exception that
-  hides a real error is a bug. *(There are currently no sanctioned swallows. The old
-  W&B carve-out went with the training code.)*
+  hides a real error is a bug. *(There are currently no sanctioned swallows.)*
 - **No backwards-compat shims** unless explicitly asked for.
 - **No feature flags** added speculatively.
 - **Comments:** explain *why* when non-obvious, never *what*. Remove stale TODOs.
@@ -321,23 +264,3 @@ replacement gets written when the FastAPI server lands.)*
 - **A verification the broken version also passes is not a verification.** When you
   add a guard, confirm it fails against the bug it exists to catch.
 
----
-
-## History — what this repo was, and why the graveyard exists
-
-LensGuard began as a hosted demo: a LoRA fine-tune of Stable Diffusion 1.5 on a small
-product dataset, served as a native Gradio app on Hugging Face ZeroGPU, gating asset
-promotion on CLIP/LPIPS/DINO. That app is real, was deployed, and is preserved at tag
-**`known-good-2026-07-20b`**.
-
-**It is also where this product came from.** Its gate was derived from 97 blind human
-labels and then failed its held-out validation — **Youden's J = −0.052**, no better
-than chance — and shipping that failure honestly, rather than re-tuning until the
-number looked good, is the decision the OSS generalises. A second finding from the
-same corpus: CLIP, the image↔text metric, was nearly blind to prompt drift (J=0.121),
-the very failure mode it is universally assumed to catch.
-
-The training, generation, cloud, and Gradio code moved to `graveyard/` on 2026-07-23.
-It is gitignored reference material; the authoritative copy is git history. **Do not
-reintroduce any of it without an explicit instruction** — in particular, the old
-`backend/AGENTS.md` forbids FastAPI, which is now required.
