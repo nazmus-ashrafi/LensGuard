@@ -1,6 +1,6 @@
 <div align="center">
 
-<h1><img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/web/public/favicon.svg" alt="LensGuard shield and lens logo" width="42" align="absmiddle"> LensGuard</h1>
+<h1><img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/web/public/favicon.svg" alt="LensGuard logo: an eye with a shield as iris and pupil" height="32" align="absmiddle"> LensGuard</h1>
 
 **Your image-quality metric is probably lying to you. This finds out.**
 
