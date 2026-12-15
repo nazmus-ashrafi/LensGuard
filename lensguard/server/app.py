@@ -67,7 +67,7 @@ def create_app(project_root: Path) -> FastAPI:
 
     # Read once, at startup, and let a broken config stop the server rather than surface
     # as a 500 on whichever screen happens to read it first. Absent is fine and common —
-    # a project created by `import` has no YAML — and the defaults are the story's.
+    # a project created by `import` has no YAML — and the defaults are the minimal config's.
     config_path = project.find(project_root)
     config = project.load(config_path) if config_path else None
 

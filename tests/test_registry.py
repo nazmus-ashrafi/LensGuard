@@ -145,7 +145,7 @@ class TestUnknownCandidates:
         assert registry.names() == ["clip", "dino", "siglip", "lpips"]
 
     def test_every_candidate_claiming_to_be_implemented_can_actually_score(self):
-        """🔴 The rule that kept siglip out of the registry until P1.5 landed.
+        """🔴 The rule that kept siglip out of the registry until it could score.
 
         A candidate `prepare` reports as available, and pre-fetches weights for, must not
         then fail at the first image. That is worse than not offering it: the check passed,

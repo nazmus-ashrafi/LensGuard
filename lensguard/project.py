@@ -13,8 +13,8 @@ configuration, and a threshold a human can edit is a threshold a human can fudge
 
 ## Why almost everything is optional
 
-`docs/oss/00-the-story.md` makes a load-bearing claim about this file: nine lines, three of
-which are never touched. That compactness is the entire argument for having no setup
+The product makes a load-bearing claim about this file: nine lines, three of which are
+never touched. That compactness is the entire argument for having no setup
 screens, so the minimal file has to stay minimal:
 
     images:   ./renders
@@ -28,7 +28,7 @@ screens, so the minimal file has to stay minimal:
 Everything below `dataset` exists so a richer experiment — a third-party benchmark with
 ordinal ratings, its own reject vocabulary, its own candidate explanations — is expressible
 *in the same schema*, without inflating the file a first-time user meets. Defaults are
-chosen to match the story exactly, because a default nobody sees is a decision made on
+chosen to match the minimal config exactly, because a default nobody sees is a decision made on
 their behalf.
 """
 
@@ -127,14 +127,14 @@ class Split(BaseModel):
     seed: int = 42
     # The column whose value must never appear in both halves. Our own corpus samples
     # ~150 images across ~47 prompts, so a per-image split puts the same prompt on both
-    # sides and J inflates silently. Declared here; enforced by `prepare` (P5.4).
+    # sides and J inflates silently. Declared here; enforced by `prepare`.
     group_by: str | None = None
 
 
 class Dataset(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    # 'scan' — a folder of images plus a metadata CSV, the story's path.
+    # 'scan' — a folder of images plus a metadata CSV, the usual path.
     # 'import' — a single CSV that already carries scores and verdicts.
     source: Literal["scan", "import"] = "scan"
     path: Path | None = None
@@ -153,7 +153,7 @@ class Project(BaseModel):
     dataset: Dataset | None = None
 
     sample: int | None = Field(default=None, gt=0)
-    # The story writes `split: 0.7` — the calibration share, which reads more naturally
+    # The minimal config writes `split: 0.7` — the calibration share, which reads more naturally
     # than a held-out fraction. Both spellings are accepted and reconciled below; they are
     # the same number seen from opposite ends, and refusing the shorter one would cost the
     # nine-line file a line to gain nothing.

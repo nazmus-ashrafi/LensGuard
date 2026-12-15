@@ -117,7 +117,7 @@ class TestTheFreeze:
 
 class TestGroupingIsOnByDefault:
     def test_images_sharing_a_prompt_land_on_the_same_side(self, tmp_path, conn):
-        """🔴 The leak §9 is about, in the flow the story describes.
+        """🔴 The prompt leak, in the default flow.
 
         Nothing in the config asks for grouping. A text-to-image corpus repeats prompts,
         so defaulting to *no* grouping would make the dangerous case the quiet one.

@@ -1,7 +1,7 @@
 """Threshold derivation: labelled scores in, thresholds and validation out. Pure.
 
-No I/O, no config, no BigQuery. `scripts/derive_thresholds.py` is the shell that fetches
-rows, calls this, and freezes the result; everything decision-shaped lives here so it can
+No I/O, no config. The caller fetches the rows, calls this, and freezes the result;
+everything decision-shaped lives here so it can
 be tested against known inputs rather than against whatever the corpus happens to contain.
 
 The criterion is **Youden's J** (sensitivity + specificity - 1): an explicit, standard

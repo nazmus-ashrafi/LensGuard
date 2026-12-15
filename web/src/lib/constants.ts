@@ -5,7 +5,7 @@
 // the API; the Label screen reads it from there. This file only supplies display names for
 // the read-only screens, which render whatever tags the ledger already holds.
 //
-// The `METRICS` table that used to live here was removed with P5.2. It hardcoded what
+// The `METRICS` table that used to live here was removed. It hardcoded what
 // three specific metrics measure and miss, so it could only ever explain the demo app's
 // three; candidates now carry their own `measures`/`misses` in the config, and the Report
 // shows a candidate's blind spot beside its score for any project.

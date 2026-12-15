@@ -145,7 +145,7 @@ class Candidate:
     def prefetch(self) -> None:
         """Download this candidate's weights so no run has to.
 
-        The point of §8's protected window: a 600 MB fetch after someone has spent 25
+        The point of downloading before labelling: a 600 MB fetch after someone has spent 25
         minutes labelling is the worst moment in the product to interrupt them. Idempotent
         — the hub cache makes a second call a no-op — so `prepare` can be re-run safely.
         """

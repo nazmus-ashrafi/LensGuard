@@ -64,7 +64,7 @@ describe("the keyboard contract", () => {
   })
 
   it("🔴 binds no arrow key to a verdict", () => {
-    // The invariant from docs/oss/00-the-story.md. `←` universally means "back", and a
+    // A design invariant of the Label screen. `←` universally means "back", and a
     // mis-tap that silently writes a false label is the one error this product cannot
     // tolerate. In a 150-sample corpus one wrong label is real poison.
     for (const panel of ["deciding", "tagging"] as const) {

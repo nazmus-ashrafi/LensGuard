@@ -250,7 +250,7 @@ def _report_availability(names: list[str]) -> bool:
 def _fetch_weights(names: list[str]) -> bool:
     """Download every candidate's weights now, so nothing downloads mid-run.
 
-    🔴 This is the point of §8's protected window. Labelling ~150 images is ~25 minutes of
+    🔴 This is the point of doing every download before labelling. Labelling ~150 images is ~25 minutes of
     unpaid effort, and a 600 MB fetch *after* that is the moment someone closes the
     terminal for good. Having the package and having the weights are different things, and
     catching only the first is the trap.
@@ -404,8 +404,8 @@ def _prepare_late_additions(conn, names: list[str]) -> bool:  # noqa: ANN001 - s
     `bake-off` would download 800 MB part-way through a run — exactly the surprise the gate
     exists to prevent, arriving after the labelling rather than before it.
 
-    The story allows this beat (16:25, "two candidates added since prepare — preparing them
-    first") because the user chose it seconds ago and it announces itself before any compute
+    This step is allowed ("two candidates added since prepare — preparing them first")
+    because the user chose it seconds ago and it announces itself before any compute
     starts. What it may never do is happen silently, mid-run.
     """
     from lensguard.candidates import registry  # noqa: PLC0415 — stdlib-only

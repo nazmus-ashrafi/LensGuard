@@ -9,7 +9,7 @@ why migrations exist from the first commit rather than being added when they hur
 Version is tracked in SQLite's own `PRAGMA user_version`, which exists for exactly this.
 No ORM and no migration framework: the schema is seven flat tables, and a user may hold
 several project files written by different releases, which a version stamp handles as well
-as anything heavier would. See docs/oss/open-questions.md for the full reasoning.
+as anything heavier would.
 
     from lensguard.ledger import db
     with db.open_ledger(Path("lensguard.db")) as conn:

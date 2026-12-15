@@ -15,18 +15,18 @@ cost of scoring a 100-image corpus. `release()` matters where memory is borrowed
 than owned; on a local machine scoring a corpus, staying cached is the right default.
 
 ⚠️ **`lpips` is imported inside its function, never at module scope.** It depends on
-torchvision, which is NOT installed on the Space. A top-level import would make this module
-unimportable there and take the whole app down with it.
+torchvision, which is not installed everywhere. A top-level import would make this module
+unimportable wherever it is absent, and take the whole app down with it.
 
 ⚠️ **Both processors pin `backend="pil"`, and that is load-bearing twice over.**
 
 *It keeps the app alive.* transformers picks a torchvision-backed image processor by
-default, so `AutoImageProcessor.from_pretrained(...)` raised ImportError on the Space and
-— because these are warmed at import — took the whole app down on deploy. Measured, not
+default, so `AutoImageProcessor.from_pretrained(...)` raised ImportError where torchvision
+was absent and — because these were warmed at import — took the whole app down on deploy. Measured, not
 guessed: that is exactly how it failed.
 
 *It keeps the numbers comparable.* Without the pin, the same image is preprocessed by
-torchvision locally (where it is installed) and by PIL on the Space — two resize paths, two
+torchvision where it is installed and by PIL where it is not — two resize paths, two
 slightly different scores, one shared set of thresholds. Measured delta is tiny (DINO 7e-6,
 CLIP 1.3e-5, far below any distance that matters here), which is why the frozen corpus did
 not need rescoring. But "tiny today" is not a property to leave to chance in the one module
@@ -163,9 +163,9 @@ def _to_dino_tensor(image: Image.Image) -> torch.Tensor:
     """PIL -> (1,3,224,224), normalised exactly as `AutoImageProcessor` would.
 
     Hand-rolled for the same reason `_to_lpips_tensor` is: **transformers' image processors
-    are gated behind torchvision, which is not installed on the Space.** `AutoImageProcessor`
-    there is a stub that raises on any attribute access — before it ever reads a `backend=`
-    argument — so the class cannot be talked out of it. Since these models warm at import,
+    are gated behind torchvision, which is not installed everywhere.** Without it,
+    `AutoImageProcessor` is a stub that raises on any attribute access — before it ever reads a `backend=`
+    argument — so the class cannot be talked out of it. When these models warmed at import,
     that ImportError took the entire app down on deploy. Twice.
 
     This is preprocessing, not a metric: the measurement is still DINO's, and
@@ -214,14 +214,12 @@ def _load_lpips():
 
 
 def warm() -> None:
-    """Load the gated metrics' models now, so a GPU borrow never pays for it.
+    """Load the gated metrics' models now rather than on the first score.
 
-    For the request path (`gpu/generate.py`), which imports this at startup. The models are
-    ~0.09GB together, and the scarce resource on ZeroGPU is the visitor's daily *seconds* —
-    reloading a cached checkpoint inside every borrow would spend their quota on a file
-    read, which is the same reason the 4GB base model loads at import.
+    Kept from the hosted demo, whose request path called it at startup; nothing in the
+    package calls it today. The models are ~0.09GB together.
 
-    LPIPS is deliberately not warmed: it needs torchvision, absent on the Space, and it
+    LPIPS is deliberately not warmed: it needs torchvision, which may be absent, and it
     gates nothing.
     """
     _load_clip()
@@ -231,8 +229,7 @@ def warm() -> None:
 def release() -> None:
     """Drop the cached models.
 
-    For batch work that scores and then moves on — `scripts/build_calibration_corpus.py`.
-    **Not** for the request path: see `warm()`.
+    For batch work that scores and then moves on. The opposite of `warm()`.
     """
     global _clip, _dino, _lpips, _siglip
     _clip = _dino = _lpips = _siglip = None
@@ -336,7 +333,7 @@ def lpips_score(image: Image.Image, reference: Image.Image) -> float:
 
     **Reported, not gated** — see `gate.py`. It measures distance to a *source*, which is a
     real question when editing a photo and close to meaningless when generating from
-    scratch. Requires torchvision, so it runs offline, not on the Space.
+    scratch. Requires torchvision, so it runs only where torchvision is installed.
     """
     net = _load_lpips()
     size = settings.resolution

@@ -2,7 +2,7 @@
 
 Thresholds arrive as an **argument**, never read from config here. That is what lets this
 module be complete and fully tested while the real thresholds do not yet exist: they are
-derived from a blind hand-labelled split (PRD §5.2.1), and until that has happened there
+derived from a blind hand-labelled split, and until that has happened there
 is no honest number to hard-code.
 
 ## What is gated, and what is only reported
@@ -22,7 +22,7 @@ an explicit rule rather than by whichever comparison operator got typed. The tes
 
 ## An unmeasured metric is not a pass
 
-A missing gated score raises. NULL means "nobody measured this" (see `data/assets.py`), and
+A missing gated score raises. NULL means "nobody measured this", and
 a gate that waves through what it could not measure is worse than no gate — it produces a
 PASS with nothing behind it.
 """

@@ -1,9 +1,9 @@
 """Pin our hand-rolled DINO preprocessing to the real processor's output.
 
 `_to_dino_tensor` exists because transformers' image processors are gated behind
-torchvision, which is not installed on the Space — `AutoImageProcessor` there is a stub
-that raises on any attribute access, before it ever reads a `backend=` argument. Since the
-eval models warm at import, that ImportError took the entire app down on deploy. Twice.
+torchvision, which is not installed everywhere — without it `AutoImageProcessor` is a stub
+that raises on any attribute access, before it ever reads a `backend=` argument. When the
+eval models warmed at import, that ImportError took the entire app down on deploy. Twice.
 
 Hand-rolling preprocessing is a real risk: the measurement is still DINO's, but a resize or
 normalisation that drifts from the reference implementation silently changes every score,
@@ -81,7 +81,7 @@ class TestWithoutNetwork:
             assert tensor[0, channel].mean().item() == pytest.approx(want, abs=1e-5)
 
     def test_greyscale_input_is_accepted(self, cpu_device):
-        """Images arrive from GCS and are not guaranteed RGB."""
+        """Images arrive from the user's folder and are not guaranteed RGB."""
         assert metrics._to_dino_tensor(Image.new("L", (64, 64), 128)).shape == (1, 3, 224, 224)
 
 
@@ -151,10 +151,10 @@ class TestPinnedModelLoaders:
 
 @pytest.mark.integration
 class TestAgainstTheRealProcessor:
-    """Needs the hub (and torchvision, which exists locally but not on the Space)."""
+    """Needs the hub (and torchvision, which is not installed everywhere)."""
 
     def test_matches_the_pil_processor_exactly(self, cpu_device):
-        """Bit-for-bit equality with the PIL-backed processor — the path the Space uses.
+        """Bit-for-bit equality with the PIL-backed processor — the path we pin.
 
         This is the assertion the whole file exists for. If it fails, our preprocessing has
         drifted from the reference and every score the product reports is subtly wrong.
@@ -175,8 +175,8 @@ class TestAgainstTheRealProcessor:
 
         They differ per pixel because the two resize implementations antialias differently.
         What matters is not that the tensors match — they don't — but that the *score* built
-        from them does, because the frozen corpus was scored on one path and the Space runs
-        the other. Measured tiny, and asserted so it stays that way.
+        from them does, because a frozen corpus may have been scored on one path and a
+        user's machine runs the other. Measured tiny, and asserted so it stays that way.
         """
         from transformers import AutoImageProcessor
 

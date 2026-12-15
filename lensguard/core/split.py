@@ -2,7 +2,7 @@
 
 🔴 **Whole groups move together, and that is the entire point of this module.**
 
-`docs/oss/00-the-story.md` samples 150 images across ~47 distinct prompts — about three
+A typical corpus samples 150 images across ~47 distinct prompts — about three
 images per prompt. Assign the split per image and the same prompt lands in both halves: the
 threshold is fitted on prompts it is later validated against, and **Youden's J inflates
 silently**. Nothing crashes. The number simply stops meaning what it says, which is the
@@ -158,7 +158,8 @@ def sample(
 ) -> list[tuple[str, str | None]]:
     """Take `n` units, spread across groups as evenly as the corpus allows.
 
-    The story samples "150, stratified across 47 distinct prompts" — the stratification is
+    A typical project samples 150 images stratified across 47 distinct prompts — the
+    stratification is
     across *groups*, not classes, because at this point nothing is labelled. Taking a
     uniform random 150 would over-represent whichever prompts happen to have more renders,
     and the corpus would quietly stop being about the prompts and start being about the

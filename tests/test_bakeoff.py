@@ -416,8 +416,8 @@ class TestTheConfigCannotDriftPastPrepare:
     through a run — the exact surprise the gate exists to prevent, arriving after the
     labelling instead of before it.
 
-    The story allows the beat (16:25, "two candidates added since prepare — preparing them
-    first") because the user chose it seconds ago and it announces itself before any compute
+    This step is allowed ("two candidates added since prepare — preparing them first")
+    because the user chose it seconds ago and it announces itself before any compute
     starts. What it may never do is happen silently, mid-run.
     """
 

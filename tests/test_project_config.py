@@ -1,10 +1,9 @@
 """`lensguard.yaml` — the hand-authored project config.
 
 Two files matter more than any single field, and both are asserted verbatim below: the
-nine-line one from `docs/oss/00-the-story.md`, which is the product's whole argument for
-having no setup screens, and the DreamBench++ one from `docs/oss/label-model-design.md`,
-which is the richest thing the schema has to express. If either stops parsing, a document
-and the code have diverged.
+minimal nine-line one, which is the product's whole argument for having no setup
+screens, and a DreamBench++ one, which is the richest thing the schema has to express. If
+either stops parsing, the documented config and the code have diverged.
 """
 
 from __future__ import annotations
@@ -17,7 +16,7 @@ from lensguard import project as cfg
 
 REPO_ROOT = Path(__file__).parents[1]
 
-# Verbatim from docs/oss/00-the-story.md, 15:53. Do not "tidy" it — its shape is the claim.
+# The minimal config, kept verbatim. Do not "tidy" it — its shape is the claim.
 STORY_CONFIG = """
 images:   ./demo/images
 metadata: ./demo/metadata.csv
@@ -31,7 +30,7 @@ candidates:
   - siglip
 """
 
-# Condensed from docs/oss/label-model-design.md — the config a benchmark team would write.
+# The config a benchmark team would write.
 DREAMBENCH_CONFIG = """
 project: dreambench-concept
 description: >
@@ -80,7 +79,7 @@ class TestTheNineLineFile:
         assert [c.name for c in p.candidate_list] == ["clip", "dino", "siglip"]
 
     def test_split_as_a_bare_number_is_the_calibration_share(self, tmp_path):
-        # The story writes `split: 0.7` meaning 70% calibration. Reading it as a held-out
+        # The minimal config writes `split: 0.7` meaning 70% calibration. Reading it as a held-out
         # fraction would silently invert the split and nothing would crash.
         p = cfg.load(write(tmp_path, STORY_CONFIG))
         assert p.split_config.heldout_fraction == pytest.approx(0.3)

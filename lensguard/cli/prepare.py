@@ -1,18 +1,16 @@
 """Turn a folder of images into a project with a frozen split.
 
-**This is the gate.** `docs/oss/02-tasks.md` §8: every install, download, credential check
-and cost prompt belongs here, before the user labels a single image, because labelling ~150
-images is ~25 minutes of unpaid effort and being interrupted afterwards is the worst moment
-in the product. The ordering is load-bearing — validate, then download, then consent, and
+**This is the gate.** Every install, download, credential check and cost prompt belongs here, before the user labels a single image, because labelling ~150 images is ~25 minutes of unpaid effort and being interrupted afterwards is the worst moment in the
+product. The ordering is load-bearing — validate, then download, then consent, and
 only then freeze — because **the freeze is irreversible**, so a check that fails after it
 leaves a project whose split cannot legitimately be redone.
 
-🔴 **Today this gate is only partly built, and it says so rather than implying otherwise.**
-Package availability is checked; **model weights are not**, because knowing where a
-candidate's weights live means knowing its model id, which arrives with the plugin registry
-(P1.3). `candidates/availability.py` carries the same warning. A `prepare` that printed
-"nothing will surprise you now" while three of §8's four surprises are unguarded would be
-precisely the sort of unearned reassurance this product exists to argue against.
+🔴 **What the gate covers today.** Every candidate's packages are checked, and every
+candidate's model weights are downloaded (`_fetch_weights` in `cli/main.py`), before the
+split is frozen. Having the package and having the weights are different things, and
+checking only the first is the trap. There is no credential check or cost prompt yet,
+because no paid judge can run yet: `prepare` refuses a judge provider that has no scorer,
+rather than freezing a split that `bake-off` would fail on after the labelling.
 
 What it does do is the part that cannot be deferred: link the corpus, report what will be
 excluded and why, and freeze a split that does not leak.
@@ -73,8 +71,8 @@ def scan_images(images_dir: Path) -> list[Path]:
 def read_metadata(path: Path) -> dict[str, dict[str, str]]:
     """The metadata CSV, keyed by filename.
 
-    Matching is on the filename, which is what the story promises and what a user can see
-    for themselves. Both `filename` and `image` are accepted as the key column: people
+    Matching is on the filename, which is what a user expects and can see for
+    themselves. Both `filename` and `image` are accepted as the key column: people
     write both, and refusing one to enforce a preference is a rule for its own sake.
     """
     if not path.exists():
@@ -155,7 +153,7 @@ def link(
 def check_references(rows: list[Row], *, project_root: Path) -> list[str]:
     """Every sample must carry a reference image, and it must be on disk.
 
-    🔴 **v1 is img2img only** (`00-the-story.md` draft 5). A sample is a *pair* — the source
+    🔴 **v1 is img2img only.** A sample is a *pair* — the source
     image and the generation made from it — and without the source no candidate can score
     it: `dino` and `lpips` compare against it directly, and a corpus where they cannot run
     leaves only the text metrics, which is not the product.
@@ -183,7 +181,7 @@ def _default_group_key(row: Row) -> str | None:
     """With no declared grouping column, group by prompt where there is one.
 
     This is a default with teeth, so it is worth saying why it is on rather than off.
-    Text-to-image corpora repeat prompts — the story's own has ~3 renders per prompt — and
+    Text-to-image corpora repeat prompts — a typical one has ~3 renders per prompt — and
     a per-image split there leaks silently. Defaulting to *no* grouping would make the
     dangerous case the quiet one. A corpus with unique prompts is unaffected: every row
     becomes its own group and the split is per-image anyway.

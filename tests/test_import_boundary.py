@@ -11,14 +11,14 @@ moment a module imports outside its tier.
 
     core/, ledger/      nothing third-party at all — stdlib only
     server/, cli/       no extra-only package AT MODULE SCOPE (inside a function is fine)
-    everywhere          nothing retired to graveyard/
+    everywhere          nothing from the retired demo-app stack
 
 ⚠️ **The middle rule inverts its ancestor, deliberately.** The retired
 `test_import_boundary.py` guarded the pure training core and walked function bodies *too*,
 because a lazily-imported side effect still breaks purity. Here the opposite is true: a
 function-scope import is the *correct* way to reach an optional extra, so that a missing
 extra surfaces as a clear error at the point of use rather than an ImportError at startup.
-Porting the old rule verbatim would have flagged exactly the pattern P7.2 mandates.
+Porting the old rule verbatim would have flagged exactly the pattern the extras require.
 
 **This file proves it bites.** `TestTheGuardActuallyBites` runs the checkers over synthetic
 bad source and asserts each rule fires. A guard nobody has watched fail is a guess.
@@ -45,7 +45,7 @@ EXTRA_ONLY = {
     "openai": "openai",
 }
 
-# Retired to graveyard/ in P0.3. None of these may come back without a deliberate decision;
+# Retired with the hosted demo app. None of these may come back without a deliberate decision;
 # `gradio` and `spaces` in particular belong to an architecture this product replaced.
 RETIRED = {
     "gradio", "spaces", "diffusers", "peft", "wandb",
@@ -159,8 +159,8 @@ class TestTheLayering:
     def test_nothing_retired_comes_back(self, path: Path):
         bad = _all_imports(_parse(path)) & RETIRED
         assert not bad, (
-            f"{path.relative_to(PACKAGE.parent)} imports {sorted(bad)}, which was retired to "
-            "graveyard/ in P0.3. Reviving one is a deliberate decision, not an import — "
+            f"{path.relative_to(PACKAGE.parent)} imports {sorted(bad)}, which was retired "
+            "with the hosted demo app. Reviving one is a deliberate decision, not an import — "
             "gradio and spaces in particular belong to the architecture this replaced."
         )
 
@@ -191,7 +191,7 @@ class TestTheGuardActuallyBites:
         tree = ast.parse("def score():\n    import torch\n    return torch\n")
         assert "torch" not in _module_scope_imports(tree), (
             "a function-scope import is the correct way to reach an optional extra — "
-            "flagging it would forbid the pattern P7.2 mandates"
+            "flagging it would forbid the pattern the extras require"
         )
 
     def test_module_scope_rule_sees_through_a_try_block(self):

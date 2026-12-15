@@ -2,7 +2,7 @@
 
 Run from the repo root. Idempotent — files already downloaded are left alone, so an
 interrupted run resumes. Afterwards, `tools/synthesise_prompts.py` corrects the six
-negated captions; see that file and data/imagenhub-edit/PROVENANCE.md for why.
+negated captions; see that file for why.
 
 
 source images + instructions  ← HF ImagenHub/Text_Guided_Image_Editing (CC-BY-4.0)

@@ -274,7 +274,7 @@ export interface QueuedSample {
   has_reference: boolean
 }
 
-/** A reject reason. Author-declared per project; `lensguard.yaml` fills this once P5.2 lands. */
+/** A reject reason. Author-declared per project in `lensguard.yaml`. */
 export interface FailureTagOption {
   value: string
   label: string

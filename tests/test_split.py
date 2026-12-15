@@ -34,7 +34,7 @@ def prompts(n_groups: int, per_group: int = 3):
 class TestTheLeakThisPrevents:
     def test_a_group_never_straddles_the_split(self):
         """The whole reason this module exists."""
-        units = prompts(47)  # the story's corpus: ~150 images, ~47 prompts
+        units = prompts(47)  # a typical corpus: ~150 images, ~47 prompts
         result = split.assign(units, heldout_fraction=0.3, seed=42)
 
         sides: dict[str, set[str]] = {}

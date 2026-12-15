@@ -8,7 +8,7 @@ rejected because it creates a leak surface: with scores sitting in the ledger wh
 Label screen is open, one bug in one API response could show a score before a verdict, and
 that does not crash anything. It silently corrupts the ground truth the entire product
 rests on. Today that is impossible for the best possible reason — the scores do not exist
-yet. You cannot leak what has not been computed. (`docs/oss/01-user-flow.md`, Act 4.)
+yet. You cannot leak what has not been computed.
 
 Everything here is resumable and idempotent. A candidate skips samples it has already
 scored, so `Ctrl-C` at image 400 of 600 costs the remaining 200 and nothing else.

@@ -180,7 +180,7 @@ def has_score(conn: sqlite3.Connection, sample_id: str) -> bool:
 
     The Label screen writes `scores_were_blind` from this rather than asserting it. Today
     the answer is always False during labelling — nothing computes scores before
-    `bake-off`, which is deliberate (see docs/oss/01-user-flow.md, Act 4). But a claim that
+    `bake-off`, which is deliberate. But a claim that
     is checked stays true when that changes, and a claim that is hardcoded does not.
     """
     return conn.execute(

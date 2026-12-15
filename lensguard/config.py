@@ -10,8 +10,8 @@ snapshot, n, split sizes, J, CI, date. A threshold a human can edit is a thresho
 can fudge. (AGENTS.md § Configuration.)
 
 The Google Cloud, training, generation, ZeroGPU-reservation, hardcoded-threshold and
-Weights & Biases fields that used to live here belonged to the hosted demo app (see
-*History* in AGENTS.md). Verified to have no consumer in the OSS and removed 2026-07-27;
+Weights & Biases fields that used to live here belonged to the hosted demo app LensGuard
+grew out of. Verified to have no consumer in the OSS and removed 2026-07-27;
 cloud storage returns, if it returns, as an optional extra whose settings load only when
 that extra is installed.
 """
@@ -43,8 +43,8 @@ class Settings(BaseSettings):
     )
 
     # Device for the metric candidates. "auto" resolves at use — cuda, then mps, then cpu;
-    # an explicit value is honoured. Not "cuda": that was right for a ZeroGPU Space and wrong
-    # for every machine `pip install lensguard` runs on, where it raised "Torch not compiled
+    # an explicit value is honoured. Not "cuda": that was right for the hosted demo's GPU and
+    # wrong for every machine `pip install lensguard` runs on, where it raised "Torch not compiled
     # with CUDA enabled" on the first real scoring run.
     device: str = "auto"
 

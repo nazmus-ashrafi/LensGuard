@@ -71,7 +71,7 @@ def load(conn: sqlite3.Connection, csv_path: Path, *, project: str) -> dict:
     # corpus waiting to be labelled — which is what `lensguard label` is for, and refusing
     # it would leave the Label screen with no way to reach a project at all.
     #
-    # ⚠️ This is `import` standing in for `prepare` (P5.4), which is the real entrance for
+    # ⚠️ This is `import` standing in for `prepare`, which is the real entrance for
     # unlabelled images and which also freezes the split and pre-fetches weights. `import`
     # takes the split from the CSV and fetches nothing.
     if not candidates and any((row.get("verdict") or "").strip() for row in rows):
