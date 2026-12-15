@@ -1,29 +1,19 @@
-# --- Private working material -------------------------------------------------
-# The public repo exposes code and the product. Planning, specs, architecture
-# notes, and study material stay local.
-docs/
-supporting/
-temp/
-research/
-NEXT.md
+# Local instructions for coding agents, per machine
+AGENTS.local.md
 CLAUDE.local.md
-# Local working notes (root notes/ only).
-/notes/
 
-# --- Environments / secrets ---------------------------------------------------
+# Environments and secrets
 .env
 .env.*
 !.env.example
-# GCP service-account key — the private credential. NEVER commit.
-# `gcp-key.json` is the intended name; `backend/*.json` is the safety net, since
-# no legitimate tracked JSON lives at the backend root. Downloaded keys also come
-# as <project>-<hash>.json, caught by the same net.
+*.pem
+*.key
+credentials.json
 gcp-key.json
-backend/*.json
-*-service-account.json
 gcp-credentials.json
+*-service-account.json
 
-# --- Python -------------------------------------------------------------------
+# Python
 __pycache__/
 *.py[cod]
 *$py.class
@@ -36,7 +26,7 @@ dist/
 build/
 *.egg-info/
 
-# --- Node ---------------------------------------------------------------------
+# Node
 node_modules/
 *.tsbuildinfo
 npm-debug.log*
@@ -46,67 +36,24 @@ pnpm-debug.log*
 package-lock.json
 yarn.lock
 
-# --- ML artifacts -------------------------------------------------------------
-# Model weights, cached latents, and generated images live in GCS, never in git.
+# Model weights and caches
 *.safetensors
 *.ckpt
 *.pt
 *.pth
 .cache/
-outputs/
-checkpoints/
-wandb/
-# Throwaway benchmark spike output (results JSON + generated images)
-benchmark_out/
-# Local dataset staging before GCS upload (the real data lives in GCS)
-seed_out/
-# Baseline training output (adapter + samples); the real adapter lives in GCS
-baseline_out/
 
-# --- Local corpora (root data/ ONLY — note the leading slash) ---------------------
-# The demo corpus exported from the old app's cloud: 97 images (~40 MB) plus the CSV of
-# labels and scores. Too heavy to track, and P7.3 will decide what actually ships in the
-# wheel (leaning: a manifest + scores, images fetched on first `lensguard demo` run).
-# Regenerate with graveyard/tools/export_demo_corpus.py.
-/data/
-
-# --- The graveyard (root graveyard/ ONLY — note the leading slash) ----------------
-# Code from the ZeroGPU/Gradio demo app that the OSS does not carry: the Gradio
-# entrypoint, the training pipeline, the GCS/BigQuery writers, the Space deploy
-# scripts, check_drift.py. Kept locally as an implementation reference for the day
-# generation and GPU compute return (v2), NOT as shipped code.
-#
-# The authoritative copy is git history — every one of these files is committed at
-# 191a5ba and under the tag `known-good-2026-07-20b`. This folder is a convenience,
-# not the record. It also holds a live GCP key, which is reason enough never to track it.
-/graveyard/
-
-# --- The built React bundle (package data, produced by `vite build`) --------------
-# Generated at release time from web/. Tracked output would drift from its source and
-# bloat every diff; the wheel gets it via hatch's `artifacts` glob, not via git.
-# No .gitkeep placeholder: vite's emptyOutDir deletes the whole directory each build,
-# so anything git puts here is destroyed the next time someone runs `pnpm build`.
-# A fresh clone has no lensguard/static/ until the bundle is built. That is correct.
+# The built Studio, produced from web/ by `pnpm build`. The wheel picks it up through
+# hatch's `artifacts` setting, not through git. No .gitkeep: Vite empties this folder on
+# every build. A fresh clone has no lensguard/static/ until the Studio is built.
 /lensguard/static/
 
-# --- The rule workshop (root rules/ ONLY — note the leading slash) ---------------
-# Where thinking gets converted into deterministic, machine-checked rules. Private
-# while the approach is being worked out; a rule that matures and earns a mention in
-# the control plane graduates into the TRACKED root scripts/ (as check_drift.py did).
-# The leading slash is load-bearing: a bare `rules/` would match a rules/ dir at any
-# depth. Root scripts/ stays TRACKED — AGENTS.md rule 7 references check_drift.py, and
-# a fresh clone must have it.
-/rules/
-
-# --- IDE / OS -----------------------------------------------------------------
+# Editors and OS
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
 
-# --- Logs ---------------------------------------------------------------------
+# Logs
 *.log
 logs/
-
-# --- Documentation sources (manual, future technical report); only built PDFs ship -
-/documentation/
