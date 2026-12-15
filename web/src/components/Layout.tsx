@@ -19,7 +19,8 @@ export function Layout() {
         <header className="flex flex-col gap-3 border-b border-border py-5 sm:flex-row sm:items-start sm:justify-between">
           <div className="space-y-1.5">
             <div className="flex items-center gap-2.5">
-              <img src="/favicon.svg" alt="" aria-hidden="true" className="size-8" />
+              <img src="/mark.svg" alt="" aria-hidden="true" className="h-8 w-auto dark:hidden" />
+              <img src="/mark-dark.svg" alt="" aria-hidden="true" className="hidden h-8 w-auto dark:block" />
               <h1 className="text-xl font-semibold text-foreground">LensGuard</h1>
             </div>
             <p className="text-sm text-muted-foreground">
