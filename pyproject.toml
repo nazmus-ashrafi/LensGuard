@@ -100,20 +100,29 @@ packages = ["lensguard"]
 # Users must never need Node — .github/workflows/ci.yml runs and verifies both stages.
 artifacts = ["lensguard/static/**"]
 
+[tool.hatch.build.targets.sdist]
+# An explicit list, so the source archive carries the package and its tests and nothing
+# else that happens to sit in the working folder.
+include = [
+    "/lensguard",
+    "/tests",
+    "/README.md",
+    "/LICENSE",
+    "/pyproject.toml",
+]
+# The built Studio is gitignored; without this the sdist has no lensguard/static/, and a
+# wheel built from the sdist would ship without the Studio.
+artifacts = ["lensguard/static/**"]
+
 [tool.uv]
 add-bounds = "exact"
 
 [tool.ruff]
 line-length = 100
-# graveyard/ is retired demo-app code kept for reference; it imports modules that no
-# longer exist and is not expected to lint or run. See graveyard/README.md.
-exclude = ["graveyard"]
 
 [tool.pytest.ini_options]
-# Only tests/. Without this, collection reaches into graveyard/ and fails on the retired
-# `app.*` imports — a folder that is documentation, not a test suite.
 testpaths = ["tests"]
-# `pytest -m "not integration"` is the fast suite: no network, no GCP, no model download.
+# `pytest -m "not integration"` is the fast suite: no network, no model download.
 markers = [
     "integration: needs the network (hub downloads) or a cloud service",
 ]
