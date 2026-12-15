@@ -1,17 +1,24 @@
-# The Studio (React) — agent notes
+# The Studio (React) — notes for contributors
 
 The React SPA for LensGuard. Read [../AGENTS.md](../AGENTS.md) first — the rules, the
 methodology, and the universal conventions live there. This file adds Studio-specific
 rules.
 
-**Two screens in v1**, and they are the two that cannot be a CLI:
+**Four screens.** Two of them are the reason the Studio exists, because they cannot be
+a CLI:
 
 - **Label** — blind human verdicts. This *is* the ground-truth collection step.
 - **Report** — the leaderboard, the confusion matrices, the separation plots, and the
   honesty blocks.
 
-Setup screens (project, split, candidates) are **v1.1** — setup is nine lines of
-hand-written YAML. Read `docs/oss/00-the-story.md` for the intent behind both screens.
+The other two read straight from the ledger and work before any bake-off has run:
+
+- **Dataset** — every sample, what a human said about it, and what each candidate
+  scored it.
+- **Failures** — what the rejections say the dataset is missing, aggregated from the
+  human labels.
+
+There are no setup screens: setup is a short, hand-written `lensguard.yaml`.
 
 > 🔴 **The Studio is load-bearing in a way most tool UIs are not.** promptfoo's web UI
 > visualises a finished run and its rating is optional; ours sits in the *middle* of
@@ -37,24 +44,16 @@ hand-written YAML. Read `docs/oss/00-the-story.md` for the intent behind both sc
 - **Build output goes to `../lensguard/static/`** (`vite.config.ts`), where the wheel
   picks it up. `pip install lensguard` must never invoke npm.
 
-## 🚧 Backend transport — being replaced, do not write new transport code
+## Backend transport
 
-The Studio previously spoke to a Gradio backend over `@gradio/client`. The OSS backend
-is a local FastAPI server, so the transport is being repointed to REST (**task P3.1**).
+The Studio talks to the local FastAPI server with plain `fetch`, and every call goes
+through `src/lib/api.ts`: typed wrappers over the server's `/api/...` routes, plus the
+normalisers that reshape what the server said. Don't call `fetch` from a component. In
+development, Vite proxies `/api` to the server, so the code path is the same as in
+production. The bake-off runs in the terminal (`lensguard bake-off`), so the Studio has
+no progress stream; it reads the finished result.
 
-**Until P3.1 lands:**
-
-- Don't add new calls in `src/lib/api.ts` or `src/lib/client.ts` — they are about to
-  be rewritten, and anything added now is rework.
-- Don't "fix" the existing Gradio calls to REST piecemeal. One deliberate pass.
-- `fetch` to the local API is the *intended* destination, not an anti-pattern. The
-  old rule banning it was written for the Gradio backend and no longer applies.
-
-**When P3.1 lands, this section gets written properly** — the typed-wrapper shape, the
-error contract, and how bake-off progress is streamed (SSE or polling; open in P2.6).
-Whoever does P3.1 owns writing it. Do not write it speculatively.
-
-**Already known and settled**, so record it here rather than rediscovering it:
+Settled, so record it here rather than rediscovering it:
 
 - The server binds `127.0.0.1` only, serves the UI and the JSON API from **one origin
   on one port**, so there is no CORS story and no `VITE_API_BASE_URL` — same-origin
@@ -120,17 +119,13 @@ and justify it in the commit message — **don't lower the global threshold.**
 
 ## Layout
 
-⚠️ **In flux.** The tree below is what exists today, carried over from the demo app.
-P3.4 (Label), P3.6 (Report) and P3.8 (Studio shell) reshape `pages/` and
-`components/`; several current files have no place in the OSS and will go.
-
 ```text
 web/
 ├── src/
 │   ├── components/        # app components; shadcn primitives under components/ui/
-│   │   └── evaluation/    # AssetTable, CorpusGallery, SeparationPlot, ScoreHUD, VerdictPanel
-│   ├── lib/               # env, api, labelSession, utils, hooks
-│   ├── pages/             # Report, Label, Dataset, Failures
+│   │   └── evaluation/    # ConfusionMatrix, RocCurve, SeparationPlot (the Report's charts)
+│   ├── lib/               # api, labelSession, constants, theme, env, useAsync, utils
+│   ├── pages/             # Report, Label, Dataset, Failures, NotFound
 │   ├── test/              # vitest setup only — tests sit beside what they test
 │   ├── App.tsx            # router
 │   ├── main.tsx
@@ -158,14 +153,13 @@ Keep imports on the `@/*` alias (e.g. `@/lib/api`, `@/components/ui/button`).
 - **Small, composable components.** One component = one file. Components stay small
   enough to fit on one screen.
 - **Tailwind classes inline.** No CSS modules or styled-components.
-- All env reads go through `src/lib/env.ts`, which validates required vars at boot.
-  Never read `import.meta.env.X` directly in a component.
+- Env reads, if any, go through `src/lib/env.ts` (today it reads none). Never read
+  `import.meta.env.X` directly in a component.
 
 ## Testing — narrow by design, and the scope is the rule
 
-**Decided 2026-07-26 by the driver, with P3.4.** The old rule was *no frontend tests at
-all*, and it was correct while the frontend was a thin skin over Gradio and every
-correctness question lived in the backend. **The OSS inverts that premise:** the Label
+The old rule was *no frontend tests at all*, and it was correct while the frontend was a
+thin skin over Gradio and every correctness question lived in the backend. **The OSS inverts that premise:** the Label
 screen decides what gets written into ground truth, and a bug there does not crash — it
 records a verdict nobody gave, the derivation fits a threshold to it, and every number
 downstream looks entirely normal.
@@ -194,7 +188,7 @@ maintenance forever and catches nothing this product cares about.
 > accept/reject**, because a mis-tap must never silently write a false label into
 > ground truth.
 
-Stated in `docs/oss/00-the-story.md`, and now guarded at two levels: `intentForKey`
+This keymap is a design commitment, guarded at two levels: `intentForKey`
 returns null for every unrecognised key, and `Label.test.tsx` fires real keystrokes at
 the real component to prove the keymap is actually *connected*. Both are needed — a
 correct keymap wired to the wrong handler passes every pure-logic test.
