@@ -25,10 +25,9 @@ in your own pipeline.
 **1. Real math, never simulation.** Every number the UI shows is computed. No mocked
 scores, no fabricated confidence intervals, no fake progress bars, no `sleep()`
 standing in for work. If it cannot be computed for real inside the budget, the
-feature is cut — not faked. **A simulated metric is the single most destructive
-thing you can add to this codebase**, because the entire product is a claim about
-measurement. A tool that lies about measurement while accusing other tools of lying
-about measurement is worse than useless.
+feature is cut, not faked. **A simulated metric is the most damaging thing a change
+can add to this codebase**, because the entire product is a claim about measurement.
+A tool that measures other metrics has to meet the standard it applies to them.
 
 **2. Zero ongoing cost, and local-first by default.** A default install talks to no
 paid service, requires no account, and needs no API key. The local judge (Ollama) is

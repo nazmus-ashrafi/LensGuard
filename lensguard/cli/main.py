@@ -164,9 +164,9 @@ def prepare_project(
 ) -> None:
     """Link the corpus, report what will be excluded, and freeze the split.
 
-    🔴 The freeze is irreversible by design — a split that can be recomputed is a split
-    that can be recomputed until the answer flatters you — so everything checkable is
-    checked first.
+    The split cannot be changed afterwards, so a disappointing result
+    cannot be improved by splitting again. Everything that can be checked
+    is checked first.
     """
     ledger_path = directory / db.DB_FILENAME
     found = config_file.find(directory)
@@ -719,8 +719,9 @@ def _print_report(report: dict, *, cached: bool, out: Path, conn) -> None:
     if honesty["no_candidate_beat_chance"]:
         typer.secho(
             "  ✗ No candidate beat chance on held-out data.\n"
-            "    That is a finding, not a failure — none of these can stand in for human\n"
-            "    judgement on this corpus, and shipping one would be theatre.",
+            f"    That is a finding, not a failure. On {corpus['heldout']} held-out images, no candidate\n"
+            "    agreed with the human verdicts better than chance, so none is supported\n"
+            "    as a gate by this evidence. More labels, in a new project, could change that.",
             fg=typer.colors.RED,
         )
     else:

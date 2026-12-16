@@ -13,7 +13,7 @@ import { ConfusionMatrix } from "@/components/evaluation/ConfusionMatrix"
 import { RocCurve } from "@/components/evaluation/RocCurve"
 
 /**
- * Which candidate can stand in for human judgement — and whether any of them can.
+ * How well each candidate agrees with the human verdicts, and whether any beats chance.
  *
  * Every number here is read from the frozen artifact, never recomputed in the browser: a
  * page that re-derives what it displays can drift from what was actually frozen, and then
@@ -236,15 +236,15 @@ export function Report() {
         <div className="space-y-2 rounded-md border border-destructive/50 bg-destructive/5 p-4">
           <h3 className="text-base font-semibold">No candidate beat chance on held-out data</h3>
           <p className="text-sm">
-            That is a finding, not a failure. None of these can stand in for human judgement
-            on this corpus, and shipping one anyway would be a verdict wearing authority it
-            has not earned.
+            That is a finding, not a failure. On {r.corpus.heldout} held-out images, no candidate
+            agreed with the human verdicts better than chance, so none is supported as a gate by
+            this evidence. More labels, in a new project, could change that.
           </p>
         </div>
       ) : tiedLeaders.length > 1 ? (
         <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/5 p-4">
           <h3 className="text-base font-semibold">
-            Several candidates work, but there is no clear winner
+            Several candidates beat chance, but there is no clear winner
           </h3>
           <p className="text-sm">
             <span className="font-mono">{tiedLeaderNames}</span> beat chance, but their
@@ -288,7 +288,7 @@ export function Report() {
           <p className="text-xs text-muted-foreground">
             Always answering with the majority class would agree{" "}
             {pct(r.honesty.majority_baseline)} of the time. That is why this reports J and
-            not accuracy — on a corpus this lopsided, accuracy flatters any rule.
+            not accuracy: such a rule scores that well on accuracy while separating nothing.
           </p>
         )}
       </div>

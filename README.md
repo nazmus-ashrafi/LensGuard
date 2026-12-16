@@ -2,7 +2,7 @@
 
 <h1><img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/web/public/favicon.svg" alt="LensGuard logo: an eye with a shield as iris and pupil" height="32" align="absmiddle"> LensGuard</h1>
 
-**Your image-quality metric is probably lying to you. This finds out.**
+**Measure whether an image-quality metric agrees with people before it gates anything.**
 
 LensGuard measures how well each image-quality metric, or local LLM judge, agrees with
 **blind human judgements** on images it has not seen, and screens out the ones that do not
@@ -37,11 +37,11 @@ Somewhere in your pipeline is a line like `if clip_score > 0.25`. It may have be
 another project or chosen long ago. Nobody has checked whether it separates good images from
 bad ones on the images you produce.
 
-Meanwhile, warped edges and garbled text keep sailing through. When someone asks whether DINO,
-SigLIP, or an LLM judge would do better, nobody can answer that either.
+Images with warped edges or garbled text can pass such a rule unnoticed. Whether DINO, SigLIP,
+or an LLM judge would do better is left unanswered too.
 
-**A metric that agrees with nothing still produces confident-looking numbers.** It never
-crashes. It quietly passes the wrong images, and the dashboard stays green.
+**A metric returns a number whether or not it agrees with human judgement.** Nothing crashes
+when it does not, so a poor threshold can pass the wrong images without anyone noticing.
 
 ## What LensGuard found on its own data
 
@@ -52,13 +52,14 @@ LensGuard grew out of an image-generation app gated by CLIP and DINO. Its rule w
   <img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/assets/calibration-trap-branded.png" alt="LensGuard's measured calibration trap: the rule scored Youden's J plus 0.582 on the calibration data where it was fitted, but the same frozen rule scored minus 0.052 on held-out data, with 60 percent sensitivity and 34.8 percent specificity. CLIP separately scored J 0.121 with specificity 0.12 on prompt drift." width="760">
 </p>
 
-The rule fit its calibration data beautifully and generalised to nothing. We did not re-tune
-it after seeing the held-out result; doing that would defeat the purpose of holding data out.
+The rule fitted its calibration data well (J = +0.582) and did no better than chance on held-out
+data (J = −0.052). We did not re-tune it after seeing the held-out result; doing that would
+defeat the purpose of holding data out.
 
-The second finding was just as important. Prompt drift was the largest failure category—35 of
-81 rejections—yet **CLIP, the image–text metric, was nearly blind to it** (J = 0.121,
-specificity = 0.12). The metric people reach for to answer “does this match the prompt?” was
-the one that could not answer it on this corpus.
+The second finding was just as important. Prompt drift was the largest failure category (35 of
+81 rejections), yet **CLIP, the image–text metric, rarely caught it** (J = 0.121,
+specificity = 0.12). On this corpus, the metric commonly used to ask “does this match the
+prompt?” did little to answer it.
 
 None of that is knowable without checking candidate scores against human decisions. LensGuard
 exists to make that check repeatable on your own data.
@@ -273,8 +274,8 @@ lensguard studio my-project
 ```
 
 Studio shows the leaderboard, the final decision, and the evidence behind each candidate. A
-clear candidate includes the threshold LensGuard validated. If no candidate works—or several
-cannot be separated—the report says so instead of forcing a winner.
+clear candidate includes the threshold LensGuard validated. If no candidate beats chance, or
+several cannot be separated, the report says so instead of forcing a winner.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/assets/report-studio.png" alt="A completed LensGuard report in Studio" width="760">
@@ -309,14 +310,17 @@ pipeline already computes. If the chosen candidate has no score for an image, it
   <img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/assets/why-lensguard-branded.png" alt="Three LensGuard promises: honest evidence through blind labels, a frozen split, and one held-out read; local operation through SQLite, localhost, local metrics, and Ollama; and deliberate scope that evaluates image-to-image pairs without training, hosting, or requiring Node. Together they produce a defensible gate or an honest refusal to create one." width="760">
 </p>
 
-**LensGuard is designed to tell you that every candidate failed.** That is a successful run.
+**A run in which no candidate beats chance is a valid result.** LensGuard reports it as a
+finding, not an error.
 
 <details>
 <summary><strong>The guarantees behind the diagram</strong></summary>
 
 ### Honest evidence
 
-- **Labels are blind.** People give verdicts without seeing candidate scores.
+- **Labels collected in the Studio are blind.** People give verdicts without seeing candidate
+  scores. Verdicts loaded with `lensguard import` are marked as imported, because LensGuard
+  cannot check how they were collected.
 - **The split is frozen before labelling.** Images sharing a prompt stay together, preventing
   repeated examples from leaking across calibration and held-out data.
 - **Held-out data is used once.** Thresholds are fitted only on calibration data; LensGuard
