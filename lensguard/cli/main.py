@@ -119,9 +119,10 @@ def demo_command(
     """
     from lensguard.server.run import serve  # noqa: PLC0415 — keeps `--help` fast
 
-    typer.echo("\n  Opening the demo — DreamBench++ concept preservation.")
+    typer.echo("\n  Opening the demo: DreamBench++ concept preservation.")
     typer.secho(
-        "  150 blind-labelled image pairs; the report derives live, with no model download.",
+        "  150 image pairs rated by one DreamBench++ rater; the report derives live, with no "
+        "model download.",
         fg=typer.colors.BRIGHT_BLACK,
     )
     project = _prepare_demo()
