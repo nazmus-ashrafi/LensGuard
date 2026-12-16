@@ -55,7 +55,7 @@ describe("blind labelling", () => {
   it("🔴 shows no score, and says why", async () => {
     render(<Label />)
     await onFirstImage()
-    const notice = screen.getByText(/Scores are hidden until you decide/).closest("p")
+    const notice = screen.getByText(/Candidate scores are not shown during labelling/).closest("p")
     expect(notice).not.toBeNull()
 
     // Nothing that could be read as a score appears anywhere else on the screen. The
@@ -226,8 +226,9 @@ describe("failure and completion", () => {
   it("explains an empty queue rather than looking broken", async () => {
     mockServer({ ...QUEUE, queue: [], counts: { samples: 3, labelled: 3, verdicts: {} } })
     render(<Label />)
-    expect(await screen.findByText("Nothing to label")).toBeDefined()
-    expect(screen.getByText(/Imported corpora arrive labelled/)).toBeDefined()
+    expect(await screen.findByText("All samples have a verdict")).toBeDefined()
+    expect(screen.getByText(/Every sample in this project has a verdict/)).toBeDefined()
+    expect(screen.queryByText(/Imported corpora/)).toBeNull()
   })
 
   it("names the next command when the queue runs out", async () => {
@@ -269,9 +270,9 @@ describe("the class-balance warning", () => {
     })
     render(<Label />)
     await onFirstImage()
-    expect(screen.getByText(/You have accepted 2 of 40/)).toBeDefined()
-    expect(screen.getByText(/Keep labelling/)).toBeDefined()
-    expect(screen.getByText(/no longer matches your production distribution/)).toBeDefined()
+    expect(screen.getByText(/Only 2 of 40 samples were accepted/)).toBeDefined()
+    expect(screen.getByText(/Continue labelling/)).toBeDefined()
+    expect(screen.getByText(/no longer matches the production distribution/)).toBeDefined()
   })
 
   it("stays quiet on a healthy balance", async () => {

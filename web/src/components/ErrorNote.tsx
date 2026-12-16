@@ -7,7 +7,7 @@ export function ErrorNote({ error, title, hint }: { error: string; title?: strin
       <p className="font-medium text-destructive">{title ?? "Couldn't reach the local server."}</p>
       <p className="mt-1 text-destructive/80">{error}</p>
       <p className="mt-1 text-xs text-muted-foreground">
-        {hint ?? "Is the `lensguard` command still running in this project directory? Reload once it is back up."}
+        {hint ?? "Check that the `lensguard` command is still running in this project directory, then reload."}
       </p>
     </div>
   )

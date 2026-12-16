@@ -72,7 +72,7 @@ export function NoteEditor({
         value={draft}
         maxLength={2000}
         onChange={(e) => setDraft(e.target.value)}
-        placeholder="No clouds to be seen, but the fine-tuned model preserves the product identity."
+        placeholder="Optional note on this image, for example how it differs from the reference."
         className="text-xs"
         onKeyDown={(e) => {
           // Enter saves, Shift+Enter newlines, Escape abandons. A comment is a sentence,

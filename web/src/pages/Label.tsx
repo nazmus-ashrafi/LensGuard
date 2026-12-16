@@ -139,10 +139,10 @@ function Session({ data }: { data: LabelQueue }) {
       <Header state={state} />
 
       <p className="rounded-md border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
-        <span className="font-medium text-foreground">Scores are hidden until you decide.</span>{" "}
-        A verdict made while looking at <span className="font-mono">DINO 0.94</span> is anchored
-        to the machine's opinion — and a threshold fitted to anchored labels is circular. This
-        screen never receives a score from the server.
+        <span className="font-medium text-foreground">Candidate scores are not shown during labelling.</span>{" "}
+        A verdict given with a score such as <span className="font-mono">DINO 0.94</span> in view
+        is anchored to it, and a threshold fitted to anchored verdicts is circular. This screen
+        receives no scores from the server.
       </p>
 
       {warning && <BalanceWarning minority={warning.minority} n={warning.n} total={
@@ -171,7 +171,7 @@ function Session({ data }: { data: LabelQueue }) {
               className="w-full rounded-md border border-border object-cover"
             />
             <figcaption className="text-xs text-muted-foreground">
-              The real product — is this still recognisably it?
+              Reference image
             </figcaption>
           </figure>
         )}
@@ -201,7 +201,7 @@ function Session({ data }: { data: LabelQueue }) {
         <ErrorNote
           error={state.error}
           title="That verdict was not recorded"
-          hint="Nothing was saved. The same image is still on screen — try again."
+          hint="Nothing was saved. The same image is still shown, and the verdict can be given again."
         />
       )}
     </section>
@@ -329,11 +329,11 @@ function Tagging({
           id="label-note"
           value={note}
           onChange={(e) => onNote(e.target.value)}
-          placeholder="What would a photographer need to change? A tag says which bucket; this says what to do."
+          placeholder="Optional note: what should change in this image."
           rows={2}
         />
         <p className="text-xs text-muted-foreground">
-          Committed with the verdict, in the same write.
+          Saved together with the verdict.
         </p>
       </div>
 
@@ -357,23 +357,23 @@ function BalanceWarning({
     <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/5 p-4 text-sm">
       <p>
         <span className="font-semibold">
-          You have {minority}ed {n} of {total}.
+          Only {n} of {total} samples were {minority}ed.
         </span>{" "}
         A threshold cannot be fitted from this balance.
       </p>
       <p className="text-muted-foreground">
-        Two options, and they are <span className="font-medium text-foreground">not</span>{" "}
+        The two remedies are <span className="font-medium text-foreground">not</span>{" "}
         equivalent:
       </p>
       <ul className="ml-4 list-disc space-y-1 text-muted-foreground">
         <li>
-          <span className="font-medium text-foreground">Keep labelling</span> — your corpus
+          <span className="font-medium text-foreground">Continue labelling:</span> the corpus
           stays representative of production.
         </li>
         <li>
-          <span className="font-medium text-foreground">Sample harder cases</span> — you get a
-          fittable threshold, but the corpus no longer matches your production distribution,
-          and the resulting false-positive rate will not transfer.
+          <span className="font-medium text-foreground">Sample harder cases:</span> a threshold
+          becomes fittable, but the corpus no longer matches the production distribution, so
+          the resulting false-positive rate will not transfer.
         </li>
       </ul>
     </div>
@@ -386,13 +386,12 @@ function Complete({ state }: { state: SessionState }) {
   return (
     <section className="space-y-3">
       <h2 className="text-lg font-semibold">
-        {nothingToDo ? "Nothing to label" : "Labelling complete"}
+        {nothingToDo ? "All samples have a verdict" : "Labelling complete"}
       </h2>
       <p className="text-sm text-muted-foreground">
         {nothingToDo ? (
           <>
-            Every sample in this project already carries a verdict. Imported corpora arrive
-            labelled, so this screen has nothing to collect.
+            Every sample in this project has a verdict, so none remains to be labelled.
           </>
         ) : (
           <>

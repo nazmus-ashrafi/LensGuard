@@ -105,9 +105,9 @@ export function SeparationPlot({
         </ResponsiveContainer>
       </div>
       <p className="text-xs text-muted-foreground">
-        Each dot is one real image ({scored.length} shown). Vertical position is only
-        spread to stop dots overlapping — it carries no meaning. If the two rows overlap across
-        the threshold line, this metric cannot separate what a human could.
+        Each point is one image ({scored.length} shown). Vertical position is jittered to
+        reduce overlap and carries no information. Points on the wrong side of the threshold
+        line are images the threshold misclassifies.
       </p>
     </div>
   )

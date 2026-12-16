@@ -66,7 +66,7 @@ EXAMPLE_CONFIG = """\
 images:   ./images            # ← your generated images
 metadata: ./metadata.csv      # ← CSV: filename, prompt, reference
 
-sample: 150        # 150 ≈ "does this work at all", 250 ≈ "which is better"
+sample: 150        # about 150 for a first test, about 250 to compare close candidates
 split:  0.7        # calibration / held-out. Frozen at prepare time, never recomputed.
 
 candidates:
@@ -111,11 +111,12 @@ def demo_command(
     port: Annotated[int | None, typer.Option("--port", help="Preferred port.")] = None,
     no_browser: Annotated[bool, typer.Option("--no-browser")] = False,
 ) -> None:
-    """Open the Studio on a real, pre-scored demo project — the fastest way to see the tool.
+    """Open the Studio on a pre-scored demo project.
 
-    It ships pre-computed scores (DreamBench++ concept preservation), so the report derives
-    live with no model download, no account, and no config. Images are fetched once on first
-    run and cached; without them the report still opens, just with blank thumbnails.
+    The demo ships pre-computed scores (DreamBench++ concept preservation),
+    so the report is derived live with no model download, account or
+    configuration. Images are fetched once on first run and cached; without
+    them the report opens with blank thumbnails.
     """
     from lensguard.server.run import serve  # noqa: PLC0415 — keeps `--help` fast
 
@@ -141,8 +142,8 @@ def init(
     """
     if not example:
         typer.secho(
-            "  ⓘ `lensguard init --example` writes a working config. A blank one would "
-            "just be this message in a file.",
+            "  ⓘ Run `lensguard init --example` to write a working configuration;\n"
+            "    `init` without `--example` writes nothing.",
             fg=typer.colors.YELLOW,
         )
         raise typer.Exit(1)
@@ -520,10 +521,8 @@ def bake_off(
 ) -> None:
     """Score the corpus, fit thresholds on calibration, validate once on held-out, freeze.
 
-    Scoring happens here rather than at `prepare`, deliberately: with scores in the ledger
-    while the Label screen is open, one bug in one API response could show a score before a
-    verdict — which does not crash, it silently corrupts the ground truth everything rests
-    on. See `cli/scoring.py`.
+    Scores are computed here rather than at `prepare`, so that no score
+    exists while verdicts are being collected.
     """
     if not ledger.exists():
         typer.secho(f"no ledger at {ledger}. Run `lensguard import` first.", fg=typer.colors.RED)
@@ -553,10 +552,9 @@ def label(
 ) -> None:
     """Open the Studio's Label screen and collect blind verdicts.
 
-    Every verdict is committed to the ledger as it is given, so this can be stopped and
-    resumed at will — the queue is whatever is still unjudged, and there is no cursor to
-    lose. That matters more than it sounds: blind labelling cannot be repeated by someone
-    who has already seen the images, so work lost here cannot be redone.
+    Each verdict is saved as it is given, so labelling can be stopped and resumed.
+    Blind labelling cannot be repeated by someone who has already seen the images,
+    so a lost verdict could not be redone.
     """
     from lensguard.server.run import serve  # noqa: PLC0415 — keeps `--help` fast
 
@@ -581,8 +579,8 @@ def label(
     else:
         typer.echo(f"\n  {remaining} of {counts['samples']} samples still need a verdict.")
         typer.secho(
-            "  Scores are not computed until `bake-off`, so there is nothing to see and "
-            "nothing to leak.",
+            "  Scores are computed only by `bake-off`, so none can be shown during "
+            "labelling.",
             fg=typer.colors.BRIGHT_BLACK,
         )
 
@@ -597,8 +595,8 @@ def studio(
 ) -> None:
     """Open the Studio on this project's report.
 
-    Reading is never computing: the Studio shows the last bake-off's stored result and
-    cannot start a new one, so opening or refreshing it can never re-read held-out data.
+    The Studio shows the stored result of the last bake-off and cannot start a new
+    one, so opening or refreshing it never re-reads held-out data.
     """
     from lensguard.server.run import serve  # noqa: PLC0415 — keeps `--help` fast
 
@@ -719,9 +717,9 @@ def _print_report(report: dict, *, cached: bool, out: Path, conn) -> None:
     if honesty["no_candidate_beat_chance"]:
         typer.secho(
             "  ✗ No candidate beat chance on held-out data.\n"
-            f"    That is a finding, not a failure. On {corpus['heldout']} held-out images, no candidate\n"
-            "    agreed with the human verdicts better than chance, so none is supported\n"
-            "    as a gate by this evidence. More labels, in a new project, could change that.",
+            f"    On {corpus['heldout']} held-out images, no candidate agreed with the human verdicts better\n"
+            "    than chance; this evidence supports none of them as a gate. Further\n"
+            "    evaluation requires a new project with fresh held-out images.",
             fg=typer.colors.RED,
         )
     else:

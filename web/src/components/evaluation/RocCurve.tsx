@@ -276,8 +276,8 @@ export function RocCurve({
                 const j = tpr - fpr
                 const heading =
                   p.kind === "chosen"
-                    ? "Chosen threshold — the one we froze"
-                    : "Calibration sweep — a threshold we could pick"
+                    ? "Chosen threshold (frozen)"
+                    : "Calibration threshold (not chosen)"
                 return (
                   <div className="space-y-0.5 rounded border border-border bg-background px-2.5 py-1.5 text-xs shadow-sm">
                     <div className="font-medium text-foreground">{heading}</div>
@@ -317,10 +317,10 @@ export function RocCurve({
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
         <span className="flex items-center gap-1.5">
           <span className="inline-block h-0.5 w-4" style={{ background: "var(--primary)" }} />
-          calibration — every threshold we swept
+          calibration: every threshold evaluated
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="text-primary">★</span> the one we chose
+          <span className="text-primary">★</span> chosen threshold
         </span>
         {held ? (
           <button
@@ -385,16 +385,16 @@ export function RocCurve({
 
       <p className="max-w-prose text-xs text-muted-foreground">
         Youden's J is the height above the chance line, marked in amber at the chosen
-        threshold. The staircase is the {curve.length} operating points {candidate} can
-        actually reach on the calibration split — nothing between them is interpolated.
+        threshold. The staircase shows the {curve.length} operating points {candidate} reaches
+        on the calibration split; points between them are not interpolated.
         Held-out is a single diamond because it was read <span className="font-medium">once</span>,
         at that one threshold; its bars are the 95% interval on each axis.
         {collapsed && (
           <>
             {" "}
             <span className="font-medium text-destructive">
-              It has landed below the chance line — on images it had never seen, this gate
-              did worse than a coin flip.
+              The held-out point lies below the chance line: on held-out images, this
+              threshold's estimated J is negative.
             </span>
           </>
         )}

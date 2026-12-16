@@ -2,7 +2,7 @@
 
 <h1><img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/web/public/favicon.svg" alt="LensGuard logo: an eye with a shield as iris and pupil" height="32" align="absmiddle"> LensGuard</h1>
 
-**Measure whether an image-quality metric agrees with people before it gates anything.**
+**Validation of image-quality metrics and LLM judges against blind human verdicts.**
 
 LensGuard measures how well each image-quality metric, or local LLM judge, agrees with
 **blind human judgements** on images it has not seen, and screens out the ones that do not
@@ -11,7 +11,7 @@ beat chance.
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/nazmus-ashrafi/LensGuard/blob/main/LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 
-[Demo](#demo) · [The problem](#the-problem) · [Quick start](#quick-start) · [Why trust LensGuard](#why-trust-lensguard)
+[Demo](#demo) · [The problem](#the-problem) · [Quick start](#quick-start) · [Methodology](#methodology)
 
 </div>
 
@@ -19,8 +19,8 @@ beat chance.
 
 ## Demo
 
-See LensGuard first: a real report on a pre-scored demo corpus, derived live with no models, no
-account, no config:
+A report on a pre-scored demo corpus, derived live with no model download, account or
+configuration:
 
 ```sh
 pip install lensguard
@@ -33,15 +33,15 @@ lensguard demo                 # derives live from shipped scores and opens the 
 
 ## The problem
 
-Somewhere in your pipeline is a line like `if clip_score > 0.25`. It may have been copied from
-another project or chosen long ago. Nobody has checked whether it separates good images from
-bad ones on the images you produce.
+Image-generation pipelines often gate outputs with a fixed metric threshold, such as
+`if clip_score > 0.25`, copied from another project or chosen without validation on the images
+being produced. Whether such a threshold separates acceptable from unacceptable images on that
+data is rarely measured, and neither is whether DINO, SigLIP or an LLM judge would perform
+better.
 
-Images with warped edges or garbled text can pass such a rule unnoticed. Whether DINO, SigLIP,
-or an LLM judge would do better is left unanswered too.
-
-**A metric returns a number whether or not it agrees with human judgement.** Nothing crashes
-when it does not, so a poor threshold can pass the wrong images without anyone noticing.
+**A metric returns a score whether or not it agrees with human judgement**, so a poorly chosen
+threshold can admit unacceptable images, such as those with warped edges or garbled text,
+without any visible error.
 
 ## What LensGuard found on its own data
 
@@ -56,13 +56,12 @@ The rule fitted its calibration data well (J = +0.582) and did no better than ch
 data (J = −0.052). We did not re-tune it after seeing the held-out result; doing that would
 defeat the purpose of holding data out.
 
-The second finding was just as important. Prompt drift was the largest failure category (35 of
-81 rejections), yet **CLIP, the image–text metric, rarely caught it** (J = 0.121,
-specificity = 0.12). On this corpus, the metric commonly used to ask “does this match the
-prompt?” did little to answer it.
+A second finding concerned prompt drift, the largest failure category (35 of 81 rejections).
+**CLIP, the image–text metric, rarely caught it** (J = 0.121, specificity = 0.12): on this
+corpus, the metric commonly used to assess prompt adherence did little to detect it.
 
-None of that is knowable without checking candidate scores against human decisions. LensGuard
-exists to make that check repeatable on your own data.
+Neither result can be obtained without comparing candidate scores with human decisions.
+LensGuard makes that comparison repeatable on any labelled image set.
 
 ## Quick start
 
@@ -110,8 +109,8 @@ Browse the repository's [`examples/img2img-project`](https://github.com/nazmus-a
 the same structure as one complete image-to-image pair. Copy its structure, then replace the
 example pair with your own data.
 
-Start with about **150 pairs** across varied prompts and source images to learn whether a
-candidate works at all. Use about **250 pairs** when comparing closely performing candidates.
+About **150 pairs** across varied prompts and source images suit a first test of whether a
+candidate beats chance; about **250 pairs** suit a comparison of closely performing candidates.
 Each CSV row connects one generated image to the one prompt and reference image used to create
 it. You can reuse the same reference image in several rows when you generate different outputs
 from it—for example, with different prompts. Across the full dataset, varied prompts and
@@ -226,8 +225,8 @@ would use in your real workflow:
 - **Accept** if you would allow the generated image through.
 - **Reject** if you would not. You can add a failure reason and an optional note.
 
-Do not try to balance the verdicts—judge each image independently and consistently. The goal is
-to measure how candidates agree with your real decisions, not to manufacture an even dataset.
+Verdicts should not be balanced deliberately: each image is judged independently and
+consistently, so that the measurement reflects the decisions made in practice.
 
 Use the buttons or press `A` to accept and `R` to reject. Every verdict is saved immediately in
 `lensguard.db`, so you can stop the server with `Ctrl-C` and resume later with the same command.
@@ -253,8 +252,7 @@ fixed order:
 4. Print the leaderboard and freeze the complete result in `lensguard.json`.
 
 The leaderboard reports held-out Youden's J and its uncertainty. A candidate that lacks enough
-evidence is shown with its reason, and LensGuard reports when none beat chance—that is a valid
-finding, not a failed run.
+evidence is shown with its reason, and the report states when no candidate beats chance.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/assets/bakeoff-outcomes-branded.png" alt="Decision diagram for interpreting skipped, no-better-than-chance, indistinguishable, and clear-candidate bake-off results" width="760">
@@ -304,19 +302,18 @@ for image, scores in new_batch:  # scores produced by your own scoring pass
 pipeline already computes. If the chosen candidate has no score for an image, it returns
 `"not_scored"` instead of pretending the image failed.
 
-## Why trust LensGuard
+## Methodology
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/assets/why-lensguard-branded.png" alt="Three LensGuard promises: honest evidence through blind labels, a frozen split, and one held-out read; local operation through SQLite, localhost, local metrics, and Ollama; and deliberate scope that evaluates image-to-image pairs without training, hosting, or requiring Node. Together they produce a defensible gate or an honest refusal to create one." width="760">
+  <img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/assets/why-lensguard-branded.png" alt="Three design principles: blind labels, a frozen split and a single held-out read; local operation through SQLite, localhost, local metrics and Ollama; and a scope limited to evaluating image-to-image pairs, without training, hosting or Node." width="760">
 </p>
 
-**A run in which no candidate beats chance is a valid result.** LensGuard reports it as a
-finding, not an error.
+When no candidate beats chance, the report states this and no threshold is chosen.
 
 <details>
-<summary><strong>The guarantees behind the diagram</strong></summary>
+<summary><strong>Safeguards in detail</strong></summary>
 
-### Honest evidence
+### Evidence
 
 - **Labels collected in the Studio are blind.** People give verdicts without seeing candidate
   scores. Verdicts loaded with `lensguard import` are marked as imported, because LensGuard
@@ -327,19 +324,19 @@ finding, not an error.
   does not re-fit them to rescue a disappointing result.
 - **Uncertainty is reported.** Candidates with overlapping intervals are treated as
   indistinguishable instead of being given a false ranking.
-- **Youden's J is reported instead of accuracy.** Accuracy can look impressive simply because
-  one verdict is much more common than the other.
-- **Failures remain findings.** Skipped candidates keep their reason, and if nothing beats
-  chance, LensGuard says so instead of forcing a winner.
+- **Youden's J is reported instead of accuracy.** Accuracy is inflated when one verdict is much
+  more common than the other.
+- **Negative results are reported.** Skipped candidates keep their reason, and if no candidate
+  beats chance, the report says so instead of naming a winner.
 
 ### Local by default
 
 Everything runs on your machine: a SQLite ledger in the project folder and a Studio server
 bound to `127.0.0.1`. There is no account, upload, or telemetry. Opening the report never
 reruns the experiment. The metrics and Ollama judge run locally, so images never leave your
-machine. Paid providers are optional and must never become part of the default path.
+machine. No paid provider is required.
 
-### Deliberate scope
+### Scope
 
 LensGuard evaluates image-to-image outputs; every sample has a generated image, its prompt,
 and the source image it started from. It does not train models, generate images, or run as a

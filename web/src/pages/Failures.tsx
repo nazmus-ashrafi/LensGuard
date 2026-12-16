@@ -76,8 +76,8 @@ export function Failures() {
         <p className="max-w-prose text-sm text-muted-foreground">
           {f.rejected} of {f.labelled} labelled images were rejected by a human.{" "}
           {f.tags.length > 0
-            ? "Grouped by what went wrong, the pattern is a brief for the dataset rather than a verdict on any one image."
-            : "None carry a failure tag, so there is no pattern to group — the rejects are shown below."}
+            ? "Rejections are grouped by failure tag."
+            : "No rejection carries a failure tag; the rejected images are listed below."}
         </p>
       </header>
 
@@ -93,8 +93,7 @@ export function Failures() {
           {f.rejected < 20 && (
             <span className="text-muted-foreground">
               {" "}
-              Read that cautiously: at {f.rejected} rejections a share is one or two images
-              wide.
+              With {f.rejected} rejections, each share rests on very few images.
             </span>
           )}
         </div>
@@ -114,9 +113,9 @@ export function Failures() {
       {untagged.length > 0 && <UntaggedGroup samples={untagged} total={f.rejected} />}
 
       <p className="text-xs text-muted-foreground">
-        Comments are added on the Dataset screen and appear here beside the reject they belong
-        to. Every row is a human decision — no metric contributed to this page — which is
-        the point: it is the ground truth the candidates are being measured against.
+        Comments are added on the Dataset screen and appear beside the corresponding rejection.
+        Every row is a human decision; no metric contributes to this page, which is the
+        reference the candidates are measured against.
       </p>
     </section>
   )

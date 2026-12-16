@@ -125,7 +125,7 @@ export function ConfusionMatrix({
           </div>
           {selected.length === 0 && (
             <p className="text-xs text-muted-foreground">
-              Nothing in this cell — the gate and the human never disagreed this way.
+              No samples in this cell.
             </p>
           )}
         </div>

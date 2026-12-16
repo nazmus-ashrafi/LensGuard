@@ -172,16 +172,16 @@ export function Report() {
           sample size is {r.corpus.split_freeze.groups}, while every interval below is
           computed on {r.corpus.split_freeze.units}.{" "}
           <span className="font-medium text-foreground">
-            Read the intervals as narrower than the evidence supports.
+            The intervals are therefore narrower than the evidence supports.
           </span>
         </div>
       )}
 
       {!r.corpus.all_labels_blind && (
         <div className="rounded-md border border-destructive/50 bg-destructive/5 p-4 text-sm">
-          <span className="font-semibold">Some labels were made with a score visible.</span> A
-          verdict anchored to the machine's opinion makes the threshold fitted from it
-          circular. These numbers cannot be trusted.
+          <span className="font-semibold">Some labels were given with a score visible.</span> A
+          threshold fitted to verdicts anchored on a score is circular, so these results are
+          not valid.
         </div>
       )}
 
@@ -236,9 +236,9 @@ export function Report() {
         <div className="space-y-2 rounded-md border border-destructive/50 bg-destructive/5 p-4">
           <h3 className="text-base font-semibold">No candidate beat chance on held-out data</h3>
           <p className="text-sm">
-            That is a finding, not a failure. On {r.corpus.heldout} held-out images, no candidate
-            agreed with the human verdicts better than chance, so none is supported as a gate by
-            this evidence. More labels, in a new project, could change that.
+            On {r.corpus.heldout} held-out images, no candidate agreed with the human verdicts
+            better than chance; this evidence supports none of them as a gate. Further
+            evaluation requires a new project with fresh held-out images.
           </p>
         </div>
       ) : tiedLeaders.length > 1 ? (
@@ -286,21 +286,20 @@ export function Report() {
         )}
         {r.honesty.majority_baseline !== null && (
           <p className="text-xs text-muted-foreground">
-            Always answering with the majority class would agree{" "}
-            {pct(r.honesty.majority_baseline)} of the time. That is why this reports J and
-            not accuracy: such a rule scores that well on accuracy while separating nothing.
+            A rule that always returns the majority class would agree with{" "}
+            {pct(r.honesty.majority_baseline)} of the verdicts. J is reported instead of
+            accuracy because accuracy credits such a rule.
           </p>
         )}
       </div>
 
       {/* Per-candidate evidence. */}
       <div className="space-y-5">
-        <h3 className="text-base font-semibold">Does each candidate separate the classes?</h3>
+        <h3 className="text-base font-semibold">Class separation by candidate</h3>
         <p className="max-w-prose text-sm text-muted-foreground">
-          Every sample as one real dot — nothing bucketed, smoothed or averaged. Shown on the
-          calibration split, which is the data each threshold was fitted to, i.e. the
-          candidate's best case. If the two rows overlap across the line, it cannot separate
-          what a human could.
+          Each point is one sample; no binning, smoothing or averaging is applied. The plots
+          use the calibration split, on which each threshold was fitted, and therefore show
+          each candidate at its most favourable.
         </p>
         {usable.map((e) => (
           <div

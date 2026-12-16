@@ -51,7 +51,7 @@ export function Layout() {
         </main>
 
         <footer className="border-t border-border py-4 text-xs text-muted-foreground">
-          Running locally. Nothing on this page left your machine.
+          Served locally; no data on this page has left this computer.
         </footer>
       </div>
     </TooltipProvider>

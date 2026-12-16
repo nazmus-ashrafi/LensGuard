@@ -71,9 +71,7 @@ export function Dataset() {
       <header className="space-y-2">
         <h2 className="text-lg font-semibold">Dataset</h2>
         <p className="max-w-prose text-sm text-muted-foreground">
-          Every image in the corpus, its blind human verdict, and what each candidate scored
-          it. The split was fixed before any labelling and stored, so it could not be
-          reshaped once the outcomes were visible.
+          Every image in the corpus, with its human verdict and each candidate's score.
         </p>
       </header>
 

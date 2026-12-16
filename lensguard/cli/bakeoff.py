@@ -316,8 +316,7 @@ def run(conn: sqlite3.Connection, out: Path) -> tuple[dict, bool]:
     if not scored:
         raise RuntimeError(
             "no candidate has scored a single sample, so there is nothing to compare "
-            "against these labels. `bake-off` reports measurements; with none, it has no "
-            "finding to report — not even a negative one."
+            "against these labels and no result can be frozen."
         )
     digest = inputs_hash(
         calibration,
