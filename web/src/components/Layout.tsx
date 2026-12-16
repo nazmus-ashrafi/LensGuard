@@ -24,7 +24,7 @@ export function Layout() {
               <h1 className="text-xl font-semibold text-foreground">LensGuard</h1>
             </div>
             <p className="text-sm text-muted-foreground">
-              Which metric can stand in for human judgement — and whether any can.
+              How well each metric agrees with blind human judgements, and which ones beat chance.
             </p>
             {project.data && (
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pt-0.5 text-xs">

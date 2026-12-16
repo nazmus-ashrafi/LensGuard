@@ -1,7 +1,7 @@
 [project]
 name = "lensguard"
 version = "0.1.0"
-description = "A bake-off harness that tells you which image-quality metric can stand in for human judgement on your own data — and when none of them can."
+description = "Measures how well each image-quality metric, or local LLM judge, agrees with blind human judgements on images it has not seen, and screens out the ones that do not beat chance."
 readme = "README.md"
 authors = [
     { name = "Nazmus Ashrafi", email = "nazmus.s.ashrafi@gmail.com" },

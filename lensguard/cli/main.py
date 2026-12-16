@@ -21,8 +21,8 @@ from lensguard.ledger import db, store
 
 app = typer.Typer(
     name="lensguard",
-    help="Find out which image-quality metric can stand in for human judgement "
-    "on your own data — and whether any of them can.",
+    help="Measure how well each image-quality metric agrees with blind human judgements "
+    "on images it has not seen, and screen out the ones that do not beat chance.",
     no_args_is_help=True,
     add_completion=False,
 )

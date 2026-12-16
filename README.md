@@ -4,8 +4,9 @@
 
 **Your image-quality metric is probably lying to you. This finds out.**
 
-LensGuard tells you which image-quality metric — or LLM judge — can actually stand in
-for human judgement **on your own data**. And it tells you when none of them can.
+LensGuard measures how well each image-quality metric, or local LLM judge, agrees with
+**blind human judgements** on images it has not seen, and screens out the ones that do not
+beat chance.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/nazmus-ashrafi/LensGuard/blob/main/LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)

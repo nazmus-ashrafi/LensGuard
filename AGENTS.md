@@ -6,9 +6,9 @@ coding agents alike. Read it before touching code.
 If an `AGENTS.local.md` sits beside this file, read it too. It holds local
 instructions for this machine and is not tracked.
 
-**Project:** LensGuard — a bake-off harness that tells you which image-quality
-metric, or LLM judge, can actually stand in for human judgement **on your own
-data**. And it tells you when none of them can.
+**Project:** LensGuard, a bake-off harness that measures how well each
+image-quality metric, or local LLM judge, agrees with blind human judgements
+**on images it has not seen**, and screens out the ones that do not beat chance.
 
 You give it labelled images. It collects blind human verdicts, fits a threshold per
 candidate on a frozen calibration split, validates each one **once** on held-out
