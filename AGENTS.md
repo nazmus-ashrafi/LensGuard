@@ -171,6 +171,10 @@ Six commands. Three open the browser; the terminal owns what is genuinely files.
 | `lensguard bake-off` | score, derive, validate once, freeze `lensguard.json` |
 | `lensguard studio` | Studio → **Report** screen |
 
+One more command sits outside the main path: `lensguard import` loads a CSV whose scores
+and human verdicts already exist, in place of `prepare` and `label`. It records those
+verdicts as imported, because it cannot verify they were collected blind.
+
 **The human writes the config.** `lensguard.yaml` is authoritative and hand-edited;
 the Studio never generates it. That is why there is no round-trip problem.
 

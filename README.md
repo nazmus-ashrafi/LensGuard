@@ -77,6 +77,10 @@ pip install lensguard
 5. **`lensguard bake-off`** — score, validate once, and freeze `lensguard.json`.
 6. **`lensguard studio`** — read the stored report.
 
+Already have scores and human verdicts for a corpus? `lensguard import corpus.csv` loads
+them in place of `prepare` and `label`. LensGuard records those verdicts as imported,
+because it cannot check that they were given blind.
+
 ### 1. Organize raw images and metadata
 
 LensGuard evaluates image-to-image pairs: each generated image, the prompt that requested it,
