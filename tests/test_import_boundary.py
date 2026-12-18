@@ -11,7 +11,7 @@ moment a module imports outside its tier.
 
     core/, ledger/      nothing third-party at all — stdlib only
     server/, cli/       no extra-only package AT MODULE SCOPE (inside a function is fine)
-    everywhere          nothing from the retired demo-app stack
+    everywhere          no retired dependencies
 
 ⚠️ **The middle rule inverts its ancestor, deliberately.** The retired
 `test_import_boundary.py` guarded the pure training core and walked function bodies *too*,
@@ -42,12 +42,11 @@ EXTRA_ONLY = {
     "numpy": "metrics",
     "PIL": "metrics",
     "lpips": "metrics",
-    "openai": "openai",
 }
 
-# Retired with the hosted demo app. None of these may come back without a deliberate decision;
-# `gradio` and `spaces` in particular belong to an architecture this product replaced.
+# These packages are outside the supported local scoring workflows.
 RETIRED = {
+    "openai",
     "gradio", "spaces", "diffusers", "peft", "wandb",
     "google", "accelerate", "safetensors", "huggingface_hub",
 }
@@ -159,9 +158,7 @@ class TestTheLayering:
     def test_nothing_retired_comes_back(self, path: Path):
         bad = _all_imports(_parse(path)) & RETIRED
         assert not bad, (
-            f"{path.relative_to(PACKAGE.parent)} imports {sorted(bad)}, which was retired "
-            "with the hosted demo app. Reviving one is a deliberate decision, not an import — "
-            "gradio and spaces in particular belong to the architecture this replaced."
+            f"{path.relative_to(PACKAGE.parent)} imports retired dependencies {sorted(bad)}."
         )
 
 
@@ -211,8 +208,8 @@ class TestTheGuardActuallyBites:
         )
 
     def test_retired_rule_catches_a_revival(self):
-        tree = ast.parse("import gradio as gr\n")
-        assert _all_imports(tree) & RETIRED == {"gradio"}
+        tree = ast.parse("import gradio as gr\nfrom openai import OpenAI\n")
+        assert _all_imports(tree) & RETIRED == {"gradio", "openai"}
 
     def test_dotted_imports_are_matched_on_their_root(self):
         tree = ast.parse("from google.cloud import storage\nimport torch.nn.functional as F\n")

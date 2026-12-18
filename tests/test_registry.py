@@ -127,14 +127,14 @@ class TestJudges:
         assert judge.needs == (registry.NEEDS_PROMPT,)
         assert judge.implemented is True
 
-    def test_a_paid_judge_declares_a_cost(self):
-        assert registry.get("openai:gpt-4o-mini").cost > 0
+    def test_openai_is_not_a_registered_judge(self):
+        assert registry.get("openai:gpt-4o-mini") is None
 
     def test_an_unknown_provider_is_not_invented(self):
         assert registry.get("acme:model") is None
 
     def test_a_bare_provider_with_no_model_is_not_a_candidate(self):
-        assert registry.get("openai") is None
+        assert registry.get("ollama") is None
 
 
 class TestUnknownCandidates:
@@ -166,10 +166,6 @@ class TestUnknownCandidates:
                 f"{candidate.name} claims implemented=True but metrics.py has no scorer "
                 "for it — prepare would accept it and the run would die at image one"
             )
-
-    def test_implementation_is_declared_per_provider(self):
-        assert registry.get("ollama:some-model").implemented is True
-        assert registry.get("openai:some-model").implemented is False
 
 
 class TestPrefetch:

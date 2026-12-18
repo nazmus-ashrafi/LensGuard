@@ -37,7 +37,7 @@ class Availability:
     Three distinct answers, deliberately not collapsed into one boolean:
 
     * `known=False` — nothing in this tool provides it. A typo, or a plugin we do not have.
-    * `implemented=False` — we know exactly what it is and cannot run it. OpenAI, today.
+    * `implemented=False` indicates a registered candidate with no scorer.
     * `missing=(...)` — it would run, but a package is not installed. Fixable with pip.
 
     Reporting the second as the first would be a lie, and reporting it as the third would

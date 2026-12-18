@@ -219,16 +219,12 @@ def _report_availability(names: list[str]) -> bool:
     if unknown:
         typer.secho(
             f"✗ unknown candidate(s): {', '.join(unknown)}.\n"
-            "    Known: " + ", ".join(registry.names()) + ", ollama:<model>, openai:<model>",
+            "    Known: " + ", ".join(registry.names()) + ", ollama:<model>",
             fg=typer.colors.RED,
         )
         return False
 
-    # 🔴 A separate message from "unknown", because it is a different fact. We know exactly
-    # what `openai:gpt-4o-mini` is; we cannot run it yet. Calling that unknown would send someone
-    # hunting for a typo, and letting it through is worse still: a judge passes the extras
-    # check (it needs none) and the weight pre-fetch (it has no weights), so `prepare` would
-    # freeze the split and `bake-off` would fail *after* the corpus was labelled.
+    # A judge can pass the package and weight checks even if it lacks a scorer.
     unimplemented = [r.candidate for r in results if r.known and not r.implemented]
     if unimplemented:
         typer.secho(

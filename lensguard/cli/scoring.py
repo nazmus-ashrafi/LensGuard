@@ -91,7 +91,7 @@ def score_corpus(
         if candidate is None:
             raise ScoringError(
                 f"{name!r} is not a candidate this version knows how to run. "
-                f"Known: {', '.join(registry.names())}, ollama:<model>, openai:<model>."
+                f"Known: {', '.join(registry.names())}, ollama:<model>."
             )
 
         pending = store.samples_to_score(

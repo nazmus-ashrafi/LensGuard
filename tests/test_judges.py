@@ -104,8 +104,8 @@ class TestOllamaRequest:
         with pytest.raises(judges.JudgeError, match=r"Could not reach Ollama.*Start Ollama"):
             judges.score("ollama:llava", image, prompt="A blue mug", reference=None)
 
-    def test_openai_remains_explicitly_unimplemented(self, tmp_path):
+    def test_an_unknown_judge_cannot_run(self, tmp_path):
         image = tmp_path / "result.png"
         image.write_bytes(b"image")
-        with pytest.raises(NotImplementedError, match="openai"):
-            judges.score("openai:gpt-4o-mini", image, prompt="A blue mug", reference=None)
+        with pytest.raises(NotImplementedError, match="unknown"):
+            judges.score("unknown:model", image, prompt="A blue mug", reference=None)

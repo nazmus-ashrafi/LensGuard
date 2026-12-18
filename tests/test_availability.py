@@ -9,7 +9,7 @@ the stranger with a bare install.
 
 from __future__ import annotations
 
-from lensguard.candidates import availability
+from lensguard.candidates import availability, registry
 
 
 class TestKnownCandidates:
@@ -47,10 +47,11 @@ class TestKnownCandidates:
         assert result.implemented is True
         assert result.usable is True
 
-    def test_the_three_reasons_are_distinguishable(self):
+    def test_the_three_reasons_are_distinguishable(self, monkeypatch):
+        monkeypatch.setitem(registry._JUDGE_PROVIDERS, "pending", ("", (), 0.0))
         known, unimplemented, absent = (
             availability.check(["clip"])[0],
-            availability.check(["openai:gpt-4o-mini"])[0],
+            availability.check(["pending:model"])[0],
             availability.check(["nonsense"])[0],
         )
         assert (known.known, known.implemented) == (True, True)
@@ -63,21 +64,14 @@ class TestKnownCandidates:
         assert _report_availability(["ollama:llava"]) is True
         assert "Candidates available: ollama:llava" in capsys.readouterr().out
 
-    def test_prepare_still_refuses_openai_without_calling_all_judges_unimplemented(
-        self, capsys
-    ):
-        from lensguard.cli.main import _report_availability  # noqa: PLC0415
+    def test_prepare_lists_only_supported_judges(self, capsys):
+        from lensguard.cli.main import _report_availability
 
         assert _report_availability(["openai:gpt-4o-mini"]) is False
         output = capsys.readouterr().out
-        assert "not implemented yet: openai:gpt-4o-mini" in output
+        assert "unknown candidate(s): openai:gpt-4o-mini" in output
         assert "ollama:<model>" in output
-
-    def test_openai_reports_its_own_extra(self):
-        (result,) = availability.check(["openai:gpt-4o-mini"])
-        assert result.known
-        assert result.extra == "openai"
-        assert result.implemented is False
+        assert "openai:<model>" not in output
 
     def test_order_is_preserved(self):
         names = ["dino", "ollama:llava", "clip"]
@@ -91,8 +85,7 @@ class TestUnknownCandidates:
         assert not result.usable, "an unknown candidate must never look runnable"
 
     def test_a_bare_provider_without_a_model_is_unknown(self):
-        # `openai` alone names no model, so it cannot be resolved to a judge.
-        (result,) = availability.check(["openai"])
+        (result,) = availability.check(["ollama"])
         assert not result.known
 
     def test_an_unknown_provider_is_unknown(self):
@@ -103,13 +96,6 @@ class TestUnknownCandidates:
 class TestTheInstallHint:
     def test_nothing_missing_gives_no_hint(self):
         assert availability.install_hint(availability.check(["ollama:llava"])) is None
-
-    def test_extras_are_combined_into_one_command(self):
-        results = [
-            availability.Availability("clip", known=True, implemented=True, extra="metrics", missing=("torch",)),
-            availability.Availability("openai:x", known=True, implemented=True, extra="openai", missing=("openai",)),
-        ]
-        assert availability.install_hint(results) == 'pip install "lensguard[metrics,openai]"'
 
     def test_a_repeated_extra_is_named_once(self):
         results = [

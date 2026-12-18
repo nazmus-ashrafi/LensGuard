@@ -72,13 +72,6 @@ metrics = [
     "sentencepiece>=0.2.0",
     "protobuf>=5.0.0",            # SentencePiece model files are protobufs
 ]
-# The OpenAI judge. An extra rather than a base dependency even though promptfoo,
-# deepeval and label-studio all hard-dep this SDK: their common path is an API
-# provider, ours is metrics-first with Ollama recommended, so it is genuinely
-# long-tail here. The Ollama judge needs no dependency at all — it is an HTTP POST
-# to localhost:11434 against urllib.request.
-openai = ["openai>=1.60.0"]
-all = ["lensguard[metrics,openai]"]
 
 [dependency-groups]
 dev = [

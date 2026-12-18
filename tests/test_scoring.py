@@ -231,8 +231,10 @@ class TestItStopsRatherThanScoringWhatSurvived:
 
     def test_an_unknown_candidate_is_refused_by_name(self, project, fake_clip):
         conn, root = project
-        with pytest.raises(scoring.ScoringError, match="nonsense"):
+        with pytest.raises(scoring.ScoringError, match="nonsense") as exc:
             scoring.score_corpus(conn, ["nonsense"], project_root=root)
+        assert "ollama:<model>" in str(exc.value)
+        assert "openai:<model>" not in str(exc.value)
 
     def test_earlier_candidates_survive_a_later_failure(self, project, fake_clip):
         """Committing per candidate is what makes a long run worth resuming."""

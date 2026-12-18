@@ -67,13 +67,7 @@ class Candidate:
     # An immutable Hugging Face commit. A mutable branch name here would make an existing
     # candidate produce different scores without changing its name.
     model_revision: str = ""
-    # 🔴 Whether anything can actually score with this. A descriptor may exist for something
-    # we cannot yet run — the OpenAI judge, today — and the descriptor is worth having: it
-    # is how `prepare` says "I know what openai:gpt-4o-mini is, and I cannot run it" rather
-    # than the lie "unknown candidate".
-    #
-    # Declared rather than inferred, because inferring it means importing `metrics`, and
-    # this module must stay importable with no model framework installed.
+    # Availability must be checkable without importing the optional scoring stack.
     implemented: bool = True
 
     @property
@@ -241,7 +235,6 @@ _MODEL_SETTINGS = {
 # bare install and keeps the promise that images never leave the machine.
 _JUDGE_PROVIDERS: dict[str, tuple[str, tuple[str, ...], float]] = {
     "ollama": ("", (), 0.0),
-    "openai": ("openai", ("openai",), 0.15),
 }
 
 # 🔴 Implementation is provider-specific. This is the exact shape of a bug that reached

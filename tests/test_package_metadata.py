@@ -15,6 +15,10 @@ def _project_metadata() -> dict:
     return tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]
 
 
+def test_metrics_is_the_only_install_extra():
+    assert set(_project_metadata()["optional-dependencies"]) == {"metrics"}
+
+
 def test_package_identifies_its_author_and_public_project_pages():
     project = _project_metadata()
 
