@@ -8,7 +8,7 @@ LensGuard measures how well each image-quality metric, or local LLM judge, agree
 **blind human judgements** on images it has not seen, and screens out the ones that do not
 beat chance.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/nazmus-ashrafi/LensGuard/blob/main/LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/nazmus-ashrafi/LensGuard/blob/main/LICENSE.txt)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 
 [Demo](#demo) · [The problem](#the-problem) · [Quick start](#quick-start) · [Methodology](#methodology)
@@ -354,4 +354,4 @@ hosted service. The Studio is pre-built into the Python package, so users do not
 
 ## License
 
-[MIT](https://github.com/nazmus-ashrafi/LensGuard/blob/main/LICENSE).
+[MIT](https://github.com/nazmus-ashrafi/LensGuard/blob/main/LICENSE.txt).

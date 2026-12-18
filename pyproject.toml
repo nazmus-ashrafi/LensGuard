@@ -25,7 +25,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE.txt"]
 requires-python = ">=3.12"
 # The base install must give a stranger a working tool in under a minute: the server,
 # the Studio, the ledger, threshold derivation, the gate, `lensguard demo`, and the
@@ -101,7 +101,7 @@ include = [
     "/tests",
     "/.env.example",
     "/README.md",
-    "/LICENSE",
+    "/LICENSE.txt",
     "/pyproject.toml",
 ]
 # The built Studio is gitignored; without this the sdist has no lensguard/static/, and a
