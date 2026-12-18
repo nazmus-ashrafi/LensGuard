@@ -31,6 +31,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from lensguard import demo, project
 from lensguard.config import settings
@@ -66,6 +67,8 @@ def create_app(project_root: Path, *, screen: Literal["label", "report"] = "repo
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",
     )
+
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
     def ledger():
         if not ledger_path.exists():

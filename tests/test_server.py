@@ -19,6 +19,10 @@ from lensguard.ledger import db, store
 from lensguard.server.app import create_app
 
 
+def local_client(app):
+    return TestClient(app, base_url="http://127.0.0.1")
+
+
 @pytest.fixture
 def project(tmp_path):
     """A project directory with a ledger, an image on disk, and one bake-off run."""
@@ -45,7 +49,12 @@ def project(tmp_path):
 
 @pytest.fixture
 def client(project):
-    return TestClient(create_app(project))
+    return local_client(create_app(project))
+
+
+def test_only_local_hosts_can_read_the_project(client):
+    assert client.get("/api/project", headers={"Host": "localhost:8421"}).status_code == 200
+    assert client.get("/api/project", headers={"Host": "evil.example"}).status_code == 400
 
 
 class TestProject:
@@ -60,7 +69,7 @@ class TestProject:
         monkeypatch.setattr("uvicorn.run", launch)
         run.serve(project, screen="label", open_browser=False)
         assert "Studio running at http://127.0.0.1:8421\n" in capsys.readouterr().out
-        client = TestClient(launch.call_args.args[0])
+        client = local_client(launch.call_args.args[0])
         assert client.get("/api/project").json()["screen"] == "label"
 
     def test_it_reports_the_chip_numbers(self, client):
@@ -89,7 +98,7 @@ class TestReport:
             conn.execute("UPDATE runs SET metrics = ?", (original,))
             conn.commit()
 
-        client = TestClient(create_app(tmp_path))
+        client = local_client(create_app(tmp_path))
         for route in ("/api/project", "/api/report"):
             sources = client.get(route).json()["score_provenance"]
             assert sources["clipi"] == {"origin": "imported", "source": "DreamBench++"}
@@ -109,7 +118,7 @@ class TestReport:
     def test_the_packaged_demo_is_identified_by_its_marker(self, project):
         (project / demo.MARKER).write_text("packaged demo\n", encoding="utf-8")
 
-        report = TestClient(create_app(project)).get("/api/report").json()
+        report = local_client(create_app(project)).get("/api/report").json()
 
         assert report["demo"] is True
 
@@ -129,7 +138,7 @@ class TestReport:
             conn.execute("UPDATE runs SET metrics = ? WHERE run_id = ?", (original, run["run_id"]))
             conn.commit()
 
-        shown = TestClient(create_app(project)).get("/api/report").json()
+        shown = local_client(create_app(project)).get("/api/report").json()
         assert [r["candidate"] for r in shown["leaderboard"]] == ["good"]
         with db.open_ledger(project / db.DB_FILENAME) as conn:
             assert store.latest_run(conn)["metrics"] == original
@@ -146,7 +155,7 @@ class TestReport:
             )
             conn.commit()
 
-        report = TestClient(create_app(project)).get("/api/report").json()
+        report = local_client(create_app(project)).get("/api/report").json()
 
         assert report["honesty"]["labels_to_separate"] == "several thousand"
 
@@ -170,7 +179,7 @@ class TestReport:
         with db.open_ledger(tmp_path / db.DB_FILENAME) as conn:
             store.set_project(conn, "empty")
             conn.commit()
-        response = TestClient(create_app(tmp_path)).get("/api/report")
+        response = local_client(create_app(tmp_path)).get("/api/report")
         assert response.status_code == 404
         assert "bake-off" in response.json()["detail"]
 
@@ -205,7 +214,7 @@ class TestImages:
                 "UPDATE samples SET image = '../../../../etc/passwd' WHERE sample_id = 's0'"
             )
             conn.commit()
-        assert TestClient(create_app(project)).get("/api/images/s0").status_code == 403
+        assert local_client(create_app(project)).get("/api/images/s0").status_code == 403
 
 
 class TestReferenceImage:
@@ -223,7 +232,7 @@ class TestReferenceImage:
 
     def test_a_reference_is_served_when_the_corpus_recorded_one(self, project):
         self._add_reference(project, "s0")
-        response = TestClient(create_app(project)).get("/api/images/s0/reference")
+        response = local_client(create_app(project)).get("/api/images/s0/reference")
         assert response.status_code == 200
         assert response.content.startswith(b"\xff\xd8\xff")
 
@@ -237,12 +246,12 @@ class TestReferenceImage:
                 "UPDATE samples SET reference = '../../../../etc/passwd' WHERE sample_id = 's0'"
             )
             conn.commit()
-        assert TestClient(create_app(project)).get("/api/images/s0/reference").status_code == 403
+        assert local_client(create_app(project)).get("/api/images/s0/reference").status_code == 403
 
 
 class TestNoLedger:
     def test_every_route_says_what_to_run(self, tmp_path):
-        client = TestClient(create_app(tmp_path))
+        client = local_client(create_app(tmp_path))
         for route in ("/api/project", "/api/report", "/api/images/x"):
             response = client.get(route)
             assert response.status_code == 404
@@ -255,7 +264,7 @@ class TestTheStudioBundle:
         from lensguard.server import app as server_app
 
         monkeypatch.setattr(server_app, "STATIC_DIR", project / "nonexistent")
-        response = TestClient(server_app.create_app(project)).get("/")
+        response = local_client(server_app.create_app(project)).get("/")
         assert response.status_code == 200
         assert "pnpm build" in response.json()["fix"]
 
@@ -272,7 +281,7 @@ class TestDeepLinks:
         (bundle / "index.html").write_text("<!doctype html><title>Studio</title>")
         (bundle / "assets" / "app.js").write_text("console.log(1)")
         monkeypatch.setattr(server_app, "STATIC_DIR", bundle)
-        return TestClient(server_app.create_app(project))
+        return local_client(server_app.create_app(project))
 
     @pytest.mark.parametrize("route", ["/", "/report", "/label", "/some/deep/route"])
     def test_client_side_routes_serve_the_app(self, studio, route):
@@ -329,7 +338,7 @@ def unlabelled(tmp_path):
 
 @pytest.fixture
 def labelling(unlabelled):
-    return TestClient(create_app(unlabelled))
+    return local_client(create_app(unlabelled))
 
 
 class TestTheLabelQueue:
@@ -377,7 +386,7 @@ class TestTheLabelQueue:
     def test_empty_project_has_no_selected_image(self, tmp_path):
         with db.open_ledger(tmp_path / db.DB_FILENAME):
             pass
-        page = TestClient(create_app(tmp_path)).get("/api/label/queue").json()
+        page = local_client(create_app(tmp_path)).get("/api/label/queue").json()
         assert page["images"] == []
         assert page["sample"] is None
 
@@ -409,7 +418,7 @@ class TestTheQueueCannotLeakAScore:
                 store.add_score(conn, f"u{i}", "clip", 0.9134)
             conn.commit()
 
-        body = TestClient(create_app(unlabelled)).get("/api/label/queue").json()
+        body = local_client(create_app(unlabelled)).get("/api/label/queue").json()
         assert len(body["images"]) == 4
         assert body["locked"]
         for image in body["images"]:
@@ -521,7 +530,7 @@ candidates:
 @pytest.fixture
 def configured(unlabelled):
     (unlabelled / "lensguard.yaml").write_text(CONFIG)
-    return TestClient(create_app(unlabelled))
+    return local_client(create_app(unlabelled))
 
 
 class TestTheConfigReachesTheScreens:
