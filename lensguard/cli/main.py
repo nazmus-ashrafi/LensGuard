@@ -170,6 +170,11 @@ def prepare_project(
     is checked first.
     """
     ledger_path = directory / db.DB_FILENAME
+    if ledger_path.exists():
+        with db.open_ledger(ledger_path) as conn:
+            if store.workflow(conn) == "imported":
+                typer.echo("This project was imported. Prepare images in a new project folder.")
+                raise typer.Exit(1)
     found = config_file.find(directory)
     if found is None:
         typer.secho(
@@ -333,12 +338,13 @@ def import_corpus(
     <name>_score_source and optionally <name>_score_snapshot in the CSV.
     """
     ledger = csv_path.parent / db.DB_FILENAME
-    if ledger.exists():
-        typer.secho(
-            f"{ledger} already exists. Import into a new project folder.",
-            fg=typer.colors.RED,
-        )
-        raise typer.Exit(1)
+    existed = ledger.exists()
+    if existed:
+        with db.open_ledger(ledger) as conn:
+            workflow = store.workflow(conn)
+        if workflow:
+            typer.echo(f"This project was already {workflow}. Import into a new project folder.")
+            raise typer.Exit(1)
 
     name = project or _project_name(ledger.parent)
 
@@ -346,12 +352,8 @@ def import_corpus(
         with db.open_ledger(ledger) as conn:
             summary = importer.load(conn, csv_path, project=name, source=source)
     except importer.CorpusError as exc:
-        # `open_ledger` creates and migrates the file the moment it opens — before `load`
-        # validates the CSV — so a rejected corpus would otherwise leave an empty ledger
-        # behind, and the guard above would then refuse the retry with "already exists".
-        # That guard proved the file did not exist on entry, so removing it here deletes
-        # only what this command just created.
-        ledger.unlink(missing_ok=True)
+        if not existed:
+            ledger.unlink(missing_ok=True)
         typer.secho(f"✗ {exc}", fg=typer.colors.RED)
         raise typer.Exit(1) from None
 
@@ -506,7 +508,7 @@ def bake_off(
                 artifact.require_new_file(out)
                 _confirm_evaluation(conn, yes)
                 inputs.check(conn, directory)
-                if not _score_corpus(conn, directory):
+                if store.workflow(conn) == "prepared" and not _score_corpus(conn, directory):
                     raise typer.Exit(1)
             report, status = bakeoff.run(conn, directory)
         except (RuntimeError, artifact.ArtifactError, OSError) as exc:

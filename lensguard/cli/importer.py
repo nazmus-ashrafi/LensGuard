@@ -90,6 +90,9 @@ def load_demo(conn: sqlite3.Connection) -> dict:
 
 
 def _load(conn, csv_path: Path, project: str, source: str | None, *, packaged: bool) -> dict:
+    workflow = store.workflow(conn)
+    if workflow:
+        raise CorpusError(f"This project was already {workflow}. Import into a new project folder.")
     if not csv_path.exists():
         raise CorpusError(f"no such file: {csv_path}")
 

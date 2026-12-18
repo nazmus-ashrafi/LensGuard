@@ -302,7 +302,10 @@ def run(conn: sqlite3.Connection, project_root: Path) -> tuple[dict, ExportStatu
     # leaderboard, skipped with its reason. Dropping it would break the rule that a skipped
     # candidate is always reported: `dino` on a corpus with no reference images would
     # simply vanish, and an absence reads as "we did not try it".
-    names = sorted(set(scored) | set(declared_directions(project_root)))
+    if manifest and manifest["workflow"] == "imported":
+        names = sorted(set(scored) | set(manifest["candidates"]))
+    else:
+        names = sorted(set(scored) | set(declared_directions(project_root)))
     # 🔴 With no scores, every downstream step still "succeeds": the leaderboard is empty,
     # nothing beat chance, and the report announced "No candidate beat chance on held-out
     # data — that is a finding, not a failure" over candidates that were never measured.

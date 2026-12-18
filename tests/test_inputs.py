@@ -1,6 +1,7 @@
 """A changed experiment must stop before models or held-out results are read."""
 
 import hashlib
+import json
 
 import pytest
 from typer.testing import CliRunner
@@ -80,3 +81,50 @@ def test_imported_files_are_fixed(tmp_path, name, monkeypatch):
     assert result.exit_code == 0, result.output
     (tmp_path / name).write_bytes(b"changed")
     assert_blocked(tmp_path, monkeypatch, name)
+
+
+def write_scores(root):
+    csv = root / "scores.csv"
+    csv.write_text(
+        "sample_id,image,split,verdict,x_score,x_score_snapshot,x_score_source\n"
+        + "".join(
+            f"{i},pair.png,{'calibration' if i < 8 else 'heldout'},"
+            f"{'accept' if i % 2 else 'reject'},{0.8 if i % 2 else 0.2},v1,self\n"
+            for i in range(12)
+        )
+    )
+    (root / "pair.png").write_bytes(b"image")
+    return csv
+
+
+def test_import_cannot_replace_a_prepared_experiment(prepared):
+    result = CliRunner().invoke(main.app, ["import", str(write_scores(prepared))])
+    assert result.exit_code == 1 and "prepared" in result.output
+    with db.open_ledger(prepared / db.DB_FILENAME) as conn:
+        assert store.label_counts(conn)["samples"] == 4
+        assert not store.candidates_present(conn)
+
+
+def test_imported_scores_never_trigger_local_scoring_or_preparation(tmp_path, monkeypatch):
+    (tmp_path / "lensguard.yaml").write_text("images: images\ncandidates: [x, clip]\n")
+    runner = CliRunner()
+    result = runner.invoke(main.app, ["import", str(write_scores(tmp_path))])
+    assert result.exit_code == 0, result.output
+    calls = []
+    monkeypatch.setattr(main, "_report_availability", lambda *_: calls.append("download"))
+    monkeypatch.setattr(main, "_score_corpus", lambda *_: calls.append("scoring"))
+    prepare = runner.invoke(main.app, ["prepare", str(tmp_path)])
+    result = runner.invoke(main.app, ["bake-off", str(tmp_path), "--yes"])
+    assert not calls
+    assert prepare.exit_code == 1 and "imported" in prepare.output
+    assert result.exit_code == 0, result.output
+    report = json.loads((tmp_path / "lensguard.json").read_text())
+    assert [entry["candidate"] for entry in report["leaderboard"]] == ["x"]
+
+
+def test_prepared_project_scores_in_the_same_folder(prepared, monkeypatch):
+    calls = []
+    monkeypatch.setattr(main, "_score_corpus", lambda conn, path: calls.append(path) or False)
+    monkeypatch.chdir(prepared.parent)
+    CliRunner().invoke(main.app, ["bake-off", str(prepared), "--yes"])
+    assert calls == [prepared]

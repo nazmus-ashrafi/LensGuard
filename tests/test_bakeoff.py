@@ -215,14 +215,20 @@ class TestFrozenFile:
 
 
 class TestTheCachedRunGuard:
-    def test_project_folder_controls_scoring_and_freezing(self, project, monkeypatch):
+    def test_project_folder_controls_input_checks_and_freezing(self, project, monkeypatch):
         _, root = project
         monkeypatch.chdir(root.parent)
         seen = []
-        monkeypatch.setattr(main, "_score_corpus", lambda conn, path: seen.append(path) or True)
+        original = inputs.check
+
+        def check_folder(conn, path):
+            seen.append(path)
+            original(conn, path)
+
+        monkeypatch.setattr(inputs, "check", check_folder)
         result = CliRunner().invoke(app, ["bake-off", str(root), "--yes"])
         assert result.exit_code == 0, result.output
-        assert seen == [root]
+        assert seen and set(seen) == {root}
         assert (root / "lensguard.json").is_file()
 
     def test_an_unchanged_rerun_is_served_from_cache(self, project):

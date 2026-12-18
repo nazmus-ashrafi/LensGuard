@@ -56,6 +56,18 @@ def input_manifest(conn: sqlite3.Connection) -> dict | None:
     return json.loads(row[0]) if row and row[0] else None
 
 
+def workflow(conn: sqlite3.Connection) -> str | None:
+    """Older projects recorded a split freeze only when prepared locally."""
+    manifest = input_manifest(conn)
+    if manifest:
+        return manifest["workflow"]
+    if split_freeze(conn):
+        return "prepared"
+    if conn.execute("SELECT 1 FROM samples LIMIT 1").fetchone():
+        return "imported"
+    return None
+
+
 def add_sample(
     conn: sqlite3.Connection,
     sample_id: str,
