@@ -119,6 +119,22 @@ class TestReport:
             "the count belongs where the numbers it qualifies are read, not in a footnote"
         )
 
+    def test_old_runs_show_only_individual_candidates_without_rewriting_history(self, project):
+        with db.open_ledger(project / db.DB_FILENAME) as conn:
+            run = store.latest_run(conn)
+            report = json.loads(run["metrics"])
+            report["artifact_version"] = 1
+            report["leaderboard"].append({"candidate": "all of them", "composite": True})
+            original = json.dumps(report)
+            conn.execute("UPDATE runs SET metrics = ? WHERE run_id = ?", (original, run["run_id"]))
+            conn.commit()
+
+        shown = TestClient(create_app(project)).get("/api/report").json()
+        assert [r["candidate"] for r in shown["leaderboard"]] == ["good"]
+        with db.open_ledger(project / db.DB_FILENAME) as conn:
+            assert store.latest_run(conn)["metrics"] == original
+            assert len(store.holdout_queries(conn)) == 1
+
     def test_a_legacy_exact_label_estimate_is_coarsened_when_read(self, project):
         with db.open_ledger(project / db.DB_FILENAME) as conn:
             run = store.latest_run(conn)

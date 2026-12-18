@@ -681,14 +681,14 @@ def _print_report(report: dict, *, cached: bool, out: Path, conn) -> None:
 
     typer.echo(f"  {'candidate':<14}{'held-out J':>12}   {'95% CI':<18}{'verdict'}")
     typer.echo(f"  {'─' * 62}")
-    for row in report["leaderboard"]:
+    for row in artifact.candidate_rows(report):
         credit = _score_credit(report, row["candidate"])
         if not row["applicable"]:
             typer.secho(
                 f"  {row['candidate']:<14}{'skipped':>12}   {row['skipped_reason']}",
                 fg=typer.colors.BRIGHT_BLACK,
             )
-            if row["coverage"] and not row.get("composite"):
+            if row["coverage"]:
                 typer.echo(f"    {credit}")
             continue
         h = row["heldout"]
@@ -703,8 +703,7 @@ def _print_report(report: dict, *, cached: bool, out: Path, conn) -> None:
             f"  {row['candidate']:<14}{_signed(h['youden_j']):>12}   {ci:<18}{verdict}",
             fg=colour,
         )
-        if not row.get("composite"):
-            typer.echo(f"    {credit}")
+        typer.echo(f"    {credit}")
 
     honesty = report["honesty"]
     typer.echo("")

@@ -17,8 +17,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-ARTIFACT_VERSION = 1
+ARTIFACT_VERSION = 2
 DEFAULT_FILENAME = "lensguard.json"
+
+
+def candidate_rows(report: dict) -> list[dict]:
+    """Omit the aggregate row when displaying an earlier run from the ledger."""
+    return [row for row in report["leaderboard"] if not row.get("composite")]
 
 
 class ArtifactError(Exception):

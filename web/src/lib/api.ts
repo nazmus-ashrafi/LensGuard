@@ -62,14 +62,10 @@ export interface LeaderboardEntry {
   total: number
   calibration: Performance
   heldout: Performance
-  /** null for a skipped candidate and for the composite, which has no score axis. */
+  /** null for a skipped candidate. */
   roc: Roc | null
   /** Candidates whose intervals overlap this one's — they cannot be ordered. */
   ties_with: string[]
-  /** True for the conjunction row: measured, not fitted as a whole. */
-  composite: boolean
-  /** The candidates a composite conjoins. Empty for a real candidate. */
-  components: string[]
 }
 
 export interface Sample {

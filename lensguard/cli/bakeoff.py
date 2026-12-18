@@ -81,11 +81,9 @@ def _roc(
 ) -> dict | None:
     """The calibration staircase plus the single held-out point.
 
-    None for a skipped candidate and for the composite — a conjunction has no single score
-    axis to sweep along, so it has no curve. The held-out side is one point by construction:
-    the chosen threshold, read once.
+    Skipped candidates have no curve.
     """
-    if not entry.applicable or entry.is_composite:
+    if not entry.applicable:
         return None
     curve = leaderboard.roc_points(calibration, entry.candidate, ascending=ascending)
     if not curve:
@@ -133,16 +131,9 @@ def build_report(
 
     directions = registry.directions(names, overrides=overrides)
     entries = leaderboard.build(calibration, heldout, names, directions)
-    combined = leaderboard.composite(entries, calibration, heldout, directions)
-    if combined is not None:
-        entries = [*entries, combined]
-
-    # `chosen` stays a single candidate. The composite is reported, never selected: it was
-    # not fitted as a whole, and `Gate.check()` takes one candidate and one threshold, so
-    # freezing a conjunction would mean an artifact the public API cannot load.
     usable = [
         e for e in entries
-        if e.applicable and not e.is_composite and e.heldout.youden_j is not None
+        if e.applicable and e.heldout.youden_j is not None
     ]
     winners = [e for e in usable if e.heldout.beats_chance]
     # A leading row is not a supported choice when its interval overlaps another
@@ -173,17 +164,14 @@ def build_report(
             {
                 "candidate": e.candidate,
                 "model_snapshot": score_snapshots.get(e.candidate),
-                # A conjunction has no single threshold — it is its components' thresholds.
-                "threshold": None if (e.skipped_reason or e.is_composite) else e.threshold,
+                "threshold": e.threshold if e.applicable else None,
                 "applicable": e.applicable,
                 "skipped_reason": e.skipped_reason,
                 "coverage": e.coverage,
                 "total": e.total,
-                "composite": e.is_composite,
-                "components": e.components,
                 "calibration": _performance_dict(e.calibration),
                 "heldout": _performance_dict(e.heldout),
-                "roc": _roc(e, calibration, directions.get(e.candidate, True)),
+                "roc": _roc(e, calibration, directions[e.candidate]),
                 "ties_with": e.ties_with,
             }
             for e in entries
@@ -247,23 +235,9 @@ def _gate_decisions(
     at all, and collapsing the two would put it in a confusion-matrix cell it does not
     belong in.
     """
-    by_name = {e.candidate: e for e in entries}
     decisions: dict[str, bool | None] = {}
     for entry in entries:
         if not entry.applicable:
-            continue
-        if entry.is_composite:
-            # The conjunction, so the matrix works for it too — which is the view the demo
-            # app showed. Undefined, not failed, when any component is missing a score.
-            parts = [
-                leaderboard.passes(
-                    row[f"{c}_score"], by_name[c].threshold, directions[c]
-                )
-                for c in entry.components
-                if row.get(f"{c}_score") is not None
-            ]
-            complete = len(parts) == len(entry.components)
-            decisions[entry.candidate] = all(parts) if complete else None
             continue
         value = row.get(f"{entry.candidate}_score")
         decisions[entry.candidate] = (

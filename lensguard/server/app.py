@@ -32,7 +32,7 @@ from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from lensguard import demo, project
-from lensguard.core import leaderboard
+from lensguard.core import artifact, leaderboard
 from lensguard.ledger import db, store
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
@@ -141,6 +141,7 @@ def create_app(project_root: Path, *, screen: Literal["label", "report"] = "repo
                     detail="No bake-off has been run yet. Run `lensguard bake-off`.",
                 )
             report = json.loads(run["metrics"])
+            report["leaderboard"] = artifact.candidate_rows(report)
             legacy_estimate = report["honesty"].get("labels_to_separate")
             if type(legacy_estimate) in (int, float):
                 report["honesty"]["labels_to_separate"] = leaderboard.rough_label_scale(

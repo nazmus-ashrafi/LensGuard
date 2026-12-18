@@ -120,7 +120,7 @@ export function Report({ project }: { project: Project }) {
 }
 
 function ReportContent({ report: r, project }: { report: FrozenReport; project: Project }) {
-  const usable = r.leaderboard.filter((e) => e.applicable && !e.composite)
+  const usable = r.leaderboard.filter((e) => e.applicable)
   const tiedLeaders = usable.filter(
     (e) => e.heldout.beats_chance && e.ties_with.length > 0,
   )
@@ -196,7 +196,7 @@ function ReportContent({ report: r, project }: { report: FrozenReport; project: 
             </tr>
           </thead>
           <tbody>
-            {r.leaderboard.filter((e) => !e.composite).map((e) => (
+            {r.leaderboard.map((e) => (
               <tr key={e.candidate} className="border-t border-border align-top">
                 <td className="py-3 pr-4">
                   <span className="font-mono text-sm font-semibold">{e.candidate}</span>

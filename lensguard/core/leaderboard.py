@@ -62,16 +62,10 @@ class Entry:
     total: int
     skipped_reason: str | None = None
     ties_with: list[str] = field(default_factory=list)
-    #: Set on the composite row: the candidates it conjoins. Empty for a real candidate.
-    components: list[str] = field(default_factory=list)
 
     @property
     def applicable(self) -> bool:
         return self.skipped_reason is None
-
-    @property
-    def is_composite(self) -> bool:
-        return bool(self.components)
 
 
 # 🔴 Direction arrives as DATA, from the caller. It used to be a hardcoded set of names
@@ -268,111 +262,12 @@ def build(
     return ranked
 
 
-COMPOSITE_NAME = "all of them"
-
-
-def measure_composite(
-    rows: list[dict], thresholds: dict[str, float], directions: dict[str, bool]
-) -> tuple[Performance, int]:
-    """The AND of several candidates: a sample passes only if every one passes.
-
-    Returns `(performance, coverage)`. A sample missing *any* component's score is excluded
-    rather than failed — the conjunction is undefined for it, and treating undefined as
-    failure would quietly inflate specificity on a reject-heavy corpus.
-    """
-    columns = [f"{c}_score" for c in thresholds]
-    scored = [r for r in rows if all(r.get(col) is not None for col in columns)]
-
-    def all_pass(row: dict) -> bool:
-        # Each component keeps its own direction — a conjunction of a similarity and a
-        # distance is perfectly legitimate and must not be evaluated with one rule.
-        return all(
-            passes(row[f"{c}_score"], t, directions[c]) for c, t in thresholds.items()
-        )
-
-    accepts = [r for r in scored if r["verdict"] == "ACCEPT"]
-    rejects = [r for r in scored if r["verdict"] == "REJECT"]
-
-    hits = sum(1 for r in accepts if all_pass(r))
-    correct_rejects = sum(1 for r in rejects if not all_pass(r))
-    sens = _rate(hits, len(accepts))
-    spec = _rate(correct_rejects, len(rejects))
-
-    j = j_low = j_high = None
-    if sens is not None and spec is not None:
-        j = sens + spec - 1
-        s_lo, s_hi = wilson_interval(hits, len(accepts))
-        p_lo, p_hi = wilson_interval(correct_rejects, len(rejects))
-        j_low, j_high = s_lo + p_lo - 1, s_hi + p_hi - 1
-
-    return (
-        Performance(
-            n=len(scored),
-            accepts=len(accepts),
-            rejects=len(rejects),
-            sensitivity=sens,
-            specificity=spec,
-            youden_j=j,
-            j_low=j_low,
-            j_high=j_high,
-        ),
-        len(scored),
-    )
-
-
-def composite(
-    entries: list[Entry],
-    calibration: list[dict],
-    heldout: list[dict],
-    directions: dict[str, bool],
-) -> Entry | None:
-    """The conjunction of every usable candidate, measured but **not fitted**.
-
-    This is the rule a pipeline would actually deploy given two working metrics — "it has
-    to pass both" — and it is the shape the demo app's own published −0.052 was measured
-    on, so leaving it out meant this tool could not reproduce its own headline number.
-
-    🔴 **It is measured at the operating point its components chose independently, which is
-    not the optimum for the conjunction.** Each threshold maximises its own Youden's J; the
-    AND of two individually-optimal thresholds is generally not the best AND. Reporting it
-    as though it were fitted would overstate it.
-
-    We do not fit it jointly, deliberately. A 2D sweep over ~70 × 70 threshold pairs against
-    11 accepts would find a corner of that space separating the calibration set perfectly
-    and generalising to nothing — and at N candidates the grid is 70^N. The unfitted
-    measurement is the honest one available at this sample size.
-
-    None when fewer than two candidates are usable: the conjunction of one thing is itself.
-    """
-    usable = [e for e in entries if e.applicable and not e.is_composite]
-    if len(usable) < 2:
-        return None
-
-    thresholds = {e.candidate: e.threshold for e in usable}
-    cal, _ = measure_composite(calibration, thresholds, directions)
-    held, coverage = measure_composite(heldout, thresholds, directions)
-
-    return Entry(
-        candidate=COMPOSITE_NAME,
-        threshold=float("nan"),
-        calibration=cal,
-        heldout=held,
-        coverage=coverage,
-        total=len(calibration) + len(heldout),
-        components=[e.candidate for e in usable],
-    )
-
-
 def _mark_ties(entries: list[Entry]) -> None:
-    """Flag every pair whose held-out intervals overlap — they cannot be ordered.
-
-    The composite is excluded: it is not competing for the same job, and marking it as
-    tying with its own components would be noise — it is built out of them.
-    """
+    """Flag every pair whose held-out intervals overlap."""
     usable = [
         e
         for e in entries
-        if e.applicable and not e.is_composite and e.heldout.youden_j is not None
+        if e.applicable and e.heldout.youden_j is not None
     ]
     for a in usable:
         for b in usable:
@@ -391,7 +286,7 @@ def selection_effect(entries: list[Entry], n_heldout: int) -> str | None:
     """
     usable = [
         e for e in entries
-        if e.applicable and not e.is_composite and e.heldout.youden_j is not None
+        if e.applicable and e.heldout.youden_j is not None
     ]
     if len(usable) < 2:
         return None
@@ -428,7 +323,7 @@ def labels_needed_to_separate(entries: list[Entry]) -> str | None:
     """
     usable = [
         e for e in entries
-        if e.applicable and not e.is_composite and e.heldout.youden_j is not None
+        if e.applicable and e.heldout.youden_j is not None
     ]
     if not usable or not usable[0].ties_with:
         return None

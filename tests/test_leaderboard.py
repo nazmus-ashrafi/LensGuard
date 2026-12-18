@@ -235,22 +235,3 @@ class TestMetricDirection:
         assert t == 0.2, (
             "for a distance, the stricter threshold is the LOWER one — harder to pass"
         )
-
-    def test_a_composite_mixing_a_similarity_and_a_distance(self):
-        """The conjunction must apply each component's own direction."""
-        data = rows(
-            [(f"a{i}", "ACCEPT", {"good": 0.9, "lpips": 0.05}) for i in range(10)]
-            + [(f"r{i}", "REJECT", {"good": 0.1, "lpips": 0.80}) for i in range(10)]
-        )
-        thresholds = {
-            "good": leaderboard.fit_threshold(data, "good"),
-            "lpips": leaderboard.fit_threshold(data, "lpips", ascending=False),
-        }
-        perf, coverage = leaderboard.measure_composite(
-            data, thresholds, {"good": True, "lpips": False}
-        )
-        assert coverage == 20
-        assert perf.youden_j == 1.0, (
-            "one shared comparison rule would score the distance backwards and drag the "
-            "whole conjunction to chance"
-        )

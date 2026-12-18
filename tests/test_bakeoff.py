@@ -196,6 +196,14 @@ class TestTheCachedRunGuard:
 
 
 class TestTheReport:
+    def test_only_individual_candidates_are_frozen(self, project):
+        conn, tmp = project
+        report, _ = bakeoff.run(conn, tmp / "lensguard.json")
+        rows = report["leaderboard"]
+        assert [r["candidate"] for r in rows] == ["good", "noise"]
+        assert all("composite" not in r and "components" not in r for r in rows)
+        assert all(set(s["gate"]) == {"good", "noise"} for s in report["samples"])
+
     @pytest.mark.parametrize("field", ["note", "failure_tag"])
     def test_frozen_samples_omit_annotations(self, project, field):
         conn, tmp = project
@@ -250,7 +258,7 @@ class TestTheReport:
         out = tmp / "lensguard.json"
         bakeoff.run(conn, out)
         written = json.loads(out.read_text())
-        assert written["artifact_version"] == 1
+        assert written["artifact_version"] == 2
         assert written["corpus"]["calibration"] == 8
         assert written["corpus"]["heldout"] == 4
 
