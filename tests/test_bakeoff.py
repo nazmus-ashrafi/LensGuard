@@ -42,6 +42,31 @@ def rows_of(conn):
     )
 
 
+def test_conflicting_sources_stop_before_the_holdout_is_spent(project):
+    conn, root = project
+    conn.execute("UPDATE scores SET origin='imported', source='Lab A'")
+    conn.execute("UPDATE scores SET source='Lab B' WHERE sample_id='s0'")
+    with pytest.raises(RuntimeError, match="source"):
+        bakeoff.run(conn, root / "lensguard.json")
+    assert not store.holdout_queries(conn)
+    assert not (root / "lensguard.json").exists()
+
+
+def test_frozen_sources_are_part_of_the_cache_identity(project):
+    conn, root = project
+    conn.execute("UPDATE scores SET origin='imported', source='Lab A'")
+    out = root / "lensguard.json"
+    report, _ = bakeoff.run(conn, out)
+    frozen = json.loads(out.read_text())
+    assert frozen["score_provenance"]["good"] == {"origin": "imported", "source": "Lab A"}
+    assert report == frozen
+    conn.execute("UPDATE scores SET source='Lab B'")
+    with pytest.raises(RuntimeError, match="already been evaluated"):
+        bakeoff.run(conn, out)
+    assert len(store.holdout_queries(conn)) == 1
+    assert json.loads(out.read_text()) == frozen
+
+
 class TestInputsHash:
     def test_identical_inputs_hash_identically(self, project):
         conn, _ = project

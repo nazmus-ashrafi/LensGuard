@@ -12,8 +12,28 @@ from click import unstyle
 from typer.testing import CliRunner
 
 from lensguard.cli.main import app
+from lensguard.ledger import db, store
 
 runner = CliRunner()
+
+
+def test_file_source_reaches_the_ledger_and_conflicts_allow_retry(tmp_path):
+    path = tmp_path / "scores.csv"
+    path.write_text(
+        "sample_id,split,image,verdict,dino_score,dino_score_source,dino_score_snapshot\n"
+        "a,calibration,a.png,accept,0.9,Lab A,v1\n"
+        "b,heldout,b.png,reject,0.1,,v1\n"
+    )
+    ledger = tmp_path / "lensguard.db"
+    args = ["import", str(path), "--db", str(ledger), "--source"]
+    conflict = runner.invoke(app, [*args, "Lab B"])
+    assert conflict.exit_code == 1
+    assert "conflicts with --source" in conflict.output
+    assert not ledger.exists()
+    assert runner.invoke(app, [*args, "Lab A"]).exit_code == 0
+    with db.open_ledger(ledger) as conn:
+        assert store.score_provenance(conn)["dino"] == {"origin": "imported", "source": "Lab A"}
+        assert store.score_snapshots(conn) == {"dino": "v1"}
 
 
 def test_help_describes_imported_label_blindness_as_unverified():

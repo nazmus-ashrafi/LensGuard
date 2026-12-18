@@ -311,6 +311,10 @@ def test_prepare_demo_builds_the_report_even_when_images_fail(tmp_path, monkeypa
     with db.open_ledger(project / "lensguard.db") as conn:
         assert store.counts(conn)["samples"] == 150
         assert store.latest_run(conn) is not None
+        assert store.score_provenance(conn) == {
+            name: {"origin": "imported", "source": "DreamBench++"}
+            for name in ("clipi", "dino", "dinov2")
+        }
 
     # Idempotent: a second call neither re-imports (which would duplicate) nor re-derives.
     main._prepare_demo()

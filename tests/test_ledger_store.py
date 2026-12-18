@@ -119,6 +119,15 @@ class TestRowsForSplit:
         )
 
 
+def test_an_imported_score_cannot_be_overwritten_from_another_source(conn):
+    store.add_sample(conn, "s", "calibration", "a.png")
+    store.add_score(conn, "s", "clip", 0.5, origin=store.IMPORTED, source="Lab A")
+    with pytest.raises(ValueError, match="another source"):
+        store.add_score(conn, "s", "clip", 0.7, origin=store.IMPORTED, source="Lab B")
+    assert store.all_samples(conn)[0]["scores"] == {"clip": 0.5}
+    assert store.score_provenance(conn)["clip"]["source"] == "Lab A"
+
+
 class TestCoverageIsReportedNotAssumed:
     def test_partial_coverage_is_visible(self, conn):
         sample(conn, "s1", clip=0.3, lpips=0.1)

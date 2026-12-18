@@ -48,6 +48,24 @@ def _open(path: Path):
     return Image.open(path).convert("RGB")
 
 
+def check_sources(conn: sqlite3.Connection, candidates: list[str]) -> None:
+    """Check before downloading models or replacing scores with a matching name."""
+    try:
+        existing = store.score_provenance(conn)
+    except ValueError as exc:
+        raise ScoringError(str(exc)) from exc
+    for name in candidates:
+        if name in existing and existing[name]["origin"] != store.LENSGUARD:
+            reason = "imported scores" if existing[name]["origin"] == store.IMPORTED else (
+                "scores of unknown origin"
+            )
+            raise ScoringError(
+                f"{name!r} already has {reason}. "
+                "Remove the matching local candidate from lensguard.yaml or import "
+                "the external scores under a distinct name."
+            )
+
+
 def score_corpus(
     conn: sqlite3.Connection,
     candidates: list[str],
@@ -65,6 +83,7 @@ def score_corpus(
     corpus where the whole point is to be fast; per candidate is the balance, and the work
     lost is bounded by one candidate's pass.
     """
+    check_sources(conn, candidates)
     results: list[CandidateResult] = []
 
     for name in candidates:
@@ -129,6 +148,7 @@ def score_corpus(
                     name,
                     float(value),
                     model_snapshot=candidate.model_snapshot,
+                    origin=store.LENSGUARD,
                 )
                 scored += 1
 

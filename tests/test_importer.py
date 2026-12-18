@@ -26,6 +26,33 @@ def _write(tmp_path, header: str, *rows: str):
     return csv_path
 
 
+@pytest.mark.parametrize("field", ["dino_score_source", "dino_score_snapshot"])
+def test_conflicting_score_declarations_are_refused_before_writing(tmp_path, ledger, field):
+    csv_path = _write(
+        tmp_path,
+        f"sample_id,split,image,verdict,dino_score,{field}",
+        "a,calibration,a.png,accept,0.8,first",
+        "b,heldout,b.png,reject,0.1,second",
+    )
+    with pytest.raises(importer.CorpusError, match="dino"):
+        importer.load(ledger, csv_path, project="p")
+    assert store.counts(ledger)["samples"] == 0
+
+
+def test_each_metric_can_have_its_own_source(tmp_path, ledger):
+    csv_path = _write(
+        tmp_path,
+        "sample_id,split,image,verdict,dino_score,dino_score_source,clipi_score,clipi_score_source",
+        "a,calibration,a.png,accept,0.8,Lab A,0.7,Lab B",
+        "b,heldout,b.png,reject,0.2,Lab A,,",
+    )
+    importer.load(ledger, csv_path, project="p")
+    origins = store.score_provenance(ledger)
+    assert origins["dino"] == {"origin": "imported", "source": "Lab A"}
+    assert origins["clipi"] == {"origin": "imported", "source": "Lab B"}
+    assert store.all_samples(ledger)[0]["metadata"] == {}
+
+
 class TestProvenanceSweep:
     def test_unknown_columns_become_metadata(self, tmp_path, ledger):
         csv_path = _write(

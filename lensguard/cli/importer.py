@@ -4,10 +4,8 @@ This is how a project arrives when the scores already exist — which is exactly
 `lensguard demo` needs, since the demo ships pre-computed scores so it can run derivation
 live without a 600 MB model download.
 
-It is **not** a shortcut around labelling. Every verdict in the CSV was given by a human
-looking at an image with no score visible; this only moves them into the ledger. When
-`prepare` and the Label screen exist they replace where the rows come from, and nothing
-downstream changes, because nothing downstream ever knew the difference.
+Verdicts and scores have separate provenance. The importer records declared score
+sources and cannot verify the conditions under which human ratings were collected.
 
 Expected columns — `sample_id`, `split`, `image`, `verdict` are required; `prompt`,
 `reference`, `note`, `failure_tag` are optional; and any `<name>_score` column becomes a
@@ -46,7 +44,39 @@ def candidate_columns(fieldnames: list[str]) -> dict[str, str]:
     }
 
 
-def load(conn: sqlite3.Connection, csv_path: Path, *, project: str) -> dict:
+def _declaration(value: str | None) -> str | None:
+    text = (value or "").strip()
+    if text and not text.isprintable():
+        raise CorpusError("Score sources and model snapshots must be printable, single-line text.")
+    return text or None
+
+
+def _score_declarations(
+    rows: list[dict], candidates: dict[str, str], source: str | None
+) -> dict[str, tuple[str | None, str | None]]:
+    default = _declaration(source)
+    declarations = {}
+    for name, column in candidates.items():
+        for line, row in enumerate(rows, start=2):
+            if not (row.get(column) or "").strip():
+                continue
+            declared = _declaration(row.get(f"{column}_source"))
+            snapshot = _declaration(row.get(f"{column}_snapshot"))
+            if default and declared and declared != default:
+                raise CorpusError(f"line {line}: {name!r} score source conflicts with --source.")
+            identity = (declared or default, snapshot)
+            if name in declarations and declarations[name] != identity:
+                raise CorpusError(
+                    f"line {line}: {name!r} requires one score source and model snapshot. "
+                    "Use consistent declarations or separate score columns."
+                )
+            declarations[name] = identity
+    return declarations
+
+
+def load(
+    conn: sqlite3.Connection, csv_path: Path, *, project: str, source: str | None = None
+) -> dict:
     """Import the CSV. Returns a summary counted from what was written."""
     if not csv_path.exists():
         raise CorpusError(f"no such file: {csv_path}")
@@ -54,6 +84,8 @@ def load(conn: sqlite3.Connection, csv_path: Path, *, project: str) -> dict:
     with csv_path.open(newline="", encoding="utf-8") as fh:
         reader = csv.DictReader(fh)
         fieldnames = reader.fieldnames or []
+        if len(set(fieldnames)) != len(fieldnames):
+            raise CorpusError("Duplicate CSV column names. Each candidate needs a unique name.")
         missing = [c for c in REQUIRED if c not in fieldnames]
         if missing:
             raise CorpusError(
@@ -65,6 +97,9 @@ def load(conn: sqlite3.Connection, csv_path: Path, *, project: str) -> dict:
 
     if not rows:
         raise CorpusError(f"{csv_path.name} has a header but no rows.")
+    for line, row in enumerate(rows, start=2):
+        if None in row:
+            raise CorpusError(f"line {line}: more values than CSV columns.")
 
     # A corpus with no scores is only a problem if it also carries verdicts: that is a
     # bake-off corpus with nothing to compare its verdicts against. With neither, it is a
@@ -80,6 +115,10 @@ def load(conn: sqlite3.Connection, csv_path: Path, *, project: str) -> dict:
             "nothing to compare those verdicts against."
         )
 
+    declarations = _score_declarations(rows, candidates, source)
+    declaration_columns = {
+        f"{column}_{field}" for column in candidates.values() for field in ("source", "snapshot")
+    }
     store.set_project(conn, project)
     scores_written = {name: 0 for name in candidates}
     labelled = 0
@@ -100,6 +139,7 @@ def load(conn: sqlite3.Connection, csv_path: Path, *, project: str) -> dict:
             col: value.strip()
             for col, value in row.items()
             if col not in RESERVED
+            and col not in declaration_columns
             and not col.endswith(SCORE_SUFFIX)
             and (value or "").strip()
         }
@@ -123,7 +163,11 @@ def load(conn: sqlite3.Connection, csv_path: Path, *, project: str) -> dict:
                 raise CorpusError(
                     f"{csv_path.name} line {line}: {column}={raw!r} is not a number"
                 ) from None
-            store.add_score(conn, sample_id, candidate, value)
+            declared, snapshot = declarations[candidate]
+            store.add_score(
+                conn, sample_id, candidate, value, model_snapshot=snapshot,
+                origin=store.IMPORTED, source=declared,
+            )
             scores_written[candidate] += 1
 
         verdict = (row.get("verdict") or "").strip().lower() or None

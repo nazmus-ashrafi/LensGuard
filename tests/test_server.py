@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from lensguard import demo, labelmodel
 from lensguard.project import ConfigError
-from lensguard.cli import bakeoff
+from lensguard.cli import bakeoff, importer
 from lensguard.ledger import db, store
 from lensguard.server.app import create_app
 
@@ -63,6 +63,28 @@ class TestProject:
 
 
 class TestReport:
+    def test_old_demo_attribution_requires_matching_scores_and_preserves_the_run(self, tmp_path):
+        (tmp_path / demo.MARKER).touch()
+        with db.open_ledger(tmp_path / db.DB_FILENAME) as conn:
+            importer.load(conn, demo.CORPUS, project=demo.PROJECT_NAME)
+            conn.execute("UPDATE scores SET origin='unknown'")
+            report, _ = bakeoff.run(conn, tmp_path / "lensguard.json")
+            del report["score_provenance"]
+            original = json.dumps(report)
+            conn.execute("UPDATE runs SET metrics = ?", (original,))
+            conn.commit()
+
+        client = TestClient(create_app(tmp_path))
+        for route in ("/api/project", "/api/report"):
+            sources = client.get(route).json()["score_provenance"]
+            assert sources["clipi"] == {"origin": "imported", "source": "DreamBench++"}
+        with db.open_ledger(tmp_path / db.DB_FILENAME) as conn:
+            assert store.latest_run(conn)["metrics"] == original
+            assert len(store.holdout_queries(conn)) == 1
+            conn.execute("UPDATE scores SET value = 0 WHERE candidate='clipi'")
+            conn.commit()
+        assert client.get("/api/project").json()["score_provenance"]["clipi"]["origin"] == "unknown"
+
     def test_it_returns_the_frozen_result(self, client):
         report = client.get("/api/report").json()
         assert report["corpus"]["calibration"] == 8

@@ -1,5 +1,5 @@
-LensGuard demo corpus — attribution
-===================================
+LensGuard demo corpus attribution
+=================================
 
 The `lensguard demo` project redistributes a concept-preservation slice of DreamBench++,
 which its official GitHub repository and Hugging Face dataset identify as Apache-2.0.
@@ -25,8 +25,10 @@ the rights in an individual image.
 Changes made by LensGuard
 -------------------------
 
-LensGuard selects one generation per concept, reorganises the files into
-`images/` and `references/`, binarises the concept-preservation rating at
-rating >= 3, and computes the candidate scores (clipi, dino, dinov2) itself.
+LensGuard selects one generation per concept and organises the files into
+`images/` and `references/`. It converts the concept-preservation ratings
+from DreamBench++'s group1 annotations into binary verdicts, accepting
+ratings of 3 or higher. LensGuard imports the CLIP-I, DINO, and DINOv2 scores
+from DreamBench++ and divides them by 100 to rescale them to the interval [0, 1].
 The prompts, subject images, generated outputs, and human ratings remain
 DreamBench++'s work. LensGuard's source code remains licensed separately under MIT.

@@ -23,6 +23,7 @@ SPLITS = ("calibration", "heldout")
 # arrived in a CSV and this tool knows nothing about how it was collected.
 STUDIO = "studio"
 IMPORTED = "imported"
+LENSGUARD = "lensguard"
 PROVENANCES = (STUDIO, IMPORTED)
 
 
@@ -139,15 +140,21 @@ def add_score(
     value: float,
     *,
     model_snapshot: str | None = None,
+    origin: str = "unknown",
+    source: str | None = None,
 ) -> None:
-    conn.execute(
+    written = conn.execute(
         "INSERT INTO scores "
-        "(sample_id, candidate, value, scored_at, model_snapshot) VALUES (?, ?, ?, ?, ?) "
+        "(sample_id, candidate, value, scored_at, model_snapshot, origin, source) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(sample_id, candidate) DO UPDATE SET "
         "  value = excluded.value, scored_at = excluded.scored_at, "
-        "  model_snapshot = excluded.model_snapshot",
-        (sample_id, candidate, value, _now(), model_snapshot),
+        "  model_snapshot = excluded.model_snapshot "
+        "WHERE scores.origin = excluded.origin AND scores.source IS excluded.source",
+        (sample_id, candidate, value, _now(), model_snapshot, origin, source),
     )
+    if not written.rowcount:
+        raise ValueError(f"Cannot replace {candidate!r} scores from another source.")
 
 
 def add_label(
@@ -299,6 +306,20 @@ def samples_to_score(
             params,
         )
     ]
+
+
+def score_provenance(conn: sqlite3.Connection) -> dict[str, dict[str, str | None]]:
+    """One origin per candidate. Older ledgers carry no score attribution."""
+    sources = {}
+    for row in conn.execute("SELECT DISTINCT candidate, origin, source FROM scores"):
+        name = row["candidate"]
+        if name in sources:
+            raise ValueError(
+                f"{name!r} has conflicting score sources. Use a separate candidate name "
+                "for each scoring procedure."
+            )
+        sources[name] = {"origin": row["origin"], "source": row["source"]}
+    return sources
 
 
 def score_snapshots(conn: sqlite3.Connection) -> dict[str, str | None]:

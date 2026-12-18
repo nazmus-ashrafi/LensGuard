@@ -50,11 +50,20 @@ def fake_clip(monkeypatch):
 
 
 class TestItScoresTheCorpus:
+    def test_imported_scores_cannot_be_replaced_or_filled_by_name(self, project, fake_clip):
+        conn, root = project
+        store.add_score(conn, "s0", "clip", 0.7, origin=store.IMPORTED, source="Lab A")
+        with pytest.raises(scoring.ScoringError, match="clip"):
+            scoring.score_corpus(conn, ["clip"], project_root=root)
+        assert not fake_clip
+        assert store.coverage(conn) == {"clip": 1}
+
     def test_every_sample_gets_a_score(self, project, fake_clip):
         conn, root = project
         [result] = scoring.score_corpus(conn, ["clip"], project_root=root)
         assert result.scored == 6
         assert store.coverage(conn) == {"clip": 6}
+        assert store.score_provenance(conn)["clip"] == {"origin": "lensguard", "source": None}
 
     def test_the_prompt_reaches_the_candidate(self, project, fake_clip):
         conn, root = project
@@ -130,8 +139,8 @@ class TestResumability:
     def test_a_partially_scored_corpus_finishes_the_rest(self, project, fake_clip):
         conn, root = project
         snapshot = registry.get("clip").model_snapshot
-        store.add_score(conn, "s0", "clip", 0.9, model_snapshot=snapshot)
-        store.add_score(conn, "s1", "clip", 0.9, model_snapshot=snapshot)
+        for sid in ("s0", "s1"):
+            store.add_score(conn, sid, "clip", 0.9, model_snapshot=snapshot, origin=store.LENSGUARD)
         conn.commit()
         [result] = scoring.score_corpus(conn, ["clip"], project_root=root)
         assert result.scored == 4
@@ -145,6 +154,7 @@ class TestResumability:
             "clip",
             0.9123,
             model_snapshot=registry.get("clip").model_snapshot,
+            origin=store.LENSGUARD,
         )
         conn.commit()
         scoring.score_corpus(conn, ["clip"], project_root=root)
@@ -161,6 +171,7 @@ class TestResumability:
             "clip",
             0.9123,
             model_snapshot="openai/clip-vit-base-patch32@old-revision",
+            origin=store.LENSGUARD,
         )
         conn.commit()
 

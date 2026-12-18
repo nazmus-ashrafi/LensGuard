@@ -30,6 +30,7 @@ def inputs_hash(
     candidates: list[str],
     *,
     model_snapshots: dict[str, str | None] | None = None,
+    score_provenance: dict[str, dict[str, str | None]] | None = None,
 ) -> str:
     """A digest of everything that could change the answer.
 
@@ -50,6 +51,9 @@ def inputs_hash(
             for r in sorted(calibration + heldout, key=lambda r: r["sample_id"])
         ],
     }
+    # Ledgers that predate source tracking must retain their original cache key.
+    if score_provenance and any(p["origin"] != "unknown" for p in score_provenance.values()):
+        material["score_provenance"] = score_provenance
     blob = json.dumps(material, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(blob.encode()).hexdigest()
 
@@ -121,6 +125,8 @@ def build_report(
     `<name>_score` columns are somebody else's metrics and nothing here knows which way
     they point.
     """
+    provenance = store.score_provenance(conn)
+    score_snapshots = store.score_snapshots(conn)
     calibration = store.rows_for_split(conn, "calibration")
     heldout = store.rows_for_split(conn, "heldout")
     names = candidates or store.candidates_present(conn)
@@ -144,10 +150,10 @@ def build_report(
     # deployable gate, contradicting the refusal to rank inside the noise band.
     chosen = winners[0] if winners and not winners[0].ties_with else None
     counts = store.counts(conn)
-    score_snapshots = store.score_snapshots(conn)
 
     return {
         "artifact_version": artifact.ARTIFACT_VERSION,
+        "score_provenance": provenance,
         "derived_at": datetime.now(UTC).isoformat(),
         "project": store.project_name(conn),
         "corpus": {
@@ -295,6 +301,11 @@ def declared_directions(project_root: Path) -> dict[str, bool]:
 
 def run(conn: sqlite3.Connection, out: Path) -> tuple[dict, bool]:
     """Run the bake-off. Returns `(report, was_cached)`."""
+    try:
+        provenance = store.score_provenance(conn)
+        snapshots = store.score_snapshots(conn)
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from exc
     calibration = store.rows_for_split(conn, "calibration")
     heldout = store.rows_for_split(conn, "heldout")
     if not calibration:
@@ -322,7 +333,8 @@ def run(conn: sqlite3.Connection, out: Path) -> tuple[dict, bool]:
         calibration,
         heldout,
         names,
-        model_snapshots=store.score_snapshots(conn),
+        model_snapshots=snapshots,
+        score_provenance=provenance,
     )
 
     cached = store.find_run(conn, digest)

@@ -1,19 +1,18 @@
 """The packaged demo project.
 
-`lensguard demo` opens the Studio on a real, pre-scored corpus so a stranger sees a full
-report in seconds — no model download, no account, no config. The candidate scores were
-computed once by running the metrics on the corpus, and are shipped here; `bake-off` then
-derives from them *live* (real threshold fitting, real intervals), because the maths needs no
-GPU. That is the whole point of shipping scores rather than models.
+``lensguard demo`` opens the Studio with a concept-preservation subset of DreamBench++.
+The wheel includes the published metric scores and binary labels derived from the
+benchmark's group1 human ratings in ``corpus.csv``. See ``NOTICE`` for attribution
+and details of these transformations.
 
-The corpus is the concept-preservation slice of DreamBench++ — see ``NOTICE`` for attribution.
-The scores and blind labels that make the report ship in the wheel (``corpus.csv``); the
-images are ~24 MB, too heavy for the wheel, so they are fetched once on first run and cached
-(see ``ensure_demo_project``).
+LensGuard's bake-off fits thresholds and evaluates held-out agreement from the
+imported data without downloading models. The image archive is downloaded on
+first use and cached by ``ensure_demo_project``.
 """
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import http.client
 import json
@@ -28,7 +27,7 @@ from lensguard.config import settings
 
 DEMO_DIR = Path(__file__).parent
 
-#: The pre-scored, blind-labelled corpus — what makes the demo derive with no models.
+#: Imported metric scores and human-derived labels for model-free derivation.
 CORPUS = DEMO_DIR / "corpus.csv"
 
 #: Where the image archive URL, checksum, and attribution live.
@@ -39,6 +38,7 @@ REDISTRIBUTION_FILES = ("LICENSE-DREAMBENCH-PLUS", "NOTICE")
 
 #: The project name the demo ledger is created under.
 PROJECT_NAME = "DreamBench++ · concept preservation"
+SCORE_SOURCE = "DreamBench++"
 
 #: Identifies the packaged demo without relying on its display name or cache path.
 MARKER = ".lensguard-demo"
@@ -61,6 +61,18 @@ def demo_project_dir() -> Path:
 def is_demo_project(project: Path) -> bool:
     """Whether a project was assembled by ``lensguard demo``."""
     return (project / MARKER).is_file()
+
+
+def matches_packaged_scores(scores: dict[tuple[str, str], float]) -> bool:
+    """Identify cached demo scores from before score attribution was recorded."""
+    with CORPUS.open(newline="", encoding="utf-8") as stream:
+        expected = {
+            (row["sample_id"], column.removesuffix("_score")): float(value)
+            for row in csv.DictReader(stream)
+            for column, value in row.items()
+            if column.endswith("_score") and value
+        }
+    return scores == expected
 
 
 def _load_manifest() -> dict:
@@ -187,7 +199,7 @@ def ensure_demo_project() -> Path:
     if not marker.exists():
         marker.write_text("LensGuard packaged demo\n", encoding="utf-8")
 
-    # The scores + labels, copied out of the wheel so the report works offline.
+    # The packaged scores and labels allow derivation offline.
     if not (project / "corpus.csv").exists():
         shutil.copyfile(CORPUS, project / "corpus.csv")
 

@@ -186,6 +186,8 @@ class TestUpgradingAnExistingLedger:
             score = conn.execute("SELECT * FROM scores").fetchone()
             assert score["value"] == 0.5
             assert score["model_snapshot"] is None
+            assert score["origin"] == "unknown"
+            assert score["source"] is None
             prepared = conn.execute("SELECT * FROM prepared").fetchone()
             assert prepared["model_snapshot"] == "openai/clip-vit-base-patch32"
             assert "model_id" not in {

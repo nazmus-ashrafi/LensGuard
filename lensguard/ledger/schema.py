@@ -190,6 +190,15 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
             "ALTER TABLE prepared RENAME COLUMN model_id TO model_snapshot",
         ],
     ),
+    (
+        7,
+        [
+            "ALTER TABLE scores ADD COLUMN origin TEXT NOT NULL DEFAULT 'unknown' "
+            "CHECK (origin IN ('unknown', 'imported', 'lensguard'))",
+            "ALTER TABLE scores ADD COLUMN source TEXT "
+            "CHECK (source IS NULL OR (origin = 'imported' AND length(trim(source)) > 0))",
+        ],
+    ),
 ]
 
 LATEST_VERSION = MIGRATIONS[-1][0]

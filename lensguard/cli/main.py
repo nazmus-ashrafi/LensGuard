@@ -100,7 +100,9 @@ def _prepare_demo() -> Path:
     with db.open_ledger(project / db.DB_FILENAME) as conn:
         if store.counts(conn)["samples"] == 0:
             typer.echo("  Building the demo ledger and deriving (one time)…")
-            importer.load(conn, project / "corpus.csv", project=demo.PROJECT_NAME)
+            importer.load(
+                conn, demo.CORPUS, project=demo.PROJECT_NAME, source=demo.SCORE_SOURCE
+            )
         if store.latest_run(conn) is None:
             bakeoff.run(conn, project / artifact.DEFAULT_FILENAME)
     return project
@@ -348,12 +350,18 @@ def import_corpus(
         str | None, typer.Option(help="Project name. Defaults to lensguard.yaml's.")
     ] = None,
     ledger: Annotated[Path, typer.Option("--db", help="Ledger file.")] = DEFAULT_DB,
+    source: Annotated[
+        str | None, typer.Option("--source", help="Declared source for all imported scores.")
+    ] = None,
 ) -> None:
     """Load a pre-scored corpus into a ledger.
 
     This is the path for a corpus whose scores and human verdicts already exist. LensGuard
     records the verdicts as imported; it cannot verify whether the labellers could see
     candidate scores.
+
+    Each candidate requires one scoring procedure. For separate sources, use
+    <name>_score_source and optionally <name>_score_snapshot in the CSV.
     """
     if ledger.exists():
         typer.secho(
@@ -366,7 +374,7 @@ def import_corpus(
 
     try:
         with db.open_ledger(ledger) as conn:
-            summary = importer.load(conn, csv_path, project=name)
+            summary = importer.load(conn, csv_path, project=name, source=source)
     except importer.CorpusError as exc:
         # `open_ledger` creates and migrates the file the moment it opens — before `load`
         # validates the CSV — so a rejected corpus would otherwise leave an empty ledger
@@ -448,6 +456,11 @@ def _score_corpus(conn, project_root: Path) -> bool:  # noqa: ANN001 - sqlite3.C
     names = [c.name for c in config.candidate_list]
     if not names:
         return True
+    try:
+        scoring.check_sources(conn, names)
+    except scoring.ScoringError as exc:
+        typer.secho(f"✗ {exc}", fg=typer.colors.RED)
+        return False
     if not _prepare_late_additions(conn, names):
         return False
 
@@ -619,6 +632,15 @@ def studio(
     serve(project, port=port, open_browser=not no_browser)
 
 
+def _score_credit(report: dict, candidate: str) -> str:
+    info = report.get("score_provenance", {}).get(candidate, {})
+    if info.get("origin") == store.LENSGUARD:
+        return "Computed by LensGuard"
+    if info.get("origin") == store.IMPORTED:
+        return f"Imported · {info['source']}" if info.get("source") else "Imported"
+    return "Source unknown"
+
+
 def _print_report(report: dict, *, cached: bool, out: Path, conn) -> None:
     corpus = report["corpus"]
 
@@ -664,11 +686,14 @@ def _print_report(report: dict, *, cached: bool, out: Path, conn) -> None:
     typer.echo(f"  {'candidate':<14}{'held-out J':>12}   {'95% CI':<18}{'verdict'}")
     typer.echo(f"  {'─' * 62}")
     for row in report["leaderboard"]:
+        credit = _score_credit(report, row["candidate"])
         if not row["applicable"]:
             typer.secho(
                 f"  {row['candidate']:<14}{'skipped':>12}   {row['skipped_reason']}",
                 fg=typer.colors.BRIGHT_BLACK,
             )
+            if row["coverage"] and not row.get("composite"):
+                typer.echo(f"    {credit}")
             continue
         h = row["heldout"]
         ci = f"({_signed(h['j_low'])} – {_signed(h['j_high'])})"
@@ -682,6 +707,8 @@ def _print_report(report: dict, *, cached: bool, out: Path, conn) -> None:
             f"  {row['candidate']:<14}{_signed(h['youden_j']):>12}   {ci:<18}{verdict}",
             fg=colour,
         )
+        if not row.get("composite"):
+            typer.echo(f"    {credit}")
 
     honesty = report["honesty"]
     typer.echo("")

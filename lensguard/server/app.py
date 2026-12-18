@@ -86,6 +86,24 @@ def create_app(project_root: Path) -> FastAPI:
             )
         return db.connect(ledger_path)
 
+    def project_sources(conn) -> dict:
+        try:
+            sources = store.score_provenance(conn)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if demo.is_demo_project(project_root) and any(
+            p["origin"] == "unknown" for p in sources.values()
+        ):
+            scores = {
+                (row["sample_id"], row["candidate"]): row["value"]
+                for row in conn.execute("SELECT sample_id, candidate, value FROM scores")
+            }
+            if demo.matches_packaged_scores(scores):
+                for entry in sources.values():
+                    if entry["origin"] == "unknown":
+                        entry.update(origin=store.IMPORTED, source=demo.SCORE_SOURCE)
+        return sources
+
     @app.get("/api/project")
     def get_project() -> dict:
         """The project chip: name, counts, and whether every label was blind.
@@ -102,6 +120,7 @@ def create_app(project_root: Path) -> FastAPI:
                 "name": store.project_name(conn),
                 "root": str(project_root),
                 "candidates": store.candidates_present(conn),
+                "score_provenance": project_sources(conn),
                 "coverage": store.coverage(conn),
                 "description": config.description if config else "",
                 "explanations": [
@@ -142,6 +161,18 @@ def create_app(project_root: Path) -> FastAPI:
             # The packaged benchmark has known provenance, so the Studio can avoid treating
             # it like an arbitrary user-imported CSV while still describing it honestly.
             report["demo"] = demo.is_demo_project(project_root)
+            if report["demo"] and "score_provenance" not in report:
+                scores = {
+                    (row["sample_id"], key.removesuffix("_score")): value
+                    for row in report["samples"]
+                    for key, value in row.items()
+                    if key.endswith("_score") and value is not None
+                }
+                if demo.matches_packaged_scores(scores):
+                    report["score_provenance"] = {
+                        name: {"origin": store.IMPORTED, "source": demo.SCORE_SOURCE}
+                        for _, name in scores
+                    }
             # The contamination counter, surfaced where the numbers it qualifies are read.
             report["holdout_queries"] = [dict(q) for q in store.holdout_queries(conn)]
             return report
