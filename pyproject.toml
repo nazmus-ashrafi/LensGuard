@@ -99,6 +99,7 @@ artifacts = ["lensguard/static/**"]
 include = [
     "/lensguard",
     "/tests",
+    "/.env.example",
     "/README.md",
     "/LICENSE",
     "/pyproject.toml",

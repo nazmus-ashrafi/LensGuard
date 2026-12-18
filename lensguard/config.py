@@ -37,6 +37,7 @@ def _default_cache_root() -> Path:
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
+        env_prefix="LENSGUARD_",
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",  # tolerate env vars we have not declared
@@ -61,8 +62,6 @@ class Settings(BaseSettings):
     lpips_net: str = "alex"                                 # perceptual-distance backbone
     resolution: int = 512                                  # square side images are scored at
 
-    # The free local judge. Kept here rather than read from OLLAMA_BASE_URL at the call
-    # site, so every environment-controlled value has one declared, inspectable home.
     ollama_base_url: str = "http://localhost:11434"
     ollama_timeout_seconds: float = Field(default=300.0, gt=0)
 
