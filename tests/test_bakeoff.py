@@ -12,8 +12,10 @@ import json
 from importlib.metadata import version
 
 import pytest
+from PIL import Image
 from typer.testing import CliRunner
 
+from lensguard import Gate
 from lensguard.cli import bakeoff, inputs, main
 from lensguard.cli.main import app
 from lensguard.ledger import db, store
@@ -533,6 +535,40 @@ class TestDirectionComesFromTheRegistryAndTheConfig:
             report = bakeoff.build_report(conn, overrides={"mysterymetric": False})
         entry = next(e for e in report["leaderboard"] if e["candidate"] == "mysterymetric")
         assert entry["heldout"]["youden_j"] == 1.0
+
+    @pytest.mark.parametrize(("metric", "declaration"), [
+        ("dist", "name: dist\n    higher_is_better: false"),
+        ("lpips", "lpips"),
+        ("lpips", "name: lpips"),
+    ])
+    def test_imported_distance_gate(self, tmp_path, metric, declaration):
+        (tmp_path / "lensguard.yaml").write_text(
+            f"images: images\ncandidates:\n  - {declaration}\n"
+        )
+        images = tmp_path / "images"
+        images.mkdir()
+        Image.new("RGB", (1, 1)).save(images / "sample.png")
+        csv = tmp_path / "scores.csv"
+        column = f"{metric}_score"
+        rows = [f"sample_id,image,split,verdict,{column},{column}_snapshot,{column}_source"]
+        for i in range(80):
+            split = "calibration" if i < 50 else "heldout"
+            verdict, distance = ("accept", 0.1) if i % 2 else ("reject", 0.9)
+            rows.append(f"s{i},images/sample.png,{split},{verdict},{distance},v1,fixture")
+        csv.write_text("\n".join(rows))
+        runner = CliRunner()
+        imported = runner.invoke(app, ["import", str(csv)])
+        assert imported.exit_code == 0, imported.output
+        result = runner.invoke(app, ["bake-off", str(tmp_path), "--yes"])
+        assert result.exit_code == 0, result.output
+
+        gate = Gate.load(tmp_path / "lensguard.json")
+        assert gate.candidate == metric
+        assert gate.higher_is_better is False
+        assert gate.threshold == pytest.approx(0.5)
+        assert gate.check({metric: 0.1}) == "passed"
+        assert gate.check({metric: gate.threshold}) == "passed"
+        assert gate.check({metric: 0.9}) == "failed"
 
     def test_the_frozen_artifact_carries_the_direction_it_used(self, tmp_path):
         report = self._inverted_ledger(tmp_path, "lpips", n=80)

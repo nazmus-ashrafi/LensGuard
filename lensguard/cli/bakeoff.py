@@ -255,25 +255,28 @@ def _gate_decisions(
     return decisions
 
 
-def declared_directions(project_root: Path) -> dict[str, bool]:
-    """`higher_is_better` for every candidate the project's config declares.
+def declared_directions(project_root: Path, manifest: dict | None = None) -> dict[str, bool]:
+    """Resolve explicit directions from the same declarations that identify the run."""
+    if manifest is not None:
+        declarations = manifest["config"].get("candidates", [])
+    else:
+        # Older ledgers have no saved declarations.
+        from lensguard import project as config_file  # noqa: PLC0415
 
-    Empty when there is no config, which is the `import`-created case. A candidate the
-    registry does not know and the config does not declare falls back to higher-is-better —
-    the assumption that was wrong for LPIPS, and the reason the config key exists.
-    """
-    from lensguard import project as config_file  # noqa: PLC0415 — keeps this module light
+        found = config_file.find(project_root)
+        if found is None:
+            return {}
+        try:
+            config = config_file.load(found)
+        except config_file.ConfigError as exc:
+            raise inputs.InputError(str(exc)) from exc
+        declarations = inputs.configuration(config, "prepared")["candidates"]
 
-    found = config_file.find(project_root)
-    if found is None:
-        return {}
-    try:
-        config = config_file.load(found)
-    except config_file.ConfigError:
-        # A broken config is reported by the commands that own it (`prepare`, `import`).
-        # Failing the bake-off over it would block a report the ledger can produce anyway.
-        return {}
-    return {c.name: c.higher_is_better for c in config.candidate_list}
+    return registry.directions(
+        [c["name"] for c in declarations],
+        overrides={c["name"]: c["higher_is_better"] for c in declarations
+                   if "higher_is_better" in c},
+    )
 
 
 ExportStatus = Literal["frozen", "restored", "unchanged"]
@@ -298,6 +301,7 @@ def run(conn: sqlite3.Connection, project_root: Path) -> tuple[dict, ExportStatu
         raise RuntimeError("no labelled held-out samples — nothing to validate against")
 
     scored = store.candidates_present(conn)
+    directions = declared_directions(project_root, manifest)
     # A candidate the project declared but which scored nothing still appears on the
     # leaderboard, skipped with its reason. Dropping it would break the rule that a skipped
     # candidate is always reported: `dino` on a corpus with no reference images would
@@ -305,7 +309,7 @@ def run(conn: sqlite3.Connection, project_root: Path) -> tuple[dict, ExportStatu
     if manifest and manifest["workflow"] == "imported":
         names = sorted(set(scored) | set(manifest["candidates"]))
     else:
-        names = sorted(set(scored) | set(declared_directions(project_root)))
+        names = sorted(set(scored) | set(directions))
     # 🔴 With no scores, every downstream step still "succeeds": the leaderboard is empty,
     # nothing beat chance, and the report announced "No candidate beat chance on held-out
     # data — that is a finding, not a failure" over candidates that were never measured.
@@ -341,7 +345,7 @@ def run(conn: sqlite3.Connection, project_root: Path) -> tuple[dict, ExportStatu
     run_id = str(uuid.uuid4())
     store.start_run(conn, run_id, "bake-off", digest, names, len(calibration) + len(heldout))
     try:
-        report = build_report(conn, names, overrides=declared_directions(project_root))
+        report = build_report(conn, names, overrides=directions)
         report["lensguard_version"] = version("lensguard")
         report["inputs_hash"] = digest
     except Exception as exc:
