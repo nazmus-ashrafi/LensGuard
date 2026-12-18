@@ -224,6 +224,18 @@ def test_each_annotation_migration_preserves_the_rest_of_label_history(tmp_path,
                 assert [dict(r) for r in rows] == before
 
 
+def test_existing_projects_upgrade_without_inventing_input_hashes(tmp_path, monkeypatch):
+    path = tmp_path / db.DB_FILENAME
+    with monkeypatch.context() as old:
+        old.setattr(db, "MIGRATIONS", [m for m in db.MIGRATIONS if m[0] <= 9])
+        with db.open_ledger(path) as conn:
+            conn.execute("INSERT INTO project VALUES (1, 'sample', '2026-01-01')")
+            conn.commit()
+    with db.open_ledger(path) as conn:
+        row = conn.execute("SELECT name, input_manifest FROM project").fetchone()
+        assert tuple(row) == ("sample", None)
+
+
 class TestTheSchemaEnforcesWhatItClaims:
     def test_split_is_constrained(self, ledger):
         with pytest.raises(sqlite3.IntegrityError):
@@ -272,6 +284,6 @@ class TestTheSchemaEnforcesWhatItClaims:
             )
 
     def test_the_project_table_holds_exactly_one_row(self, ledger):
-        ledger.execute("INSERT INTO project VALUES (1,'demo','2026-01-01')")
+        ledger.execute("INSERT INTO project (id, name, created_at) VALUES (1,'demo','2026-01-01')")
         with pytest.raises(sqlite3.IntegrityError):
-            ledger.execute("INSERT INTO project VALUES (2,'other','2026-01-01')")
+            ledger.execute("INSERT INTO project (id, name, created_at) VALUES (2,'other','2026-01-01')")

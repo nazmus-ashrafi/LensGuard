@@ -21,6 +21,10 @@ def ledger(tmp_path):
 
 
 def _write(tmp_path, header: str, *rows: str):
+    for name in ("a.png", "b.png", "images/a.png", "images/b.png", "ref/a.png"):
+        image = tmp_path / name
+        image.parent.mkdir(exist_ok=True)
+        image.write_bytes(b"image")
     csv_path = tmp_path / "corpus.csv"
     csv_path.write_text(header + "\n" + "\n".join(rows) + "\n")
     return csv_path

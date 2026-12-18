@@ -15,7 +15,7 @@ from typing import Annotated
 import typer
 
 from lensguard import project as config_file
-from lensguard.cli import bakeoff, importer, prepare, scoring
+from lensguard.cli import bakeoff, importer, inputs, prepare, scoring
 from lensguard.core import artifact, leaderboard
 from lensguard.core import split as splitter
 from lensguard.ledger import db, store
@@ -109,9 +109,7 @@ def _prepare_demo() -> Path:
     with db.open_ledger(project / db.DB_FILENAME) as conn:
         if store.counts(conn)["samples"] == 0:
             typer.echo("  Building the demo ledger and deriving (one time)…")
-            importer.load(
-                conn, demo.CORPUS, project=demo.PROJECT_NAME, source=demo.SCORE_SOURCE
-            )
+            importer.load_demo(conn)
         if store.latest_run(conn) is None:
             bakeoff.run(conn, project)
     return project
@@ -197,11 +195,6 @@ def prepare_project(
         except (prepare.PrepareError, splitter.SplitError) as exc:
             typer.secho(f"✗ {exc}", fg=typer.colors.RED)
             raise typer.Exit(1) from None
-        # Recorded after the corpus is accepted, so a run that failed validation does not
-        # leave the ledger claiming candidates were prepared for a project that has none.
-        _record_prepared(conn, names)
-        conn.commit()
-
     _print_prepare(summary, ledger_path)
 
 
@@ -291,15 +284,6 @@ def _fetch_weights(names: list[str]) -> bool:
         typer.secho(f"    {'':<8} done ({time.monotonic() - start:.1f}s)",
                     fg=typer.colors.GREEN)
     return True
-
-
-def _record_prepared(conn, names: list[str]) -> None:  # noqa: ANN001 - sqlite3.Connection
-    from lensguard.candidates import registry  # noqa: PLC0415 — stdlib-only
-
-    for name in names:
-        candidate = registry.get(name)
-        if candidate is not None:
-            store.record_prepared(conn, name, candidate.model_snapshot or "")
 
 
 def _print_prepare(summary: dict, ledger_path: Path) -> None:
@@ -402,37 +386,6 @@ def import_corpus(
     typer.echo(f"\n  Next: {nxt}\n")
 
 
-def _prepare_late_additions(conn, names: list[str]) -> bool:  # noqa: ANN001 - sqlite3.Connection
-    """Fetch weights for anything added to the config since `prepare`.
-
-    🔴 The protected window has a back door without this. `prepare` fetches what the config
-    named *at the time*; edit `lensguard.yaml` afterwards to add `siglip`, and the first
-    `bake-off` would download 800 MB part-way through a run — exactly the surprise the gate
-    exists to prevent, arriving after the labelling rather than before it.
-
-    This step is allowed ("two candidates added since prepare — preparing them first")
-    because the user chose it seconds ago and it announces itself before any compute
-    starts. What it may never do is happen silently, mid-run.
-    """
-    from lensguard.candidates import registry  # noqa: PLC0415 — stdlib-only
-
-    prepared = store.prepared_snapshots(conn)
-    late = []
-    for name in names:
-        candidate = registry.get(name)
-        expected = candidate.model_snapshot if candidate else None
-        if prepared.get(name) != (expected or ""):
-            late.append(name)
-    if not late:
-        return True
-
-    if not _report_availability(late):
-        return False
-    _record_prepared(conn, late)
-    conn.commit()
-    return True
-
-
 def _score_corpus(conn, project_root: Path) -> bool:  # noqa: ANN001 - sqlite3.Connection
     """Run every candidate the config declares. Returns False if it could not finish.
 
@@ -456,8 +409,6 @@ def _score_corpus(conn, project_root: Path) -> bool:  # noqa: ANN001 - sqlite3.C
         scoring.check_sources(conn, names)
     except scoring.ScoringError as exc:
         typer.secho(f"✗ {exc}", fg=typer.colors.RED)
-        return False
-    if not _prepare_late_additions(conn, names):
         return False
 
     def started(candidate, pending: int) -> None:
@@ -564,6 +515,7 @@ def bake_off(
             if not locked:
                 artifact.require_new_file(out)
                 _confirm_evaluation(conn, yes)
+                inputs.check(conn, directory)
                 if not _score_corpus(conn, directory):
                     raise typer.Exit(1)
             report, status = bakeoff.run(conn, directory)

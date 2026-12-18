@@ -14,7 +14,7 @@ from importlib.metadata import version
 import pytest
 from typer.testing import CliRunner
 
-from lensguard.cli import bakeoff, main
+from lensguard.cli import bakeoff, inputs, main
 from lensguard.cli.main import app
 from lensguard.ledger import db, store
 
@@ -24,6 +24,9 @@ def project(tmp_path):
     """A tiny but genuinely separable corpus, labelled and split."""
     with db.open_ledger(tmp_path / "lensguard.db") as conn:
         store.set_project(conn, "test")
+        store.record_inputs(conn, inputs.capture(
+            tmp_path, [], ["good", "noise"], workflow="imported", config=None,
+        ))
         for i in range(12):
             split = "calibration" if i < 8 else "heldout"
             accept = i % 2 == 0
@@ -132,6 +135,7 @@ class TestConfirmation:
         from tests.test_prepare import config, duck_corpus
 
         duck_corpus(tmp_path, prompts=4, per_prompt=1)
+        (tmp_path / "lensguard.yaml").write_text("images: images\nmetadata: metadata.csv\n")
         with db.open_ledger(tmp_path / db.DB_FILENAME) as conn:
             prepare.prepare(conn, config(), project_root=tmp_path)
             store.add_label(conn, "p00_0", "accept", provenance=store.STUDIO, scores_were_blind=True)
@@ -544,18 +548,6 @@ class TestDirectionComesFromTheRegistryAndTheConfig:
 
 
 class TestTheConfigCannotDriftPastPrepare:
-    """🔴 The back door in the protected window.
-
-    `prepare` fetches weights for what the config named *at the time*. Add `siglip` to
-    lensguard.yaml afterwards and the first `bake-off` would download 800 MB part-way
-    through a run — the exact surprise the gate exists to prevent, arriving after the
-    labelling instead of before it.
-
-    This step is allowed ("two candidates added since prepare — preparing them first")
-    because the user chose it seconds ago and it announces itself before any compute
-    starts. What it may never do is happen silently, mid-run.
-    """
-
     def test_prepare_records_what_it_fetched(self, tmp_path):
         with db.open_ledger(tmp_path / "lensguard.db") as conn:
             store.record_prepared(conn, "clip", "openai/clip-vit-base-patch32@revision")
@@ -575,30 +567,6 @@ class TestTheConfigCannotDriftPastPrepare:
             "without this diff, bake-off cannot tell a prepared candidate from one the "
             "user added afterwards, and the second downloads mid-run"
         )
-
-    def test_a_changed_model_revision_is_prepared_again(
-        self, tmp_path, monkeypatch
-    ):
-        from lensguard.candidates import registry
-        from lensguard.cli import main
-
-        current = registry.get("clip").model_snapshot
-        with db.open_ledger(tmp_path / "lensguard.db") as conn:
-            store.record_prepared(
-                conn, "clip", "openai/clip-vit-base-patch32@old-revision"
-            )
-            conn.commit()
-            requested = []
-
-            def prepare(names):  # noqa: ANN001
-                requested.extend(names)
-                return True
-
-            monkeypatch.setattr(main, "_report_availability", prepare)
-            assert main._prepare_late_additions(conn, ["clip"]) is True
-            assert store.prepared_snapshots(conn)["clip"] == current
-
-        assert requested == ["clip"]
 
     def test_re_preparing_updates_rather_than_duplicates(self, tmp_path):
         with db.open_ledger(tmp_path / "lensguard.db") as conn:

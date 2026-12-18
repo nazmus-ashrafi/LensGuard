@@ -19,6 +19,8 @@ runner = CliRunner()
 
 
 def test_file_source_reaches_the_ledger_and_conflicts_allow_retry(tmp_path):
+    for name in ("a.png", "b.png"):
+        (tmp_path / name).write_bytes(b"image")
     path = tmp_path / "scores.csv"
     path.write_text(
         "sample_id,split,image,verdict,dino_score,dino_score_source,dino_score_snapshot\n"
@@ -67,6 +69,8 @@ def test_rejected_import_removes_the_ledger_it_created(tmp_path):
 
 def test_a_good_import_keeps_its_ledger(tmp_path):
     """The cleanup must fire only on failure — a successful import keeps its ledger."""
+    for name in ("a.png", "b.png"):
+        (tmp_path / name).write_bytes(b"image")
     good_csv = tmp_path / "corpus.csv"
     good_csv.write_text(
         "sample_id,split,image,verdict,clip_score\n"

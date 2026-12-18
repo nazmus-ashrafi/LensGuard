@@ -45,7 +45,7 @@ def test_the_third_party_licence_ships_beside_the_corpus():
 def test_packaged_demo_reproduces_the_finding(tmp_path):
     ledger = tmp_path / "lensguard.db"
     with db.open_ledger(ledger) as conn:
-        summary = importer.load(conn, CORPUS, project="demo")
+        summary = importer.load_demo(conn)
         report, status = bakeoff.run(conn, tmp_path)
 
     assert summary["samples"] == 150

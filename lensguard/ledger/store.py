@@ -41,6 +41,21 @@ def set_project(conn: sqlite3.Connection, name: str) -> None:
     )
 
 
+def record_inputs(conn: sqlite3.Connection, manifest: dict) -> None:
+    """Only the first preparation or import may establish the file identities."""
+    result = conn.execute(
+        "UPDATE project SET input_manifest = ? WHERE id = 1 AND input_manifest IS NULL",
+        (json.dumps(manifest, sort_keys=True),),
+    )
+    if result.rowcount != 1:
+        raise ValueError("Project inputs are already frozen or the project is missing.")
+
+
+def input_manifest(conn: sqlite3.Connection) -> dict | None:
+    row = conn.execute("SELECT input_manifest FROM project WHERE id = 1").fetchone()
+    return json.loads(row[0]) if row and row[0] else None
+
+
 def add_sample(
     conn: sqlite3.Connection,
     sample_id: str,
@@ -116,11 +131,7 @@ def record_prepared(
 
 
 def prepared_snapshots(conn: sqlite3.Connection) -> dict[str, str]:
-    """Exact candidate snapshots `prepare` has already fetched.
-
-    What `bake-off` diffs against the current registry, so both a newly added candidate and
-    a changed revision are fetched before compute starts rather than part-way through it.
-    """
+    """Candidate revisions fetched before freezing the project."""
     return {
         r["candidate"]: r["model_snapshot"]
         for r in conn.execute("SELECT candidate, model_snapshot FROM prepared")

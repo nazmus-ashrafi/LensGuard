@@ -22,6 +22,8 @@ import csv
 from dataclasses import dataclass
 from pathlib import Path
 
+from lensguard.candidates import registry
+from lensguard.cli import inputs
 from lensguard.core import split as splitter
 from lensguard.ledger import store
 from lensguard.project import Project
@@ -275,6 +277,15 @@ def prepare(
         group_by=grouped_by,
     )
 
+    files = [name for row in rows for name in (row.image, row.reference) if name]
+    if config.metadata:
+        files.append(str(config.metadata))
+    names = [c.name for c in config.candidate_list]
+    try:
+        manifest = inputs.capture(project_root, files, names, workflow="prepared", config=config)
+    except inputs.InputError as exc:
+        raise PrepareError(str(exc)) from exc
+
     for sample_id, assigned in sorted(assignment.split_of.items()):
         row = by_id[sample_id]
         store.add_sample(
@@ -285,6 +296,11 @@ def prepare(
             group_key=assignment.group_of.get(sample_id),
         )
     store.set_project(conn, config.project)
+    store.record_inputs(conn, manifest)
+    for name in names:
+        candidate = registry.get(name)
+        if candidate is not None:
+            store.record_prepared(conn, name, candidate.model_snapshot or "")
     store.record_split_freeze(
         conn,
         group_by=grouped_by,

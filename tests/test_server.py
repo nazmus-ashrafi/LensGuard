@@ -81,8 +81,8 @@ class TestReport:
     def test_old_demo_attribution_requires_matching_scores_and_preserves_the_run(self, tmp_path):
         (tmp_path / demo.MARKER).touch()
         with db.open_ledger(tmp_path / db.DB_FILENAME) as conn:
-            importer.load(conn, demo.CORPUS, project=demo.PROJECT_NAME)
-            conn.execute("UPDATE scores SET origin='unknown'")
+            importer.load_demo(conn)
+            conn.execute("UPDATE scores SET origin='unknown', source=NULL")
             report, _ = bakeoff.run(conn, tmp_path)
             del report["score_provenance"]
             original = json.dumps(report)

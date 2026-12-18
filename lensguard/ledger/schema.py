@@ -201,6 +201,7 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
     ),
     (8, ["ALTER TABLE labels DROP COLUMN note"]),
     (9, ["ALTER TABLE labels DROP COLUMN failure_tag"]),
+    (10, ["ALTER TABLE project ADD COLUMN input_manifest TEXT"]),
 ]
 
 LATEST_VERSION = MIGRATIONS[-1][0]

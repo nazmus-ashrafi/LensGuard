@@ -18,6 +18,9 @@ import csv
 import sqlite3
 from pathlib import Path
 
+from lensguard import demo
+from lensguard import project as config_file
+from lensguard.cli import inputs
 from lensguard.ledger import store
 
 REQUIRED = ("sample_id", "split", "image", "verdict")
@@ -78,6 +81,15 @@ def load(
     conn: sqlite3.Connection, csv_path: Path, *, project: str, source: str | None = None
 ) -> dict:
     """Import the CSV. Returns a summary counted from what was written."""
+    return _load(conn, csv_path, project, source, packaged=False)
+
+
+def load_demo(conn: sqlite3.Connection) -> dict:
+    # The packaged scores are independent of the optional preview image archive.
+    return _load(conn, demo.CORPUS, demo.PROJECT_NAME, demo.SCORE_SOURCE, packaged=True)
+
+
+def _load(conn, csv_path: Path, project: str, source: str | None, *, packaged: bool) -> dict:
     if not csv_path.exists():
         raise CorpusError(f"no such file: {csv_path}")
 
@@ -119,7 +131,21 @@ def load(
     declaration_columns = {
         f"{column}_{field}" for column in candidates.values() for field in ("source", "snapshot")
     }
+    if not packaged:
+        files = [csv_path.name]
+        for row in rows:
+            files.extend((row[k] or "").strip() for k in ("image", "reference") if row.get(k))
+        found = config_file.find(csv_path.parent)
+        try:
+            manifest = inputs.capture(
+                csv_path.parent, files, list(candidates), workflow="imported",
+                config=config_file.load(found) if found else None,
+            )
+        except (inputs.InputError, config_file.ConfigError) as exc:
+            raise CorpusError(str(exc)) from exc
     store.set_project(conn, project)
+    if not packaged:
+        store.record_inputs(conn, manifest)
     scores_written = {name: 0 for name in candidates}
     labelled = 0
 

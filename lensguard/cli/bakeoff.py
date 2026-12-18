@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Literal
 
 from lensguard.candidates import registry
+from lensguard.cli import inputs
 from lensguard.core import artifact, leaderboard
 from lensguard.ledger import store
 
@@ -33,6 +34,7 @@ def inputs_hash(
     *,
     model_snapshots: dict[str, str | None] | None = None,
     score_provenance: dict[str, dict[str, str | None]] | None = None,
+    manifest: dict | None = None,
 ) -> str:
     """A digest of everything that could change the answer.
 
@@ -53,6 +55,9 @@ def inputs_hash(
             for r in sorted(calibration + heldout, key=lambda r: r["sample_id"])
         ],
     }
+    if manifest is not None:
+        material["manifest"] = manifest
+        material["heldout"] = sorted(r["sample_id"] for r in heldout)
     # Ledgers that predate source tracking must retain their original cache key.
     if score_provenance and any(p["origin"] != "unknown" for p in score_provenance.values()):
         material["score_provenance"] = score_provenance
@@ -277,6 +282,9 @@ ExportStatus = Literal["frozen", "restored", "unchanged"]
 def run(conn: sqlite3.Connection, project_root: Path) -> tuple[dict, ExportStatus]:
     """Run once, then verify or recover the export on subsequent calls."""
     out = project_root / artifact.DEFAULT_FILENAME
+    manifest = store.input_manifest(conn)
+    if manifest is not None:
+        inputs.check(conn, project_root)
     try:
         provenance = store.score_provenance(conn)
         snapshots = store.score_snapshots(conn)
@@ -311,6 +319,7 @@ def run(conn: sqlite3.Connection, project_root: Path) -> tuple[dict, ExportStatu
         names,
         model_snapshots=snapshots,
         score_provenance=provenance,
+        manifest=manifest,
     )
 
     cached = store.find_run(conn, digest)

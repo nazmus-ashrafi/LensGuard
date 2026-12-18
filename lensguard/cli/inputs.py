@@ -1,0 +1,93 @@
+"""Identify experiment files by content and keep their names relative to the project."""
+
+from __future__ import annotations
+
+import hashlib
+import sqlite3
+from collections.abc import Iterable
+from pathlib import Path
+
+from lensguard import project
+from lensguard.candidates import registry
+from lensguard.ledger import store
+
+
+class InputError(RuntimeError):
+    """The experiment cannot be identified or has changed since it was frozen."""
+
+
+def digest(root: Path, name: str) -> str:
+    path = (root / name).resolve()
+    if Path(name).is_absolute() or not path.is_relative_to(root):
+        raise InputError(f"{name} must be a relative path inside the project folder.")
+    try:
+        with path.open("rb") as source:
+            return hashlib.file_digest(source, "sha256").hexdigest()
+    except OSError as exc:
+        raise InputError(f"Cannot read {name}: {exc.strerror}") from exc
+
+
+def configuration(config: project.Project | None, workflow: str) -> dict:
+    if config is None:
+        return {}
+    # Explanations and the display name do not affect the experiment.
+    result = {"candidates": [
+        c.model_dump(include={"name", "higher_is_better"}, exclude_unset=True)
+        for c in config.candidate_list
+    ]}
+    if workflow == "prepared":
+        result.update(config.model_dump(mode="json", include={"images", "metadata", "sample"}))
+        result["split"] = config.split_config.model_dump()
+    return result
+
+
+def capture(root: Path, files: Iterable[str], candidates: list[str], *,
+            workflow: str, config: project.Project | None) -> dict:
+    root = root.resolve()
+    return {
+        "workflow": workflow,
+        "files": {name: digest(root, name) for name in sorted(set(files))},
+        "candidates": candidates,
+        "config": configuration(config, workflow),
+    }
+
+
+def check(conn: sqlite3.Connection, root: Path) -> None:
+    manifest = store.input_manifest(conn)
+    message = "A changed experiment needs a new project folder and fresh held-out images."
+    if manifest is None:
+        if store.holdout_queries(conn):
+            return
+        raise InputError(f"The ledger predates file verification. {message}")
+
+    root = root.resolve()
+    problems = []
+    for name, expected in manifest["files"].items():
+        try:
+            if digest(root, name) != expected:
+                problems.append(f"{name} changed")
+        except InputError as exc:
+            problems.append(str(exc))
+    found = project.find(root)
+    try:
+        config = project.load(found) if found else None
+    except project.ConfigError as exc:
+        raise InputError(f"{exc}\n{message}") from exc
+    current = configuration(config, manifest["workflow"])
+    if current != manifest["config"]:
+        before = manifest["config"].get("candidates", [])
+        after = current.get("candidates", [])
+        if before != after:
+            old = [c["name"] for c in before]
+            new = [c["name"] for c in after]
+            problems.append(f"lensguard.yaml candidates or directions changed ({old} to {new})")
+        else:
+            problems.append("lensguard.yaml preparation settings changed")
+    if manifest["workflow"] == "prepared" and not store.holdout_queries(conn):
+        prepared = store.prepared_snapshots(conn)
+        for name in manifest["candidates"]:
+            candidate = registry.get(name)
+            if candidate is None or prepared.get(name) != (candidate.model_snapshot or ""):
+                problems.append(f"{name} model snapshot changed")
+    if problems:
+        raise InputError("\n".join([*problems, message]))
