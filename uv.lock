@@ -308,6 +308,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
+    { name = "pillow" },
     { name = "pydantic-settings" },
     { name = "pyyaml" },
     { name = "typer" },
@@ -318,7 +319,6 @@ dependencies = [
 metrics = [
     { name = "lpips" },
     { name = "numpy" },
-    { name = "pillow" },
     { name = "protobuf" },
     { name = "sentencepiece" },
     { name = "torch" },
@@ -337,7 +337,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115.0" },
     { name = "lpips", marker = "extra == 'metrics'", specifier = ">=0.1.4" },
     { name = "numpy", marker = "extra == 'metrics'", specifier = ">=2.0.0" },
-    { name = "pillow", marker = "extra == 'metrics'", specifier = ">=11.0.0" },
+    { name = "pillow", specifier = ">=11.0.0" },
     { name = "protobuf", marker = "extra == 'metrics'", specifier = ">=5.0.0" },
     { name = "pydantic-settings", specifier = ">=2.6.0" },
     { name = "pyyaml", specifier = ">=6.0.2" },

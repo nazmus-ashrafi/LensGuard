@@ -163,7 +163,7 @@ def init(
 def prepare_project(
     directory: Annotated[Path, typer.Argument(help="Project directory.")] = Path("."),
 ) -> None:
-    """Link the corpus, report what will be excluded, and freeze the split.
+    """Check all image pairs and freeze the split.
 
     The split cannot be changed afterwards, so a disappointing result
     cannot be improved by splitting again. Everything that can be checked
@@ -289,16 +289,6 @@ def _fetch_weights(names: list[str]) -> bool:
 def _print_prepare(summary: dict, ledger_path: Path) -> None:
     counts = summary["counts"]
     typer.echo(f"\n  Scanned {summary['found']} images  ·  {summary['matched']} matched metadata")
-
-    if summary["orphans"]:
-        n = len(summary["orphans"])
-        typer.secho(
-            f"\n  ⚠ {n} image(s) have no metadata row.\n"
-            "     Excluded from: any candidate that needs a prompt (clip, judges).\n"
-            "     Still usable by: reference-only candidates (dino).\n"
-            f"     Full list → {summary['orphan_file']}",
-            fg=typer.colors.YELLOW,
-        )
 
     typer.echo(
         f"\n  🔒 Split frozen: {counts['calibration']} calibration / "

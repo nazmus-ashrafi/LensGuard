@@ -40,7 +40,6 @@ EXTRA_ONLY = {
     "torch": "metrics",
     "transformers": "metrics",
     "numpy": "metrics",
-    "PIL": "metrics",
     "lpips": "metrics",
 }
 

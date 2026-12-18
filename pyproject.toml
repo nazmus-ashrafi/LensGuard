@@ -40,6 +40,7 @@ dependencies = [
     "fastapi>=0.115.0",           # the local server: Studio + JSON API, one process
     "uvicorn>=0.32.0",            # the ASGI server fastapi is designed against
     "typer>=0.15.0",              # the CLI; transformers and deepeval both hard-dep it
+    "pillow>=11.0.0",             # decode every image before collecting verdicts
     "pyyaml>=6.0.2",              # lensguard.yaml, which the human authors by hand
     "pydantic-settings>=2.6.0",   # the single settings source of truth
 ]
@@ -62,7 +63,6 @@ metrics = [
     # only exists in v5. Without it transformers reaches for torchvision.
     "transformers>=5.0.0",
     "numpy>=2.0.0",
-    "pillow>=11.0.0",
     "lpips>=0.1.4",               # perceptual distance (AlexNet backbone)
     # SigLIP's tokenizer is SentencePiece-backed and transformers does not pull it in.
     # Found the way it should be found: `prepare` failed the weight fetch before a single

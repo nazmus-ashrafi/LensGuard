@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from lensguard.cli import prepare
 from lensguard.ledger import db, store
@@ -37,8 +38,8 @@ def build(tmp_path, images: dict[str, str | None], *, references: bool = True):
     (tmp_path / "images").mkdir(exist_ok=True)
     (tmp_path / "refs").mkdir(exist_ok=True)
     for name in images:
-        (tmp_path / "images" / name).write_bytes(b"\x89PNG\r\n\x1a\n")
-        (tmp_path / "refs" / name).write_bytes(b"\x89PNG\r\n\x1a\n")
+        Image.new("RGB", (4, 4)).save(tmp_path / "images" / name)
+        Image.new("RGB", (4, 4)).save(tmp_path / "refs" / name)
     columns = ["filename", "prompt"] + (["reference"] if references else [])
     with (tmp_path / "metadata.csv").open("w", newline="", encoding="utf-8") as fh:
         writer = csv.writer(fh)
@@ -52,7 +53,7 @@ def build(tmp_path, images: dict[str, str | None], *, references: bool = True):
 def test_metadata_links_a_quoted_prompt_and_reference_to_the_image(tmp_path):
     prompt = "A blue mug, beside a window"
     build(tmp_path, {"mug.png": prompt})
-    rows = prepare.read_metadata(tmp_path / "metadata.csv")
+    rows = prepare.read_metadata(tmp_path / "metadata.csv", [])
 
     assert list(rows) == ["mug.png"]
     row = rows["mug.png"]
@@ -146,11 +147,11 @@ class TestGroupingIsOnByDefault:
     def test_a_declared_group_by_column_wins(self, tmp_path, conn):
         (tmp_path / "images").mkdir()
         for i in range(8):
-            (tmp_path / "images" / f"s{i}.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+            Image.new("RGB", (4, 4)).save(tmp_path / "images" / f"s{i}.png")
         (tmp_path / "refs").mkdir(exist_ok=True)
         rows = ["filename,prompt,reference,subject"]
         for i in range(8):
-            (tmp_path / "refs" / f"s{i}.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+            Image.new("RGB", (4, 4)).save(tmp_path / "refs" / f"s{i}.png")
             rows.append(f"s{i}.png,prompt {i},refs/s{i}.png,duck{i % 2}")
         (tmp_path / "metadata.csv").write_text("\n".join(rows) + "\n")
 
@@ -203,12 +204,6 @@ class TestOrphans:
         with pytest.raises(prepare.PrepareError, match="no usable reference"):
             prepare.prepare(conn, config(), project_root=tmp_path)
 
-    def test_no_orphan_file_is_written_when_there_are_none(self, tmp_path, conn):
-        duck_corpus(tmp_path, prompts=4)
-        summary = prepare.prepare(conn, config(), project_root=tmp_path)
-        assert summary["orphan_file"] is None
-        assert not (tmp_path / prepare.ORPHANS_FILENAME).exists()
-
 
 class TestTheImg2ImgLock:
     """🔴 v1 evaluates image-to-image generation: every sample is a pair.
@@ -249,7 +244,7 @@ class TestTheImg2ImgLock:
         build(tmp_path, {f"s{i}.png": f"prompt {i}" for i in range(3)}, references=False)
         with pytest.raises(prepare.PrepareError):
             prepare.prepare(conn, config(), project_root=tmp_path)
-        listing = (tmp_path / prepare.REFERENCE_PROBLEMS_FILENAME).read_text()
+        listing = (tmp_path / prepare.PROBLEMS_FILENAME).read_text()
         assert listing.count("no reference image") == 3
 
     def test_a_valid_img2img_corpus_stores_the_reference(self, tmp_path, conn):
@@ -281,6 +276,38 @@ class TestSampling:
 
 
 class TestInputsAreValidatedBeforeAnythingIsFrozen:
+    def test_all_image_problems_are_reported_together(self, tmp_path, conn):
+        duck_corpus(tmp_path, prompts=6, per_prompt=1)
+        (tmp_path / "images/p00_0.png").unlink()
+        (tmp_path / "images/p01_0.png").write_bytes(b"broken")
+        (tmp_path / "refs/p02_0.png").write_bytes(b"broken")
+        (tmp_path / "refs/p03_0.png").unlink()
+        with (tmp_path / "metadata.csv").open("a") as fh:
+            fh.write("renders/p04_0.png,another prompt,refs/p04_0.png\n")
+        with pytest.raises(prepare.PrepareError) as exc:
+            prepare.prepare(conn, config(), project_root=tmp_path)
+        for name in ("p00_0.png", "images/p01_0.png", "refs/p02_0.png", "refs/p03_0.png", "p04_0.png"):
+            assert name in str(exc.value)
+        assert "repeated" in str(exc.value)
+        assert store.input_manifest(conn) is None
+        assert not store.counts(conn)["samples"]
+
+    @pytest.mark.parametrize("problem", ["repeated", "missing", "corrupt"])
+    def test_a_single_bad_image_blocks_the_freeze(self, tmp_path, conn, problem):
+        duck_corpus(tmp_path, prompts=4, per_prompt=1)
+        image = tmp_path / "images/p00_0.png"
+        if problem == "repeated":
+            with (tmp_path / "metadata.csv").open("a") as fh:
+                fh.write("p00_0.png,other,refs/p00_0.png\n")
+        elif problem == "missing":
+            image.unlink()
+        else:
+            image.write_bytes(image.read_bytes()[:40])
+        with pytest.raises(prepare.PrepareError, match="p00_0.png"):
+            prepare.prepare(conn, config(), project_root=tmp_path)
+        assert store.split_freeze(conn) is None
+
+
     def test_a_missing_image_folder_is_reported(self, tmp_path, conn):
         (tmp_path / "metadata.csv").write_text("filename,prompt\n")
         with pytest.raises(prepare.PrepareError, match="no image folder"):

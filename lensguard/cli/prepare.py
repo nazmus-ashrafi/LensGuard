@@ -1,20 +1,4 @@
-"""Turn a folder of images into a project with a frozen split.
-
-**This is the gate.** Every install, download, credential check and cost prompt belongs here, before the user labels a single image, because labelling ~150 images is ~25 minutes of unpaid effort and being interrupted afterwards is the worst moment in the
-product. The ordering is load-bearing — validate, then download, then consent, and
-only then freeze — because **the freeze is irreversible**, so a check that fails after it
-leaves a project whose split cannot legitimately be redone.
-
-🔴 **What the gate covers today.** Every candidate's packages are checked, and every
-candidate's model weights are downloaded (`_fetch_weights` in `cli/main.py`), before the
-split is frozen. Having the package and having the weights are different things, and
-checking only the first is the trap. There is no credential check or cost prompt yet,
-because no paid judge can run yet: `prepare` refuses a judge provider that has no scorer,
-rather than freezing a split that `bake-off` would fail on after the labelling.
-
-What it does do is the part that cannot be deferred: link the corpus, report what will be
-excluded and why, and freeze a split that does not leak.
-"""
+"""Validate all generated and reference images before freezing a project split."""
 
 from __future__ import annotations
 
@@ -29,8 +13,7 @@ from lensguard.ledger import store
 from lensguard.project import Project
 
 IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp"})
-ORPHANS_FILENAME = "orphans.txt"
-REFERENCE_PROBLEMS_FILENAME = "missing-references.txt"
+PROBLEMS_FILENAME = "image-problems.txt"
 
 
 class PrepareError(Exception):
@@ -58,19 +41,13 @@ def scan_images(images_dir: Path) -> list[Path]:
     """
     if not images_dir.is_dir():
         raise PrepareError(f"no image folder at {images_dir}.")
-    found = sorted(
+    return sorted(
         p for p in images_dir.rglob("*")
         if p.is_file() and p.suffix.lower() in IMAGE_SUFFIXES
     )
-    if not found:
-        raise PrepareError(
-            f"{images_dir} contains no images "
-            f"({', '.join(sorted(IMAGE_SUFFIXES))})."
-        )
-    return found
 
 
-def read_metadata(path: Path) -> dict[str, dict[str, str]]:
+def read_metadata(path: Path, problems: list[str]) -> dict[str, dict[str, str]]:
     """The metadata CSV, keyed by filename.
 
     Matching is on the filename, which is what a user expects and can see for
@@ -101,10 +78,13 @@ def read_metadata(path: Path) -> dict[str, dict[str, str]]:
                     "containing a comma must be quoted."
                 )
             name = (row.get(key) or "").strip()
-            if name:
-                # Keyed on the bare filename so a metadata file may write `renders/a.png`
-                # or `a.png` and mean the same image.
-                rows[Path(name).name] = {k: (v or "").strip() for k, v in row.items()}
+            key_name = Path(name).name
+            if not key_name:
+                problems.append(f"Row {line} is missing a filename.")
+            elif key_name in rows:
+                problems.append(f"Row {line} has repeated filename {key_name}.")
+            else:
+                rows[key_name] = {k: (v or "").strip() for k, v in row.items()}
     return rows
 
 
@@ -112,29 +92,13 @@ def link(
     images: list[Path],
     metadata: dict[str, dict[str, str]],
     *,
-    images_dir: Path,
     project_root: Path,
     group_by: str | None,
-) -> tuple[list[Row], list[str]]:
-    """Join images to metadata. Returns the rows and the orphans.
-
-    An orphan is an image with no metadata row. It is **kept**, not dropped: an image
-    without a *prompt* is still judgeable by the image-to-image candidates, and deciding for
-    the user that it is worthless would be a silent narrowing of their corpus. What matters
-    is that the consequence is stated per candidate.
-
-    An image with no *reference* is a different matter — see `check_references`. Under the
-    img2img lock nothing can score it at all, so keeping it would mean asking a human to
-    spend a verdict on a sample no candidate will ever be compared against.
-    """
-    rows: list[Row] = []
-    orphans: list[str] = []
+) -> list[Row]:
+    """Join validated file names to metadata, retaining extra columns."""
+    rows = []
     for image in images:
-        name = image.name
-        meta = metadata.get(name)
-        if meta is None:
-            orphans.append(str(image.relative_to(images_dir)))
-        entry = meta or {}
+        entry = metadata[image.name]
         group = (entry.get(group_by) or None) if group_by else None
         rows.append(
             Row(
@@ -149,34 +113,56 @@ def link(
                 },
             )
         )
-    return rows, orphans
+    return rows
 
 
-def check_references(rows: list[Row], *, project_root: Path) -> list[str]:
-    """Every sample must carry a reference image, and it must be on disk.
+def _validate_images(root: Path, images: list[Path], metadata: dict, problems: list[str]) -> None:
+    from PIL import Image
 
-    🔴 **v1 is img2img only.** A sample is a *pair* — the source
-    image and the generation made from it — and without the source no candidate can score
-    it: `dino` and `lpips` compare against it directly, and a corpus where they cannot run
-    leaves only the text metrics, which is not the product.
+    paths = {str(image.relative_to(root)) for image in images}
+    names = {image.name for image in images}
+    if not images:
+        problems.append("The image folder contains no images.")
+    seen = set()
+    for image in images:
+        if image.stem in seen:
+            problems.append(f"Two images share the filename stem {image.stem!r}.")
+        seen.add(image.stem)
+        if image.name not in metadata:
+            problems.append(f"{image.name} has no usable reference or metadata row.")
+    for name, row in metadata.items():
+        if name not in names:
+            problems.append(f"Generated image {name} is missing.")
+        if row.get("reference"):
+            paths.add(row["reference"])
+        else:
+            problems.append(f"{name}: no reference image")
 
-    Checked here, before the freeze, for the same reason weights are fetched here: a
-    reference that turns out to be missing at `bake-off` is a failure *after* the labelling,
-    and the labelling is the part that cannot be redone.
-
-    Returns the offending sample ids. The caller decides how loudly to fail.
-    """
-    problems = []
-    for row in rows:
-        if not row.reference:
-            problems.append(f"{row.sample_id}: no reference image")
-            continue
-        path = (project_root / row.reference).resolve()
-        if not path.is_relative_to(project_root.resolve()):
-            problems.append(f"{row.sample_id}: reference {row.reference} is outside the project")
-        elif not path.exists():
-            problems.append(f"{row.sample_id}: reference {row.reference} is not on disk")
-    return problems
+    for name in sorted(paths):
+        path = root / name
+        try:
+            if Path(name).is_absolute() or not path.resolve().is_relative_to(root):
+                problems.append(f"{name} is outside the project or uses an absolute path.")
+            elif not path.exists():
+                problems.append(f"{name} is not on disk.")
+            else:
+                # Opening alone reads headers. Load pixels to catch truncated files.
+                with Image.open(path) as image:
+                    image.load()
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+            problems.append(f"{name} is unreadable: {exc}")
+    if problems:
+        listing = root / PROBLEMS_FILENAME
+        detail = "\n".join(problems)
+        try:
+            with listing.open("x", encoding="utf-8") as report:
+                report.write(detail + "\n")
+        except OSError as exc:
+            raise PrepareError(f"{detail}\nCould not write {listing}: {exc}") from exc
+        raise PrepareError(
+            f"Cannot prepare this image-to-image project. Nothing has been frozen.\n{detail}\n"
+            f"Full list saved to {listing}"
+        )
 
 
 def _default_group_key(row: Row) -> str | None:
@@ -218,47 +204,23 @@ def prepare(
         )
 
     images_dir = (project_root / config.images).resolve()
+    if not images_dir.is_relative_to(project_root):
+        raise PrepareError(f"{images_dir} is outside the project.")
     images = scan_images(images_dir)
-
-    metadata: dict[str, dict[str, str]] = {}
+    problems = []
+    metadata = {}
     if config.metadata is not None:
-        metadata = read_metadata((project_root / config.metadata).resolve())
+        if not (project_root / config.metadata).resolve().is_relative_to(project_root):
+            raise PrepareError(f"{config.metadata} is outside the project.")
+        try:
+            metadata = read_metadata(project_root / config.metadata, problems)
+        except (OSError, UnicodeError, csv.Error) as exc:
+            raise PrepareError(f"Cannot read {config.metadata}: {exc}") from exc
 
+    _validate_images(project_root, images, metadata, problems)
     group_by = config.split_config.group_by
-    rows, orphans = link(
-        images, metadata,
-        images_dir=images_dir, project_root=project_root, group_by=group_by,
-    )
-
+    rows = link(images, metadata, project_root=project_root, group_by=group_by)
     by_id = {row.sample_id: row for row in rows}
-    if len(by_id) != len(rows):
-        seen: set[str] = set()
-        clash = next(r.sample_id for r in rows if r.sample_id in seen or seen.add(r.sample_id))
-        raise PrepareError(
-            f"two images share the filename {clash!r} in different subfolders, so they "
-            "cannot both be identified by it. Rename one."
-        )
-
-    # 🔴 The img2img lock, enforced before anything is frozen.
-    missing_refs = check_references(rows, project_root=project_root)
-    if missing_refs:
-        listing = project_root / REFERENCE_PROBLEMS_FILENAME
-        listing.write_text("\n".join(missing_refs) + "\n", encoding="utf-8")
-        # The first few inline: "12 samples have no usable reference" does not say whether
-        # the column is absent, a file is missing, or a path escapes the project — three
-        # different fixes. The file has them all; the message shows enough to act on.
-        examples = "\n".join(f"      {p}" for p in missing_refs[:3])
-        more = f"\n      … and {len(missing_refs) - 3} more" if len(missing_refs) > 3 else ""
-        raise PrepareError(
-            f"{len(missing_refs)} of {len(rows)} samples have no usable reference image.\n"
-            f"{examples}{more}\n"
-            "    LensGuard v1 evaluates image-to-image generation: every sample is a source\n"
-            "    image plus the generation made from it, and without the source neither\n"
-            "    `dino` nor `lpips` can score it.\n"
-            "    Add a `reference` column to your metadata, or remove those images.\n"
-            f"    Full list → {listing}\n"
-            "    Nothing has been frozen."
-        )
 
     keys = [
         (row.sample_id, row.group_key if group_by else _default_group_key(row))
@@ -311,16 +273,9 @@ def prepare(
     )
     conn.commit()
 
-    orphan_file = None
-    if orphans:
-        orphan_file = project_root / ORPHANS_FILENAME
-        orphan_file.write_text("\n".join(orphans) + "\n", encoding="utf-8")
-
     return {
         "found": len(images),
-        "matched": len(images) - len(orphans),
-        "orphans": orphans,
-        "orphan_file": orphan_file,
+        "matched": len(images),
         "sampled": len(assignment.split_of),
         "counts": assignment.counts(),
         "groups": assignment.groups,
