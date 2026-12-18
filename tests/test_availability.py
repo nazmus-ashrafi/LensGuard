@@ -58,12 +58,6 @@ class TestKnownCandidates:
         assert (unimplemented.known, unimplemented.implemented) == (True, False)
         assert (absent.known, absent.implemented) == (False, False)
 
-    def test_prepare_availability_gate_accepts_ollama(self, capsys):
-        from lensguard.cli.main import _report_availability  # noqa: PLC0415
-
-        assert _report_availability(["ollama:llava"]) is True
-        assert "Candidates available: ollama:llava" in capsys.readouterr().out
-
     def test_prepare_lists_only_supported_judges(self, capsys):
         from lensguard.cli.main import _report_availability
 

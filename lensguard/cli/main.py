@@ -244,6 +244,17 @@ def _report_availability(names: list[str]) -> bool:
                     fg=typer.colors.RED)
         return False
 
+    models = [name.removeprefix("ollama:") for name in names if name.startswith("ollama:")]
+    if models:
+        from lensguard.candidates import judges  # noqa: PLC0415
+
+        typer.echo("  Checking the local Ollama server and installed models")
+        try:
+            judges.check_ollama(models)
+        except judges.JudgeError as exc:
+            typer.secho(f"✗ {exc}", fg=typer.colors.RED)
+            return False
+
     typer.echo(f"\n  Candidates available: {', '.join(r.candidate for r in results)}")
     return _fetch_weights(names)
 

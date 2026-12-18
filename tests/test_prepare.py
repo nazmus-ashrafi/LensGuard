@@ -10,12 +10,17 @@ from __future__ import annotations
 
 import csv
 import json
+import urllib.error
+import urllib.request
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 from PIL import Image
+from typer.testing import CliRunner
 
-from lensguard.cli import prepare
+from lensguard.cli import main, prepare
+from lensguard.config import settings
 from lensguard.ledger import db, store
 from lensguard.project import parse
 
@@ -398,3 +403,35 @@ class TestItWorksFromInsideTheProject:
         sample = store.samples_to_score(conn, "clip")[0]
         assert sample["image"].startswith("images/"), "an absolute path would leak the machine"
         assert sample["reference"].startswith("refs/")
+
+
+@pytest.mark.parametrize(("reply", "error"), [
+    (urllib.error.URLError("connection refused"), "ollama serve"),
+    ({"models": [{"name": "qwen3.5:8b"}]}, "ollama pull qwen3.5:4b"),
+    ({"models": None}, "invalid"),
+    ({"models": [{"name": "qwen3.5:4b"}, {"name": "llava:latest"}]}, None),
+])
+def test_prepare_checks_local_judges_before_freezing(tmp_path, monkeypatch, reply, error):
+    duck_corpus(tmp_path, prompts=4, per_prompt=1)
+    (tmp_path / "lensguard.yaml").write_text(
+        "images: images\nmetadata: metadata.csv\ncandidates: [ollama:qwen3.5:4b, ollama:llava]\n"
+    )
+    monkeypatch.setattr(settings, "ollama_base_url", "http://localhost:11435/")
+    request = MagicMock()
+    if isinstance(reply, Exception):
+        request.side_effect = reply
+    else:
+        request.return_value.__enter__.return_value.read.return_value = json.dumps(reply).encode()
+    monkeypatch.setattr(urllib.request, "urlopen", request)
+    result = CliRunner().invoke(main.app, ["prepare", str(tmp_path)])
+    if error:
+        assert result.exit_code == 1, result.output
+        assert error in result.output
+        assert not (tmp_path / db.DB_FILENAME).exists()
+    else:
+        assert result.exit_code == 0, result.output
+        assert "Candidates available: ollama:qwen3.5:4b, ollama:llava" in result.output
+        assert (tmp_path / db.DB_FILENAME).exists()
+    request.assert_called_once_with(
+        "http://localhost:11435/api/tags", timeout=settings.ollama_timeout_seconds
+    )

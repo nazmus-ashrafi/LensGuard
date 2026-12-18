@@ -16,6 +16,7 @@ import base64
 import io
 import json
 import re
+import shlex
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -94,6 +95,37 @@ def _http_error_detail(error: urllib.error.HTTPError) -> str:
     if isinstance(payload, dict) and isinstance(payload.get("error"), str):
         return payload["error"]
     return str(error.reason)
+
+
+def check_ollama(models: list[str]) -> None:
+    """Check every requested model in one local inventory request before labelling."""
+    url = f"{settings.ollama_base_url.rstrip('/')}/api/tags"
+    try:
+        with urllib.request.urlopen(url, timeout=settings.ollama_timeout_seconds) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as exc:
+        raise JudgeError(f"Ollama returned HTTP {exc.code} at {url}: {_http_error_detail(exc)}") from exc
+    except (OSError, ValueError) as exc:
+        raise JudgeError(f"Cannot reach Ollama at {url} ({exc}). Run `ollama serve`.") from exc
+
+    try:
+        entries = json.loads(raw)["models"]
+        if not isinstance(entries, list) or not all(
+            isinstance(item, dict) and isinstance(item.get("name"), str) for item in entries
+        ):
+            raise ValueError("expected a list of model names")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise JudgeError(f"Ollama returned an invalid model list at {url} ({exc}).") from exc
+
+    installed = {item["name"] for item in entries}
+    missing = []
+    for model in models:
+        # An untagged model resolves to :latest. A registry address may include a port.
+        tagged = ":" in model.rsplit("/", 1)[-1]
+        if model not in installed and (tagged or f"{model}:latest" not in installed):
+            missing.append(f"Run `ollama pull {shlex.quote(model)}`.")
+    if missing:
+        raise JudgeError("Missing Ollama models. " + " ".join(missing))
 
 
 def _ollama(model: str, image: Any, prompt: str) -> float:
