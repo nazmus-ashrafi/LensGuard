@@ -17,6 +17,7 @@ import json
 import sqlite3
 import uuid
 from datetime import UTC, datetime
+from importlib.metadata import version
 from pathlib import Path
 from typing import Literal
 
@@ -329,6 +330,8 @@ def run(conn: sqlite3.Connection, project_root: Path) -> tuple[dict, ExportStatu
     store.start_run(conn, run_id, "bake-off", digest, names, len(calibration) + len(heldout))
     try:
         report = build_report(conn, names, overrides=declared_directions(project_root))
+        report["lensguard_version"] = version("lensguard")
+        report["inputs_hash"] = digest
     except Exception as exc:
         store.fail_run(conn, run_id, str(exc))
         conn.commit()

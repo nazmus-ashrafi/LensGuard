@@ -9,6 +9,7 @@ more fitting data. Both failures corrupt the one number this product exists to p
 from __future__ import annotations
 
 import json
+from importlib.metadata import version
 
 import pytest
 from typer.testing import CliRunner
@@ -348,6 +349,9 @@ class TestTheReport:
         bakeoff.run(conn, tmp)
         written = json.loads(out.read_text())
         assert written["artifact_version"] == 2
+        assert written["lensguard_version"] == version("lensguard")
+        assert written["inputs_hash"] == store.latest_run(conn)["inputs_hash"]
+        assert written["inputs_hash"] == store.holdout_queries(conn)[0]["inputs_hash"]
         assert written["corpus"]["calibration"] == 8
         assert written["corpus"]["heldout"] == 4
 
