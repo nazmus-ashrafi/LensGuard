@@ -8,8 +8,6 @@ import pytest
 
 from lensguard import project as cfg
 
-REPO_ROOT = Path(__file__).parents[1]
-
 # The minimal config, kept verbatim. Do not "tidy" it — its shape is the claim.
 STORY_CONFIG = """
 images:   ./demo/images
@@ -74,11 +72,16 @@ class TestTheNineLineFile:
         assert clip.higher_is_better is True
 
 
-def test_the_public_img2img_template_parses():
-    """A published template that LensGuard rejects is worse than no template."""
-    config = cfg.load(REPO_ROOT / "examples" / "img2img-project" / cfg.CONFIG_FILENAME)
+def test_image_project_paths_are_relative_to_the_project(tmp_path):
+    path = write(tmp_path, """
+images: ./images
+metadata: ./metadata.csv
+candidates: [clip, dino, siglip]
+""")
+    config = cfg.load(path)
 
     assert config.images == Path("images")
+    assert config.metadata == Path("metadata.csv")
     assert [candidate.name for candidate in config.candidate_list] == ["clip", "dino", "siglip"]
 
 

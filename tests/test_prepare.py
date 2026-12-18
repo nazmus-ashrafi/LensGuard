@@ -18,8 +18,6 @@ from lensguard.cli import prepare
 from lensguard.ledger import db, store
 from lensguard.project import parse
 
-REPO_ROOT = Path(__file__).parents[1]
-
 
 @pytest.fixture
 def conn(tmp_path):
@@ -51,15 +49,17 @@ def build(tmp_path, images: dict[str, str | None], *, references: bool = True):
     return tmp_path
 
 
-def test_the_public_template_has_one_complete_image_pair():
-    template = REPO_ROOT / "examples" / "img2img-project"
-    rows = prepare.read_metadata(template / "metadata.csv")
+def test_metadata_links_a_quoted_prompt_and_reference_to_the_image(tmp_path):
+    prompt = "A blue mug, beside a window"
+    build(tmp_path, {"mug.png": prompt})
+    rows = prepare.read_metadata(tmp_path / "metadata.csv")
 
-    assert len(rows) == 1
-    filename, row = next(iter(rows.items()))
-    assert row["prompt"] and row["reference"]
-    assert (template / "images" / filename).is_file()
-    assert (template / row["reference"]).is_file()
+    assert list(rows) == ["mug.png"]
+    row = rows["mug.png"]
+    assert row["prompt"] == prompt
+    assert row["reference"] == "refs/mug.png"
+    assert (tmp_path / "images" / row["filename"]).is_file()
+    assert (tmp_path / row["reference"]).is_file()
 
 
 def config(**overrides):
