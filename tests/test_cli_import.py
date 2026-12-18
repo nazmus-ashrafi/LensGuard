@@ -8,6 +8,7 @@ behind, the command's own "already exists" guard then blocks the retry, forcing 
 
 from __future__ import annotations
 
+import pytest
 from click import unstyle
 from typer.testing import CliRunner
 
@@ -25,7 +26,7 @@ def test_file_source_reaches_the_ledger_and_conflicts_allow_retry(tmp_path):
         "b,heldout,b.png,reject,0.1,,v1\n"
     )
     ledger = tmp_path / "lensguard.db"
-    args = ["import", str(path), "--db", str(ledger), "--source"]
+    args = ["import", str(path), "--source"]
     conflict = runner.invoke(app, [*args, "Lab B"])
     assert conflict.exit_code == 1
     assert "conflicts with --source" in conflict.output
@@ -55,7 +56,7 @@ def test_rejected_import_removes_the_ledger_it_created(tmp_path):
     ledger = tmp_path / "lensguard.db"
 
     result = runner.invoke(
-        app, ["import", str(bad_csv), "--db", str(ledger), "--project", "x"]
+        app, ["import", str(bad_csv), "--name", "x"]
     )
 
     assert result.exit_code == 1
@@ -76,8 +77,25 @@ def test_a_good_import_keeps_its_ledger(tmp_path):
     ledger = tmp_path / "lensguard.db"
 
     result = runner.invoke(
-        app, ["import", str(good_csv), "--db", str(ledger), "--project", "x"]
+        app, ["import", str(good_csv), "--name", "x"]
     )
 
     assert result.exit_code == 0
     assert ledger.exists()
+    with db.open_ledger(ledger) as conn:
+        assert store.project_name(conn) == "x"
+
+
+@pytest.mark.parametrize("command", ["import", "bake-off"])
+def test_project_paths_cannot_be_overridden(command):
+    help_text = unstyle(runner.invoke(app, [command, "--help"]).output)
+    assert "--db" not in help_text
+    assert "--out" not in help_text
+
+
+@pytest.mark.parametrize("command", ["label", "studio", "bake-off"])
+def test_missing_ledger_names_both_entry_points(tmp_path, command):
+    result = runner.invoke(app, [command, str(tmp_path)])
+    assert result.exit_code == 1
+    assert str(tmp_path / "lensguard.db") in result.output
+    assert "lensguard prepare" in result.output and "lensguard import" in result.output

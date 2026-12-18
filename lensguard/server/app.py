@@ -71,8 +71,8 @@ def create_app(project_root: Path, *, screen: Literal["label", "report"] = "repo
         if not ledger_path.exists():
             raise HTTPException(
                 status_code=404,
-                detail=f"No ledger at {ledger_path}. Run `lensguard import` in this "
-                "directory first.",
+                detail=f"No ledger at {ledger_path}. Run `lensguard prepare` or use "
+                "`lensguard import` for a pre-scored CSV.",
             )
         return db.connect(ledger_path)
 

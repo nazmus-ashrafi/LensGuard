@@ -27,7 +27,15 @@ app = typer.Typer(
     add_completion=False,
 )
 
-DEFAULT_DB = Path(db.DB_FILENAME)
+def _existing_ledger(directory: Path) -> Path:
+    ledger = directory / db.DB_FILENAME
+    if not ledger.is_file():
+        typer.secho(
+            f"No ledger at {ledger}. Run `lensguard prepare` or use `lensguard import` "
+            "for a pre-scored CSV.", fg=typer.colors.RED,
+        )
+        raise typer.Exit(1)
+    return ledger
 
 
 def _pct(value: float | None) -> str:
@@ -104,7 +112,7 @@ def _prepare_demo() -> Path:
                 conn, demo.CORPUS, project=demo.PROJECT_NAME, source=demo.SCORE_SOURCE
             )
         if store.latest_run(conn) is None:
-            bakeoff.run(conn, project / artifact.DEFAULT_FILENAME)
+            bakeoff.run(conn, project)
     return project
 
 
@@ -343,9 +351,8 @@ def _print_prepare(summary: dict, ledger_path: Path) -> None:
 def import_corpus(
     csv_path: Annotated[Path, typer.Argument(help="A CSV of samples, scores and verdicts.")],
     project: Annotated[
-        str | None, typer.Option(help="Project name. Defaults to lensguard.yaml's.")
+        str | None, typer.Option("--name", help="Project name. Defaults to lensguard.yaml's.")
     ] = None,
-    ledger: Annotated[Path, typer.Option("--db", help="Ledger file.")] = DEFAULT_DB,
     source: Annotated[
         str | None, typer.Option("--source", help="Declared source for all imported scores.")
     ] = None,
@@ -359,9 +366,10 @@ def import_corpus(
     Each candidate requires one scoring procedure. For separate sources, use
     <name>_score_source and optionally <name>_score_snapshot in the CSV.
     """
+    ledger = csv_path.parent / db.DB_FILENAME
     if ledger.exists():
         typer.secho(
-            f"{ledger} already exists. Delete it or pass --db to import somewhere else.",
+            f"{ledger} already exists. Import into a new project folder.",
             fg=typer.colors.RED,
         )
         raise typer.Exit(1)
@@ -523,29 +531,24 @@ def _score_corpus(conn, project_root: Path) -> bool:  # noqa: ANN001 - sqlite3.C
 
 @app.command("bake-off")
 def bake_off(
-    ledger: Annotated[Path, typer.Option("--db", help="Ledger file.")] = DEFAULT_DB,
-    out: Annotated[Path, typer.Option("--out", help="Where to freeze the result.")] = Path(
-        artifact.DEFAULT_FILENAME
-    ),
+    directory: Annotated[Path, typer.Argument(help="Project directory.")] = Path("."),
 ) -> None:
     """Score the corpus, fit thresholds on calibration, validate once on held-out, freeze.
 
     Scores are computed here rather than at `prepare`, so that no score
     exists while verdicts are being collected.
     """
-    if not ledger.exists():
-        typer.secho(f"no ledger at {ledger}. Run `lensguard import` first.", fg=typer.colors.RED)
-        raise typer.Exit(1)
-
+    ledger = _existing_ledger(directory)
+    out = directory / artifact.DEFAULT_FILENAME
     with db.open_ledger(ledger) as conn:
         # After the first successful held-out evaluation, even computing a newly-added
         # candidate would be wasted work: this project can only return its exact cached
         # result. Check the lock before model loading or image scoring.
         locked = bool(store.holdout_queries(conn))
-        if not locked and not _score_corpus(conn, ledger.parent):
+        if not locked and not _score_corpus(conn, directory):
             raise typer.Exit(1)
         try:
-            report, cached = bakeoff.run(conn, out)
+            report, cached = bakeoff.run(conn, directory)
         except RuntimeError as exc:
             typer.secho(f"✗ {exc}", fg=typer.colors.RED)
             raise typer.Exit(1) from None
@@ -567,13 +570,7 @@ def label(
     """
     from lensguard.server.run import serve  # noqa: PLC0415 — keeps `--help` fast
 
-    ledger = project / db.DB_FILENAME
-    if not ledger.exists():
-        typer.secho(
-            f"no ledger at {ledger}. Run `lensguard import` in that directory first.",
-            fg=typer.colors.RED,
-        )
-        raise typer.Exit(1)
+    ledger = _existing_ledger(project)
 
     with db.open_ledger(ledger) as conn:
         counts = store.label_counts(conn)
@@ -603,13 +600,7 @@ def studio(
     """
     from lensguard.server.run import serve  # noqa: PLC0415 — keeps `--help` fast
 
-    ledger = project / db.DB_FILENAME
-    if not ledger.exists():
-        typer.secho(
-            f"no ledger at {ledger}. Run `lensguard import` in that directory first.",
-            fg=typer.colors.RED,
-        )
-        raise typer.Exit(1)
+    ledger = _existing_ledger(project)
 
     with db.open_ledger(ledger) as conn:
         if store.latest_run(conn) is None:

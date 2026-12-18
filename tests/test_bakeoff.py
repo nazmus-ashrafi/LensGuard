@@ -47,7 +47,7 @@ def test_conflicting_sources_stop_before_the_holdout_is_spent(project):
     conn.execute("UPDATE scores SET origin='imported', source='Lab A'")
     conn.execute("UPDATE scores SET source='Lab B' WHERE sample_id='s0'")
     with pytest.raises(RuntimeError, match="source"):
-        bakeoff.run(conn, root / "lensguard.json")
+        bakeoff.run(conn, root)
     assert not store.holdout_queries(conn)
     assert not (root / "lensguard.json").exists()
 
@@ -56,13 +56,13 @@ def test_frozen_sources_are_part_of_the_cache_identity(project):
     conn, root = project
     conn.execute("UPDATE scores SET origin='imported', source='Lab A'")
     out = root / "lensguard.json"
-    report, _ = bakeoff.run(conn, out)
+    report, _ = bakeoff.run(conn, root)
     frozen = json.loads(out.read_text())
     assert frozen["score_provenance"]["good"] == {"origin": "imported", "source": "Lab A"}
     assert report == frozen
     conn.execute("UPDATE scores SET source='Lab B'")
     with pytest.raises(RuntimeError, match="already been evaluated"):
-        bakeoff.run(conn, out)
+        bakeoff.run(conn, root)
     assert len(store.holdout_queries(conn)) == 1
     assert json.loads(out.read_text()) == frozen
 
@@ -126,19 +126,27 @@ class TestInputsHash:
 
 
 class TestTheCachedRunGuard:
+    def test_project_folder_controls_scoring_and_freezing(self, project, monkeypatch):
+        _, root = project
+        monkeypatch.chdir(root.parent)
+        seen = []
+        monkeypatch.setattr(main, "_score_corpus", lambda conn, path: seen.append(path) or True)
+        result = CliRunner().invoke(app, ["bake-off", str(root)])
+        assert result.exit_code == 0, result.output
+        assert seen == [root]
+        assert (root / "lensguard.json").is_file()
+
     def test_an_unchanged_rerun_is_served_from_cache(self, project):
         conn, tmp = project
-        out = tmp / "lensguard.json"
-        _, cached_first = bakeoff.run(conn, out)
-        _, cached_second = bakeoff.run(conn, out)
+        _, cached_first = bakeoff.run(conn, tmp)
+        _, cached_second = bakeoff.run(conn, tmp)
         assert cached_first is False
         assert cached_second is True
 
     def test_a_cached_rerun_records_no_holdout_query(self, project):
         conn, tmp = project
-        out = tmp / "lensguard.json"
-        bakeoff.run(conn, out)
-        bakeoff.run(conn, out)
+        bakeoff.run(conn, tmp)
+        bakeoff.run(conn, tmp)
         assert len(store.holdout_queries(conn)) == 1, (
             "a re-run that changed nothing must not count against the held-out budget — "
             "a counter that fires on innocent re-runs is noise, and noisy warnings get "
@@ -147,26 +155,24 @@ class TestTheCachedRunGuard:
 
     def test_changing_a_label_after_validation_is_refused(self, project):
         conn, tmp = project
-        out = tmp / "lensguard.json"
-        bakeoff.run(conn, out)
+        bakeoff.run(conn, tmp)
         store.add_label(conn, "s1", "accept", provenance=store.STUDIO, scores_were_blind=True)
         conn.commit()
 
         with pytest.raises(RuntimeError, match="held-out data has already been evaluated"):
-            bakeoff.run(conn, out)
+            bakeoff.run(conn, tmp)
 
         assert len(store.holdout_queries(conn)) == 1
 
     def test_adding_a_candidate_after_validation_is_refused(self, project):
         conn, tmp = project
-        out = tmp / "lensguard.json"
-        bakeoff.run(conn, out)
+        bakeoff.run(conn, tmp)
         for i in range(12):
             store.add_score(conn, f"s{i}", "later", 0.9 if i % 2 == 0 else 0.1)
         conn.commit()
 
         with pytest.raises(RuntimeError, match="held-out data has already been evaluated"):
-            bakeoff.run(conn, out)
+            bakeoff.run(conn, tmp)
 
         assert len(store.holdout_queries(conn)) == 1
 
@@ -178,9 +184,7 @@ class TestTheCachedRunGuard:
 
     def test_a_locked_cli_run_never_enters_scoring(self, project, monkeypatch):
         conn, tmp = project
-        ledger = tmp / "lensguard.db"
-        out = tmp / "lensguard.json"
-        bakeoff.run(conn, out)
+        bakeoff.run(conn, tmp)
 
         def scoring_would_violate_the_lock(*_args, **_kwargs):
             raise AssertionError("a locked project must refuse before candidate scoring")
@@ -188,7 +192,7 @@ class TestTheCachedRunGuard:
         monkeypatch.setattr(main, "_score_corpus", scoring_would_violate_the_lock)
         result = CliRunner().invoke(
             app,
-            ["bake-off", "--db", str(ledger), "--out", str(out)],
+            ["bake-off", str(tmp)],
         )
 
         assert result.exit_code == 0
@@ -198,7 +202,7 @@ class TestTheCachedRunGuard:
 class TestTheReport:
     def test_only_individual_candidates_are_frozen(self, project):
         conn, tmp = project
-        report, _ = bakeoff.run(conn, tmp / "lensguard.json")
+        report, _ = bakeoff.run(conn, tmp)
         rows = report["leaderboard"]
         assert [r["candidate"] for r in rows] == ["good", "noise"]
         assert all("composite" not in r and "components" not in r for r in rows)
@@ -207,18 +211,18 @@ class TestTheReport:
     @pytest.mark.parametrize("field", ["note", "failure_tag"])
     def test_frozen_samples_omit_annotations(self, project, field):
         conn, tmp = project
-        report, _ = bakeoff.run(conn, tmp / "lensguard.json")
+        report, _ = bakeoff.run(conn, tmp)
         assert report["samples"]
         assert all(field not in row for row in report["samples"])
 
     def test_it_ranks_the_separating_candidate_first(self, project):
         conn, tmp = project
-        report, _ = bakeoff.run(conn, tmp / "lensguard.json")
+        report, _ = bakeoff.run(conn, tmp)
         assert report["leaderboard"][0]["candidate"] == "good"
 
     def test_a_useless_candidate_does_not_beat_chance(self, project):
         conn, tmp = project
-        report, _ = bakeoff.run(conn, tmp / "lensguard.json")
+        report, _ = bakeoff.run(conn, tmp)
         noise = next(r for r in report["leaderboard"] if r["candidate"] == "noise")
         assert not noise["heldout"]["beats_chance"]
 
@@ -256,7 +260,7 @@ class TestTheReport:
     def test_the_artifact_is_written_and_loadable(self, project):
         conn, tmp = project
         out = tmp / "lensguard.json"
-        bakeoff.run(conn, out)
+        bakeoff.run(conn, tmp)
         written = json.loads(out.read_text())
         assert written["artifact_version"] == 2
         assert written["corpus"]["calibration"] == 8
@@ -266,7 +270,7 @@ class TestTheReport:
         conn, tmp = project
         store.add_label(conn, "s0", "accept", provenance=store.STUDIO, scores_were_blind=False)
         conn.commit()
-        report, _ = bakeoff.run(conn, tmp / "lensguard.json")
+        report, _ = bakeoff.run(conn, tmp)
         assert report["corpus"]["all_labels_blind"] is False
 
     def test_a_builtin_model_snapshot_is_frozen_beside_its_result(self, tmp_path):
@@ -314,7 +318,7 @@ class TestRefusals:
             store.set_project(conn, "empty")
             conn.commit()
             with pytest.raises(RuntimeError, match="calibration"):
-                bakeoff.run(conn, tmp_path / "lensguard.json")
+                bakeoff.run(conn, tmp_path)
 
     def test_no_heldout_labels_is_an_error(self, tmp_path):
         with db.open_ledger(tmp_path / "lensguard.db") as conn:
@@ -326,7 +330,7 @@ class TestRefusals:
                                 provenance=store.STUDIO, scores_were_blind=True)
             conn.commit()
             with pytest.raises(RuntimeError, match="held-out"):
-                bakeoff.run(conn, tmp_path / "lensguard.json")
+                bakeoff.run(conn, tmp_path)
 
 
 class TestItWillNotReportAFindingItDidNotMeasure:
@@ -350,7 +354,7 @@ class TestItWillNotReportAFindingItDidNotMeasure:
                                 provenance=store.STUDIO, scores_were_blind=True)
             conn.commit()
             with pytest.raises(RuntimeError, match="no candidate has scored"):
-                bakeoff.run(conn, tmp_path / "lensguard.json")
+                bakeoff.run(conn, tmp_path)
 
     def test_nothing_is_frozen_when_it_refuses(self, tmp_path):
         out = tmp_path / "lensguard.json"
@@ -362,7 +366,7 @@ class TestItWillNotReportAFindingItDidNotMeasure:
                                 provenance=store.STUDIO, scores_were_blind=True)
             conn.commit()
             with pytest.raises(RuntimeError):
-                bakeoff.run(conn, out)
+                bakeoff.run(conn, tmp_path)
             assert not out.exists(), "an artifact asserting an unmeasured finding is worse than none"
             assert store.holdout_queries(conn) == [], (
                 "refusing before reading held-out must not spend a held-out query"

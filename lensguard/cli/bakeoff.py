@@ -269,7 +269,7 @@ def declared_directions(project_root: Path) -> dict[str, bool]:
     return {c.name: c.higher_is_better for c in config.candidate_list}
 
 
-def run(conn: sqlite3.Connection, out: Path) -> tuple[dict, bool]:
+def run(conn: sqlite3.Connection, project_root: Path) -> tuple[dict, bool]:
     """Run the bake-off. Returns `(report, was_cached)`."""
     try:
         provenance = store.score_provenance(conn)
@@ -288,7 +288,7 @@ def run(conn: sqlite3.Connection, out: Path) -> tuple[dict, bool]:
     # leaderboard, skipped with its reason. Dropping it would break the rule that a skipped
     # candidate is always reported: `dino` on a corpus with no reference images would
     # simply vanish, and an absence reads as "we did not try it".
-    names = sorted(set(scored) | set(declared_directions(out.parent)))
+    names = sorted(set(scored) | set(declared_directions(project_root)))
     # 🔴 With no scores, every downstream step still "succeeds": the leaderboard is empty,
     # nothing beat chance, and the report announced "No candidate beat chance on held-out
     # data — that is a finding, not a failure" over candidates that were never measured.
@@ -321,7 +321,7 @@ def run(conn: sqlite3.Connection, out: Path) -> tuple[dict, bool]:
     run_id = str(uuid.uuid4())
     store.start_run(conn, run_id, "bake-off", digest, names, len(calibration) + len(heldout))
     try:
-        report = build_report(conn, names, overrides=declared_directions(out.parent))
+        report = build_report(conn, names, overrides=declared_directions(project_root))
     except Exception as exc:
         store.fail_run(conn, run_id, str(exc))
         conn.commit()
@@ -334,5 +334,5 @@ def run(conn: sqlite3.Connection, out: Path) -> tuple[dict, bool]:
     store.record_holdout_query(conn, run_id, digest, len(names), len(heldout))
     conn.commit()
 
-    artifact.write(out, report, force=True)
+    artifact.write(project_root / artifact.DEFAULT_FILENAME, report, force=True)
     return report, False

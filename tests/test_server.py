@@ -39,7 +39,7 @@ def project(tmp_path):
                 provenance=store.STUDIO, scores_were_blind=True,
             )
         conn.commit()
-        bakeoff.run(conn, tmp_path / "lensguard.json")
+        bakeoff.run(conn, tmp_path)
     return tmp_path
 
 
@@ -83,7 +83,7 @@ class TestReport:
         with db.open_ledger(tmp_path / db.DB_FILENAME) as conn:
             importer.load(conn, demo.CORPUS, project=demo.PROJECT_NAME)
             conn.execute("UPDATE scores SET origin='unknown'")
-            report, _ = bakeoff.run(conn, tmp_path / "lensguard.json")
+            report, _ = bakeoff.run(conn, tmp_path)
             del report["score_provenance"]
             original = json.dumps(report)
             conn.execute("UPDATE runs SET metrics = ?", (original,))
