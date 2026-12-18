@@ -16,6 +16,7 @@ import hashlib
 import json
 import sqlite3
 import uuid
+from collections import Counter
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
@@ -117,6 +118,12 @@ def _roc(
     }
 
 
+def majority_baseline(heldout: list[dict]) -> float | None:
+    """Agreement from returning the most frequent held-out verdict for every image."""
+    counts = Counter(row["verdict"] for row in heldout)
+    return max(counts.values()) / len(heldout) if heldout else None
+
+
 def build_report(
     conn: sqlite3.Connection,
     candidates: list[str] | None = None,
@@ -201,12 +208,7 @@ def build_report(
         "honesty": {
             "selection_effect": leaderboard.selection_effect(entries, len(heldout)),
             "labels_to_separate": leaderboard.labels_needed_to_separate(entries),
-            # Stated rather than left to be noticed: on a lopsided corpus, a rule that
-            # always answers with the majority class scores well without discriminating.
-            "majority_baseline": (
-                max(counts["verdicts"].values()) / counts["labelled"]
-                if counts["labelled"] and counts["verdicts"] else None
-            ),
+            "majority_baseline": majority_baseline(heldout),
             "no_candidate_beat_chance": not winners,
         },
         "samples": [

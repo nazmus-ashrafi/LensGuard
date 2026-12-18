@@ -41,6 +41,32 @@ def project(tmp_path):
         yield conn, tmp_path
 
 
+def test_report_uses_only_heldout_verdicts_for_the_baseline(project, capsys):
+    conn, root = project
+    store.add_label(conn, "s8", "reject", provenance=store.STUDIO, scores_were_blind=True)
+    report = bakeoff.build_report(conn)
+    assert report["honesty"]["majority_baseline"] == 0.75
+
+    # Older runs stored the rate across both splits.
+    report["honesty"]["majority_baseline"] = 7 / 12
+    main._print_report(report, status="unchanged", out=root / "lensguard.json", conn=conn)
+    assert "75.0% of held-out verdicts" in capsys.readouterr().out
+    assert report["honesty"]["majority_baseline"] == 7 / 12
+
+
+def test_long_candidate_names_keep_the_report_aligned(project, capsys):
+    conn, root = project
+    name = "ollama:qwen3.5:4b"
+    conn.execute("UPDATE scores SET candidate=? WHERE candidate='good'", (name,))
+    report = bakeoff.build_report(conn)
+    main._print_report(report, status="frozen", out=root / "lensguard.json", conn=conn)
+    lines = capsys.readouterr().out.splitlines()
+    header = next(line for line in lines if "held-out J" in line)
+    for metric in (name, "noise"):
+        row = next(line for line in lines if line.startswith(f"  {metric} "))
+        assert row.index("(") == header.index("95% CI")
+
+
 def rows_of(conn):
     return (
         store.rows_for_split(conn, "calibration"),

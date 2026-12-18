@@ -7,9 +7,7 @@ candidate run?" **without importing it**, so the answer can be given before any 
 Why that matters more than it looks: labelling ~150 images is ~25 minutes of unpaid human
 effort. Discovering a missing dependency *after* that is the worst moment in the product to
 interrupt someone, so `prepare` checks everything up front and refuses to freeze the split
-until it passes. `Gate.load()` uses the same check, so a frozen
-artifact naming a candidate you cannot run says so in one line instead of raising
-ImportError from three frames down.
+until it passes. `Gate.load()` reads only the frozen file. It requires no model packages.
 
 **Nothing here may import a heavy dependency** — that would defeat the purpose. Detection is
 `importlib.util.find_spec`, which resolves a module without executing it. The import-boundary

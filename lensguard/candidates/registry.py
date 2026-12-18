@@ -6,12 +6,9 @@ plugin layer rather than a set of strings inferred from CSV column names.
 
 🔴 **Descriptors are stdlib-only and always importable; implementations are not.**
 
-That split is the whole design. `prepare` must be able to say "clip needs the metrics
-extra" on a bare install, `Gate.load()` must be able to say "this artifact names a
-candidate you cannot run", and the leaderboard must know that LPIPS is a distance — none of
-which may require importing torch, because on most machines torch is not there. So the
-metadata below is a plain dataclass, and `score()` / `prefetch()` import the heavy code
-*inside the method*, where a missing extra becomes a clear error at the point of use.
+`prepare` checks dependencies and the leaderboard resolves score directions on a bare
+install. The descriptors therefore use plain dataclasses. `score()` and `prefetch()`
+import model packages only when needed. `Gate.load()` reads only the frozen file.
 
 Metric scores stay on whatever scale the metric naturally produces. Judge ratings use their
 declared scalar contract and are normalised to [0, 1]. Thresholds are fitted by sweeping
@@ -298,10 +295,8 @@ def directions(candidates: list[str], overrides: dict[str, bool] | None = None) 
     — `dreambench-concept`'s `clipi_score` is nothing we ship, and only its author can say
     which way it points.
 
-    Defaulting an unknown candidate to higher-is-better is a real risk and is why the
-    config key exists. It is the same assumption the code made everywhere before 07-24, and
-    it is wrong for any distance metric. The Report states the direction it used so the
-    assumption is visible rather than buried.
+    For an unregistered distance metric, declare `higher_is_better: false` explicitly.
+    The frozen file records the direction of the chosen candidate for `Gate.check()`.
     """
     resolved = {}
     for name in candidates:

@@ -32,3 +32,13 @@ def test_init_defaults_to_current_folder_and_preserves_edits(tmp_path, monkeypat
     assert runner.invoke(app, ["init"]).exit_code == 1
     assert config.read_text() == "images: my-images"
     assert runner.invoke(app, ["init", "--example"]).exit_code == 2
+
+
+def test_command_summaries_fit_an_80_column_terminal():
+    result = runner.invoke(app, ["--help"], terminal_width=80)
+    assert result.exit_code == 0
+    commands = result.stdout.rstrip().split("─ Commands ─", 1)[1].splitlines()[1:-1]
+    assert [line.strip("│ ").split()[0] for line in commands] == [
+        "demo", "init", "prepare", "import", "bake-off", "label", "studio",
+    ]
+    assert all(len(line) <= 80 and "…" not in line for line in commands)

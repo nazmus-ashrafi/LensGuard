@@ -2,11 +2,10 @@
 
 Two things here are load-bearing rather than incidental.
 
-**The registry must import with no model framework installed.** `prepare`, `Gate.load()`
-and the leaderboard all ask it questions on machines where torch does not exist, and a
-module-scope heavy import would turn every one of those into an ImportError three frames
-down. The import-boundary tripwire cannot catch this on its own, because the rest of
-`candidates/` is exempt by design.
+**The registry must import with no model framework installed.** Both `prepare` and
+the leaderboard use it on machines without torch. `Gate.load()` reads only the frozen
+file. The import-boundary tripwire cannot catch heavy imports in the registry on its
+own, because the rest of `candidates/` is exempt by design.
 
 **Direction is the thing that was silently wrong.** Until 2026-07-24 everything was
 compared with `>=`, so a perfectly separable LPIPS column reported J = 0.0 — "no better

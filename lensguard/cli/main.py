@@ -144,7 +144,9 @@ def demo_command(
 def init(
     directory: Annotated[Path, typer.Argument(help="Project directory.")] = Path("."),
 ) -> None:
-    """Write lensguard.yaml and do not copy or generate any user data.
+    """Write a project config (lensguard.yaml).
+
+    Write only the config and do not copy or generate any user data.
 
     Create the directory if needed. Keep existing configs intact.
     """
@@ -496,10 +498,10 @@ def bake_off(
     directory: Annotated[Path, typer.Argument(help="Project directory.")] = Path("."),
     yes: Annotated[bool, typer.Option("--yes", help="Confirm one held-out evaluation.")] = False,
 ) -> None:
-    """Score the corpus, fit thresholds on calibration, validate once on held-out, freeze.
+    """Fit thresholds, validate once and freeze the result.
 
-    Scores are computed here rather than at `prepare`, so that no score
-    exists while verdicts are being collected.
+    Fit on calibration data and validate on held-out data. Prepared projects
+    are scored after labelling. Imported projects use the scores in the CSV.
     """
     ledger = _existing_ledger(directory)
     out = directory / artifact.DEFAULT_FILENAME
@@ -529,7 +531,7 @@ def label(
     port: Annotated[int | None, typer.Option("--port", help="Preferred port.")] = None,
     no_browser: Annotated[bool, typer.Option("--no-browser")] = False,
 ) -> None:
-    """Open the Studio's Label screen and collect blind verdicts.
+    """Collect blind verdicts in the Studio.
 
     Each verdict is saved as it is given, so labelling can be stopped and resumed.
     Blind labelling cannot be repeated by someone who has already seen the images,
@@ -631,13 +633,15 @@ def _print_report(report: dict, *, status: bakeoff.ExportStatus, out: Path, conn
         )
     typer.echo("")
 
-    typer.echo(f"  {'candidate':<14}{'held-out J':>12}   {'95% CI':<18}{'verdict'}")
-    typer.echo(f"  {'─' * 62}")
-    for row in artifact.candidate_rows(report):
+    rows = artifact.candidate_rows(report)
+    width = max(14, max((len(row["candidate"]) for row in rows), default=0) + 2)
+    typer.echo(f"  {'candidate':<{width}}{'held-out J':>12}   {'95% CI':<18}{'verdict'}")
+    typer.echo(f"  {'─' * (width + 48)}")
+    for row in rows:
         credit = _score_credit(report, row["candidate"])
         if not row["applicable"]:
             typer.secho(
-                f"  {row['candidate']:<14}{'skipped':>12}   {row['skipped_reason']}",
+                f"  {row['candidate']:<{width}}{'skipped':>12}   {row['skipped_reason']}",
                 fg=typer.colors.BRIGHT_BLACK,
             )
             if row["coverage"]:
@@ -652,7 +656,7 @@ def _print_report(report: dict, *, status: bakeoff.ExportStatus, out: Path, conn
         else:
             verdict, colour = "no better than chance", typer.colors.RED
         typer.secho(
-            f"  {row['candidate']:<14}{_signed(h['youden_j']):>12}   {ci:<18}{verdict}",
+            f"  {row['candidate']:<{width}}{_signed(h['youden_j']):>12}   {ci:<18}{verdict}",
             fg=colour,
         )
         typer.echo(f"    {credit}")
@@ -671,11 +675,12 @@ def _print_report(report: dict, *, status: bakeoff.ExportStatus, out: Path, conn
             "would be needed.",
             fg=typer.colors.YELLOW,
         )
-    if honesty["majority_baseline"]:
+    # Earlier reports stored a baseline across both splits. Leave the frozen data intact.
+    baseline = bakeoff.majority_baseline([r for r in report["samples"] if r["split"] == "heldout"])
+    if baseline is not None:
         typer.secho(
-            f"  ⓘ Always answering with the majority class agrees "
-            f"{_pct(honesty['majority_baseline'])} of the time — which is why this reports "
-            "J, not accuracy.",
+            f"  ⓘ The majority class agrees with {_pct(baseline)} of held-out verdicts. "
+            "J measures discrimination even when one class dominates.",
             fg=typer.colors.BRIGHT_BLACK,
         )
 
