@@ -125,13 +125,57 @@ class TestInputsHash:
         ) != before
 
 
+class TestConfirmation:
+    def test_missing_verdicts_stop_before_scoring(self, tmp_path, monkeypatch):
+        from lensguard.cli import prepare
+        from tests.test_prepare import config, duck_corpus
+
+        duck_corpus(tmp_path, prompts=4, per_prompt=1)
+        with db.open_ledger(tmp_path / db.DB_FILENAME) as conn:
+            prepare.prepare(conn, config(), project_root=tmp_path)
+            store.add_label(conn, "p00_0", "accept", provenance=store.STUDIO, scores_were_blind=True)
+            conn.commit()
+        calls = []
+        monkeypatch.setattr(main, "_score_corpus", lambda *_: calls.append(True))
+        result = CliRunner().invoke(app, ["bake-off", str(tmp_path)])
+        assert not calls
+        assert result.exit_code == 1
+        assert "3 images" in result.output and "lensguard label" in result.output
+        with db.open_ledger(tmp_path / db.DB_FILENAME) as conn:
+            assert store.label_lock_reason(conn) is None
+
+    @pytest.mark.parametrize("answer", ["n\n", "\n"])
+    def test_no_or_default_aborts_without_writing(self, project, monkeypatch, answer):
+        conn, root = project
+        monkeypatch.setattr(main, "_interactive", lambda: True)
+        result = CliRunner().invoke(app, ["bake-off", str(root)], input=answer)
+        assert "Proceed? [y/N]" in result.output
+        assert result.exit_code != 0
+        assert not store.holdout_queries(conn)
+        assert not (root / "lensguard.json").exists()
+
+    def test_noninteractive_input_requires_explicit_consent(self, project):
+        conn, root = project
+        result = CliRunner().invoke(app, ["bake-off", str(root)], input="y\n")
+        assert result.exit_code == 1 and "--yes" in result.output
+        assert not store.holdout_queries(conn)
+
+    def test_yes_skips_prompt_but_explains_the_lock(self, project):
+        conn, root = project
+        result = CliRunner().invoke(app, ["bake-off", str(root), "--yes"])
+        assert result.exit_code == 0
+        assert "Proceed?" not in result.output
+        assert "once" in result.output and "lock" in result.output
+        assert len(store.holdout_queries(conn)) == 1
+
+
 class TestTheCachedRunGuard:
     def test_project_folder_controls_scoring_and_freezing(self, project, monkeypatch):
         _, root = project
         monkeypatch.chdir(root.parent)
         seen = []
         monkeypatch.setattr(main, "_score_corpus", lambda conn, path: seen.append(path) or True)
-        result = CliRunner().invoke(app, ["bake-off", str(root)])
+        result = CliRunner().invoke(app, ["bake-off", str(root), "--yes"])
         assert result.exit_code == 0, result.output
         assert seen == [root]
         assert (root / "lensguard.json").is_file()
@@ -197,6 +241,7 @@ class TestTheCachedRunGuard:
 
         assert result.exit_code == 0
         assert "showing the stored result" in result.output
+        assert "Proceed?" not in result.output
 
 
 class TestTheReport:

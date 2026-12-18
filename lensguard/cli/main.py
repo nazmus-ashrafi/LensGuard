@@ -7,6 +7,7 @@ report is unpleasant reading, that is the report being right.
 
 from __future__ import annotations
 
+import sys
 import time
 from pathlib import Path
 from typing import Annotated
@@ -520,9 +521,32 @@ def _score_corpus(conn, project_root: Path) -> bool:  # noqa: ANN001 - sqlite3.C
     return True
 
 
+def _interactive() -> bool:
+    return sys.stdin is not None and sys.stdin.isatty()
+
+
+def _confirm_evaluation(conn, yes: bool) -> None:
+    counts = store.label_counts(conn)
+    missing = counts["samples"] - counts["labelled"]
+    if missing:
+        noun = "image needs" if missing == 1 else "images need"
+        typer.secho(f"{missing} {noun} a verdict. Run `lensguard label` first.", fg=typer.colors.RED)
+        raise typer.Exit(1)
+
+    typer.echo("Scoring locks verdicts. Held-out data can be evaluated only once.")
+    if yes:
+        return
+    if not _interactive():
+        typer.echo("A terminal is required for confirmation. Use --yes to proceed in a script.")
+        raise typer.Exit(1)
+    if not typer.confirm("Proceed?", default=False):
+        raise typer.Abort()
+
+
 @app.command("bake-off")
 def bake_off(
     directory: Annotated[Path, typer.Argument(help="Project directory.")] = Path("."),
+    yes: Annotated[bool, typer.Option("--yes", help="Confirm one held-out evaluation.")] = False,
 ) -> None:
     """Score the corpus, fit thresholds on calibration, validate once on held-out, freeze.
 
@@ -536,8 +560,10 @@ def bake_off(
         # candidate would be wasted work: this project can only return its exact cached
         # result. Check the lock before model loading or image scoring.
         locked = bool(store.holdout_queries(conn))
-        if not locked and not _score_corpus(conn, directory):
-            raise typer.Exit(1)
+        if not locked:
+            _confirm_evaluation(conn, yes)
+            if not _score_corpus(conn, directory):
+                raise typer.Exit(1)
         try:
             report, cached = bakeoff.run(conn, directory)
         except RuntimeError as exc:
