@@ -1,5 +1,9 @@
 """The first command must explain where its responsibility stops."""
 
+import re
+
+import pytest
+from rich.console import Console
 from typer.testing import CliRunner
 
 from lensguard.cli.main import app
@@ -34,11 +38,16 @@ def test_init_defaults_to_current_folder_and_preserves_edits(tmp_path, monkeypat
     assert runner.invoke(app, ["init", "--example"]).exit_code == 2
 
 
-def test_command_summaries_fit_an_80_column_terminal():
+@pytest.mark.parametrize("encoding", ["ascii", "utf-8"])
+def test_command_summaries_fit_an_80_column_terminal(monkeypatch, encoding):
+    monkeypatch.setenv("CI", "true")
+    monkeypatch.setenv("TERM", "dumb")
+    monkeypatch.setattr(Console, "encoding", property(lambda self: encoding))
     result = runner.invoke(app, ["--help"], terminal_width=80)
     assert result.exit_code == 0
-    commands = result.stdout.rstrip().split("─ Commands ─", 1)[1].splitlines()[1:-1]
-    assert [line.strip("│ ").split()[0] for line in commands] == [
-        "demo", "init", "prepare", "import", "bake-off", "label", "studio",
-    ]
-    assert all(len(line) <= 80 and "…" not in line for line in commands)
+    names = ["demo", "init", "prepare", "import", "bake-off", "label", "studio"]
+    rows = re.findall(r"\b(" + "|".join(names) + r")\s{2,}([^\n]+)", result.stdout)
+    assert [name for name, _ in rows] == names
+    assert all(len(line) <= 80 for line in result.stdout.splitlines())
+    # A summary cut short ends in an ellipsis: "…" with a UTF-8 terminal, "..." without one.
+    assert not any("…" in text or "..." in text for _, text in rows)
