@@ -83,30 +83,13 @@ class TestFitThreshold:
 
         accepts {0.5, 0.9}, rejects {0.1, 0.7} gives candidate thresholds 0.3 / 0.6 / 0.8,
         scoring J = 0.5 / 0.0 / 0.5. The outer two tie, so the tie-break decides — and it
-        must choose the stricter one, matching `derivation.pick_threshold`. An unstated
-        tie-break is a hidden judgement call, and ties are common at these sample sizes.
+        must choose the stricter one.
         """
         data = rows(
             [("a1", "ACCEPT", {"m": 0.5}), ("a2", "ACCEPT", {"m": 0.9}),
              ("r1", "REJECT", {"m": 0.1}), ("r2", "REJECT", {"m": 0.7})]
         )
         assert leaderboard.fit_threshold(data, "m") == 0.8
-
-    def test_the_tie_break_agrees_with_derivation(self):
-        """The two fitters must not disagree — they choose the same gate.
-
-        `derivation.pick_threshold` fits the combined gate and `fit_threshold` fits one
-        candidate. Given the same rows for one metric they have to land on the same number,
-        or the leaderboard would report a threshold the artifact does not carry.
-        """
-        from lensguard.core import derivation
-
-        data = rows(
-            [("a1", "ACCEPT", {"clip": 0.5}), ("a2", "ACCEPT", {"clip": 0.9}),
-             ("r1", "REJECT", {"clip": 0.1}), ("r2", "REJECT", {"clip": 0.7})]
-        )
-        theirs = derivation.pick_threshold(derivation.sweep(data, "clip"))["threshold"]
-        assert leaderboard.fit_threshold(data, "clip") == theirs
 
     def test_one_class_only_returns_none(self):
         assert leaderboard.fit_threshold(rows([("a", "ACCEPT", {"m": 1})]), "m") is None

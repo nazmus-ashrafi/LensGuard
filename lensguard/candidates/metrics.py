@@ -331,9 +331,8 @@ def _to_lpips_tensor(image: Image.Image, size: int) -> torch.Tensor:
 def lpips_score(image: Image.Image, reference: Image.Image) -> float:
     """Perceptual distance from the reference. LOWER is better.
 
-    **Reported, not gated** — see `gate.py`. It measures distance to a *source*, which is a
-    real question when editing a photo and close to meaningless when generating from
-    scratch. Requires torchvision, so it runs only where torchvision is installed.
+    A source image provides a meaningful comparison for photo edits.
+    Images generated from scratch have no such reference.
     """
     net = _load_lpips()
     size = settings.resolution

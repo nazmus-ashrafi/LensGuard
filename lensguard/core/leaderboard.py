@@ -1,9 +1,5 @@
 """Rank candidates by how well each one stands in for human judgement.
 
-`derivation.evaluate_split` measures the *combined* gate — every gated metric must pass.
-That is the right question for a promotion decision and the wrong one for a bake-off,
-where each candidate has to be judged on its own. This module answers the second question.
-
 Three rules here exist to stop a true number from being misleading:
 
 1. **A candidate is fitted on calibration and read once on held-out.** The threshold comes
@@ -188,9 +184,7 @@ def fit_threshold(
 ) -> float | None:
     """The threshold maximising Youden's J on these rows. None if a class is absent.
 
-    Ties break toward the **stricter** threshold, matching `derivation.pick_threshold` — ties
-    are common at this sample size and an unstated tie-break is a hidden judgement. Note that
-    "stricter" flips with direction: for a higher-is-better metric it is the *higher*
+    Ties break toward the stricter threshold. For a similarity this is the higher
     threshold, for a distance it is the *lower* one. Both mean "harder to pass".
     """
     column = f"{candidate}_score"
