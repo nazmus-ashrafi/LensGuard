@@ -95,6 +95,11 @@ def quiet_checkpoint_reports():
     hub = logging.getLogger("huggingface_hub.utils._http")
     previous = transformers_log.get_verbosity()
     progress = transformers_log.is_progress_bar_enabled()
+    # Transformers can start a background Hub request for a .bin checkpoint even
+    # with local_files_only=True. Conversion would target a different revision.
+    conversion = "DISABLE_SAFETENSORS_CONVERSION"
+    prior_conversion = os.environ.get(conversion)
+    os.environ[conversion] = "1"
     hub.addFilter(skip_token_prompt)
     transformers_log.set_verbosity_error()
     if progress:
@@ -102,6 +107,10 @@ def quiet_checkpoint_reports():
     try:
         yield
     finally:
+        if prior_conversion is None:
+            os.environ.pop(conversion, None)
+        else:
+            os.environ[conversion] = prior_conversion
         if progress:
             transformers_log.enable_progress_bar()
         transformers_log.set_verbosity(previous)

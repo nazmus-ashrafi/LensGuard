@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ast
 import logging
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -303,6 +304,18 @@ class TestPrefetchIsQuietButNotSilent:
         assert "HF_TOKEN" not in caplog.text and "Network retry" in caplog.text
         assert hf_logging.is_progress_bar_enabled() == progress
         assert hf_logging.get_verbosity() == before
+
+    def test_loading_cached_weights_cannot_start_hub_conversion(self, monkeypatch):
+        transformers = pytest.importorskip("transformers")
+        key = "DISABLE_SAFETENSORS_CONVERSION"
+        monkeypatch.setenv(key, "0")
+
+        def load(*args, **kwargs):
+            assert os.environ[key] == "1"
+
+        monkeypatch.setattr(transformers.AutoModel, "from_pretrained", load)
+        registry.get("dino").prefetch()
+        assert os.environ[key] == "0"
 
     def test_a_failure_restores_it_too(self, monkeypatch):
         transformers = pytest.importorskip("transformers")
