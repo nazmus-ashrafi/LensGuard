@@ -115,12 +115,6 @@ class TestWrite:
         with pytest.raises(ArtifactError, match="frozen evidence"):
             write(path, payload())
 
-    def test_force_overwrites_deliberately(self, tmp_path):
-        path = tmp_path / "lensguard.json"
-        write(path, payload())
-        write(path, payload(derived_at="2026-08-01T00:00:00+00:00"), force=True)
-        assert json.loads(path.read_text())["derived_at"].startswith("2026-08")
-
     def test_a_written_artifact_round_trips(self, tmp_path):
         path = tmp_path / "lensguard.json"
         write(path, payload())

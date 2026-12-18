@@ -169,6 +169,46 @@ class TestConfirmation:
         assert len(store.holdout_queries(conn)) == 1
 
 
+class TestFrozenFile:
+    def test_missing_file_is_restored_without_a_second_evaluation(self, project, monkeypatch):
+        conn, root = project
+        out = root / "lensguard.json"
+        report, _ = bakeoff.run(conn, root)
+        original = out.read_bytes()
+        out.unlink()
+        monkeypatch.setattr(bakeoff, "build_report", lambda *_a, **_k: pytest.fail("re-evaluated"))
+        result = CliRunner().invoke(app, ["bake-off", str(root)])
+        assert result.exit_code == 0
+        assert out.exists(), result.output
+        assert out.read_bytes() == original
+        assert "restored" in result.output.lower() and "Frozen →" not in result.output
+        assert store.latest_run(conn)["run_id"] == report["run_id"]
+        assert len(store.holdout_queries(conn)) == 1
+
+    def test_unchanged_file_is_never_rewritten(self, project):
+        conn, root = project
+        out = root / "lensguard.json"
+        bakeoff.run(conn, root)
+        timestamp = out.stat().st_mtime_ns
+        result = CliRunner().invoke(app, ["bake-off", str(root)])
+        assert result.exit_code == 0
+        assert "already frozen" in result.output.lower() and "Frozen →" not in result.output
+        assert out.stat().st_mtime_ns == timestamp
+
+    @pytest.mark.parametrize("evaluated", [False, True])
+    def test_existing_unrelated_file_is_preserved(self, project, evaluated):
+        conn, root = project
+        if evaluated:
+            bakeoff.run(conn, root)
+        out = root / "lensguard.json"
+        out.write_text("unrelated")
+        result = CliRunner().invoke(app, ["bake-off", str(root), "--yes"])
+        assert result.exit_code == 1, result.output
+        assert "lensguard.json" in result.output and "refus" in result.output.lower()
+        assert out.read_text() == "unrelated"
+        assert len(store.holdout_queries(conn)) == int(evaluated)
+
+
 class TestTheCachedRunGuard:
     def test_project_folder_controls_scoring_and_freezing(self, project, monkeypatch):
         _, root = project
@@ -184,8 +224,8 @@ class TestTheCachedRunGuard:
         conn, tmp = project
         _, cached_first = bakeoff.run(conn, tmp)
         _, cached_second = bakeoff.run(conn, tmp)
-        assert cached_first is False
-        assert cached_second is True
+        assert cached_first == "frozen"
+        assert cached_second == "unchanged"
 
     def test_a_cached_rerun_records_no_holdout_query(self, project):
         conn, tmp = project

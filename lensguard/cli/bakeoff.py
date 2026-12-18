@@ -18,6 +18,7 @@ import sqlite3
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 from lensguard.candidates import registry
 from lensguard.core import artifact, leaderboard
@@ -269,8 +270,12 @@ def declared_directions(project_root: Path) -> dict[str, bool]:
     return {c.name: c.higher_is_better for c in config.candidate_list}
 
 
-def run(conn: sqlite3.Connection, project_root: Path) -> tuple[dict, bool]:
-    """Run the bake-off. Returns `(report, was_cached)`."""
+ExportStatus = Literal["frozen", "restored", "unchanged"]
+
+
+def run(conn: sqlite3.Connection, project_root: Path) -> tuple[dict, ExportStatus]:
+    """Run once, then verify or recover the export on subsequent calls."""
+    out = project_root / artifact.DEFAULT_FILENAME
     try:
         provenance = store.score_provenance(conn)
         snapshots = store.score_snapshots(conn)
@@ -309,7 +314,8 @@ def run(conn: sqlite3.Connection, project_root: Path) -> tuple[dict, bool]:
 
     cached = store.find_run(conn, digest)
     if cached is not None:
-        return json.loads(cached["metrics"]), True
+        report = json.loads(cached["metrics"])
+        return report, "restored" if artifact.recover(out, report) else "unchanged"
 
     if store.holdout_queries(conn):
         raise RuntimeError(
@@ -318,6 +324,7 @@ def run(conn: sqlite3.Connection, project_root: Path) -> tuple[dict, bool]:
             "candidates need a new project with fresh held-out samples."
         )
 
+    artifact.require_new_file(out)
     run_id = str(uuid.uuid4())
     store.start_run(conn, run_id, "bake-off", digest, names, len(calibration) + len(heldout))
     try:
@@ -334,5 +341,5 @@ def run(conn: sqlite3.Connection, project_root: Path) -> tuple[dict, bool]:
     store.record_holdout_query(conn, run_id, digest, len(names), len(heldout))
     conn.commit()
 
-    artifact.write(project_root / artifact.DEFAULT_FILENAME, report, force=True)
-    return report, False
+    artifact.write(out, report)
+    return report, "frozen"

@@ -46,10 +46,10 @@ def test_packaged_demo_reproduces_the_finding(tmp_path):
     ledger = tmp_path / "lensguard.db"
     with db.open_ledger(ledger) as conn:
         summary = importer.load(conn, CORPUS, project="demo")
-        report, cached = bakeoff.run(conn, tmp_path)
+        report, status = bakeoff.run(conn, tmp_path)
 
     assert summary["samples"] == 150
-    assert not cached
+    assert status == "frozen"
 
     # The finding the demo exists to show: three metrics work, but the evidence cannot
     # separate them. The first leaderboard row must not silently become a frozen choice.

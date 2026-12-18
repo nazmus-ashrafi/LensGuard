@@ -5,9 +5,7 @@ chosen, from how many labels, on what split, with what interval, and when — so
 weeks later the number can still be attributed to the evidence that produced it.
 
 **Immutable by construction.** A new derivation is a new file, never an edit to this one.
-Writing refuses to overwrite without an explicit `force`, because a threshold quietly
-replaced after someone disagreed with it is exactly the failure this product exists to
-catch elsewhere.
+A missing export can be recovered from the ledger without repeating the evaluation.
 """
 
 from __future__ import annotations
@@ -15,6 +13,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
 
 ARTIFACT_VERSION = 2
@@ -111,10 +110,33 @@ class Gate:
         return "passed" if cleared else "failed"
 
 
-def write(path: Path, payload: dict[str, Any], *, force: bool = False) -> None:
-    if path.exists() and not force:
-        raise ArtifactError(
-            f"{path} already exists. A derivation is frozen evidence, not a draft — "
-            "write a new derivation to a new path instead of replacing it."
-        )
-    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+def _serialise(payload: dict[str, Any]) -> str:
+    return json.dumps(payload, indent=2) + "\n"
+
+
+def require_new_file(path: Path) -> None:
+    if path.exists() or path.is_symlink():
+        raise ArtifactError(f"{path} already exists. Refusing to replace frozen evidence.")
+
+
+def write(path: Path, payload: dict[str, Any]) -> None:
+    # Publish only complete files. Linking fails if another writer won the race.
+    with NamedTemporaryFile(dir=path.parent, delete_on_close=False) as output:
+        output.write(_serialise(payload).encode("utf-8"))
+        output.close()
+        try:
+            path.hardlink_to(output.name)
+        except FileExistsError:
+            raise ArtifactError(
+                f"{path} already exists. Refusing to replace frozen evidence."
+            ) from None
+
+
+def recover(path: Path, report: dict) -> bool:
+    """Restore a missing file. Never modify an existing one."""
+    if not path.exists():
+        write(path, report)
+        return True
+    if path.read_bytes() != _serialise(report).encode("utf-8"):
+        raise ArtifactError(f"{path} differs from the stored result. Refusing to overwrite it.")
+    return False

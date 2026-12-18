@@ -560,17 +560,18 @@ def bake_off(
         # candidate would be wasted work: this project can only return its exact cached
         # result. Check the lock before model loading or image scoring.
         locked = bool(store.holdout_queries(conn))
-        if not locked:
-            _confirm_evaluation(conn, yes)
-            if not _score_corpus(conn, directory):
-                raise typer.Exit(1)
         try:
-            report, cached = bakeoff.run(conn, directory)
-        except RuntimeError as exc:
+            if not locked:
+                artifact.require_new_file(out)
+                _confirm_evaluation(conn, yes)
+                if not _score_corpus(conn, directory):
+                    raise typer.Exit(1)
+            report, status = bakeoff.run(conn, directory)
+        except (RuntimeError, artifact.ArtifactError, OSError) as exc:
             typer.secho(f"✗ {exc}", fg=typer.colors.RED)
             raise typer.Exit(1) from None
 
-        _print_report(report, cached=cached, out=out, conn=conn)
+        _print_report(report, status=status, out=out, conn=conn)
 
 
 @app.command("label")
@@ -639,11 +640,11 @@ def _score_credit(report: dict, candidate: str) -> str:
     return "Source unknown"
 
 
-def _print_report(report: dict, *, cached: bool, out: Path, conn) -> None:
+def _print_report(report: dict, *, status: bakeoff.ExportStatus, out: Path, conn) -> None:
     corpus = report["corpus"]
 
     typer.echo("")
-    if cached:
+    if status != "frozen":
         typer.secho(
             "  Nothing changed since the last run — showing the stored result.\n"
             "  Held-out data was not evaluated again.",
@@ -752,7 +753,12 @@ def _print_report(report: dict, *, cached: bool, out: Path, conn) -> None:
             f"  ✓ {c['candidate']} at {c['threshold']:.4f}  (J {_signed(c['youden_j'])})",
             fg=typer.colors.GREEN,
         )
-    typer.echo(f"\n  🔒 Frozen → {out}\n")
+    message = {
+        "frozen": "Frozen →",
+        "restored": "Restored from the ledger →",
+        "unchanged": "Already frozen at",
+    }[status]
+    typer.echo(f"\n  🔒 {message} {out}\n")
 
 
 def main() -> None:
