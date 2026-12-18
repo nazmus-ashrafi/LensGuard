@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import csv
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from lensguard.candidates import registry
 from lensguard.cli import inputs
@@ -14,6 +14,16 @@ from lensguard.project import Project
 
 IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp"})
 PROBLEMS_FILENAME = "image-problems.txt"
+
+
+def project_relative(path: PurePath, root: PurePath) -> str:
+    """A file's name inside the project, written with forward slashes on every platform.
+
+    `str()` would give `images\\a.png` on Windows, so the same project would name its files
+    differently depending on where it was prepared, and the names would no longer match the
+    forward-slash paths written in the metadata CSV.
+    """
+    return path.relative_to(root).as_posix()
 
 
 class PrepareError(Exception):
@@ -103,7 +113,7 @@ def link(
         rows.append(
             Row(
                 sample_id=image.stem,
-                image=str(image.relative_to(project_root)),
+                image=project_relative(image, project_root),
                 prompt=entry.get("prompt") or None,
                 reference=entry.get("reference") or None,
                 group_key=group,
@@ -119,7 +129,7 @@ def link(
 def _validate_images(root: Path, images: list[Path], metadata: dict, problems: list[str]) -> None:
     from PIL import Image
 
-    paths = {str(image.relative_to(root)) for image in images}
+    paths = {project_relative(image, root) for image in images}
     names = {image.name for image in images}
     if not images:
         problems.append("The image folder contains no images.")
@@ -241,7 +251,7 @@ def prepare(
 
     files = [name for row in rows for name in (row.image, row.reference) if name]
     if config.metadata:
-        files.append(str(config.metadata))
+        files.append(config.metadata.as_posix())
     names = [c.name for c in config.candidate_list]
     try:
         manifest = inputs.capture(project_root, files, names, workflow="prepared", config=config)

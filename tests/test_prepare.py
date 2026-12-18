@@ -435,3 +435,12 @@ def test_prepare_checks_local_judges_before_freezing(tmp_path, monkeypatch, repl
     request.assert_called_once_with(
         "http://localhost:11435/api/tags", timeout=settings.ollama_timeout_seconds
     )
+
+
+def test_project_paths_are_stored_with_forward_slashes():
+    """A project prepared on Windows must name its files as one prepared anywhere else."""
+    from pathlib import PureWindowsPath
+
+    root = PureWindowsPath(r"C:\project")
+    image = PureWindowsPath(r"C:\project\images\a.png")
+    assert prepare.project_relative(image, root) == "images/a.png"
