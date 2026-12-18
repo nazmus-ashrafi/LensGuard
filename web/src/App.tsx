@@ -1,28 +1,29 @@
 import { BrowserRouter, Routes, Route } from "react-router-dom"
+import { ErrorNote } from "@/components/ErrorNote"
 import { Layout } from "@/components/Layout"
-import { Report } from "@/pages/Report"
-import { Dataset } from "@/pages/Dataset"
-import { Failures } from "@/pages/Failures"
+import { LoadingState } from "@/components/PageState"
+import { getProject, type Project } from "@/lib/api"
+import { useAsync } from "@/lib/useAsync"
 import { Label } from "@/pages/Label"
 import { NotFound } from "@/pages/NotFound"
+import { Report } from "@/pages/Report"
 
-/**
- * Three screens read the ledger; Label is the one that writes to it.
- *
- * The demo app's Model and Generate pages are gone rather than routed: there is no promoted
- * model and no generation in v1, so both would be a nav item leading to an explanation of
- * why there is nothing there.
- */
+function projectScreen(project: Project | null, error: string | null) {
+  if (error) return <ErrorNote title="Could not load the project." error={error} />
+  if (!project) return <LoadingState label="Reading the project…" />
+  if (project.screen === "label") return <Label />
+  if (project.screen === "report") return <Report project={project} />
+  return <ErrorNote error="The server did not specify a valid Studio screen." title="Unknown screen" />
+}
+
 export default function App() {
+  const { data: project, error } = useAsync(getProject)
+
   return (
     <BrowserRouter>
       <Routes>
-        <Route element={<Layout />}>
-          <Route index element={<Report />} />
-          <Route path="report" element={<Report />} />
-          <Route path="label" element={<Label />} />
-          <Route path="dataset" element={<Dataset />} />
-          <Route path="failures" element={<Failures />} />
+        <Route element={<Layout project={project} />}>
+          <Route index element={projectScreen(project, error)} />
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>

@@ -1,5 +1,4 @@
 import {
-  getProject,
   getReport,
   type LeaderboardEntry,
   type Performance,
@@ -78,8 +77,8 @@ function Verdict({ entry }: { entry: LeaderboardEntry }) {
  * Renders nothing when the project declared none — an invented explanation would be worse
  * than an absent one, since the whole point is stating a limit the author knows about.
  */
-function Explanation({ project, candidate }: { project: Project | null; candidate: string }) {
-  const entry = project?.explanations.find((x) => x.candidate === candidate)
+function Explanation({ project, candidate }: { project: Project; candidate: string }) {
+  const entry = project.explanations.find((x) => x.candidate === candidate)
   if (!entry) return null
   return (
     <div className="max-w-prose space-y-0.5 pt-1 text-xs text-muted-foreground">
@@ -101,36 +100,26 @@ function verdictAccent(entry: LeaderboardEntry): string {
   return "border-l-destructive/60"
 }
 
-export function Report() {
+export function Report({ project }: { project: Project }) {
   const report = useAsync(getReport)
-  const project = useAsync(getProject)
 
   if (report.loading) return <LoadingState label="Reading the frozen report…" />
-  if (report.error) {
-    return (
-      <ErrorNote
-        error={report.error}
-        title="No report yet"
-        hint="Run `lensguard bake-off` in the project directory, then reload."
-      />
-    )
-  }
+  if (report.error) return <ErrorNote error={report.error} title="Could not read the report." />
   if (!report.data)
     return (
-      <EmptyState title="No report yet.">
-        Run <code className="font-mono">lensguard bake-off</code> in the project directory to
-        derive and freeze a result, then reload.
+      <EmptyState title="No bake-off has run yet.">
+        Run <code className="font-mono">lensguard bake-off</code> in the project directory, then reload.
       </EmptyState>
     )
 
   return (
     <ScoreSourceProvider value={report.data.score_provenance ?? {}}>
-      <ReportContent report={report.data} project={project.data} />
+      <ReportContent report={report.data} project={project} />
     </ScoreSourceProvider>
   )
 }
 
-function ReportContent({ report: r, project }: { report: FrozenReport; project: Project | null }) {
+function ReportContent({ report: r, project }: { report: FrozenReport; project: Project }) {
   const usable = r.leaderboard.filter((e) => e.applicable && !e.composite)
   const tiedLeaders = usable.filter(
     (e) => e.heldout.beats_chance && e.ties_with.length > 0,
@@ -371,11 +360,7 @@ function ReportContent({ report: r, project }: { report: FrozenReport; project: 
       </div>
 
       <p className="text-xs text-muted-foreground">
-        {project && (
-          <>
-            Project at <code className="font-mono">{project.root}</code>.{" "}
-          </>
-        )}
+        Project at <code className="font-mono">{project.root}</code>.{" "}
         Artifact v{r.artifact_version}, derived {r.derived_at.slice(0, 10)}. {r.demo ? (
           <>LensGuard converted DreamBench++ human ratings to binary verdicts and
             assigned the calibration and held-out sets.</>

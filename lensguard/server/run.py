@@ -17,6 +17,7 @@ import socket
 import threading
 import webbrowser
 from pathlib import Path
+from typing import Literal
 
 DEFAULT_PORT = 8420
 HOST = "127.0.0.1"
@@ -42,7 +43,7 @@ def serve(
     *,
     port: int | None = None,
     open_browser: bool = True,
-    screen: str = "",
+    screen: Literal["label", "report"] = "report",
 ) -> None:
     import uvicorn  # noqa: PLC0415 — deferred so `--help` does not pay for it
 
@@ -50,14 +51,14 @@ def serve(
 
     bound = free_port(port or DEFAULT_PORT)
     url = f"http://{HOST}:{bound}"
-    landing = f"{url}/{screen}" if screen else url
 
     if open_browser:
         # After a short delay so the browser does not arrive before the server does.
-        threading.Timer(0.6, lambda: webbrowser.open(landing)).start()
+        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
 
-    print(f"\n  Studio running at {landing}")
+    print(f"\n  Studio running at {url}")
     print(f"  Project: {project_root.resolve()}")
     print("  Ctrl-C to stop.\n")
 
-    uvicorn.run(create_app(project_root), host=HOST, port=bound, log_level="warning")
+    app = create_app(project_root, screen=screen)
+    uvicorn.run(app, host=HOST, port=bound, log_level="warning")

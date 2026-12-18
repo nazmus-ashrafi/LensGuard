@@ -9,6 +9,7 @@ for grouping.
 from __future__ import annotations
 
 import csv
+import json
 from pathlib import Path
 
 import pytest
@@ -81,7 +82,7 @@ class TestTheFreeze:
         summary = prepare.prepare(conn, config(), project_root=tmp_path)
         assert summary["sampled"] == 30
         assert sum(summary["counts"].values()) == 30
-        assert len(store.all_samples(conn)) == 30
+        assert store.counts(conn)["samples"] == 30
 
     def test_it_records_how_the_split_was_frozen(self, tmp_path, conn):
         duck_corpus(tmp_path, prompts=10)
@@ -111,7 +112,7 @@ class TestTheFreeze:
         for name in ("a.db", "b.db"):
             with db.open_ledger(tmp_path / name) as c:
                 prepare.prepare(c, config(split={"seed": 5}), project_root=tmp_path)
-                splits.append({s["sample_id"]: s["split"] for s in store.all_samples(c)})
+                splits.append(dict(c.execute("SELECT sample_id, split FROM samples")))
         assert splits[0] == splits[1]
 
 
@@ -126,11 +127,8 @@ class TestGroupingIsOnByDefault:
         prepare.prepare(conn, config(), project_root=tmp_path)
 
         sides: dict[str, set[str]] = {}
-        for sample in store.all_samples(conn):
-            row = conn.execute(
-                "SELECT group_key FROM samples WHERE sample_id = ?", (sample["sample_id"],)
-            ).fetchone()
-            sides.setdefault(row["group_key"], set()).add(sample["split"])
+        for row in conn.execute("SELECT group_key, split FROM samples"):
+            sides.setdefault(row["group_key"], set()).add(row["split"])
         assert all(len(s) == 1 for s in sides.values()), (
             "a prompt in both halves means the threshold is validated against prompts it "
             "was fitted on, and J inflates with nothing crashing"
@@ -195,9 +193,9 @@ class TestOrphans:
         blank_prompt(tmp_path, ["a.png", "b.png", "c.png"], blank={"b.png"})
         summary = prepare.prepare(conn, config(), project_root=tmp_path)
         assert summary["sampled"] == 3, "a promptless sample is still in the corpus"
-        rows = {s["sample_id"]: s for s in store.all_samples(conn)}
-        assert rows["b"]["prompt"] is None
-        assert rows["b"]["reference"] == "refs/b.png"
+        row = conn.execute("SELECT prompt, reference FROM samples WHERE sample_id='b'").fetchone()
+        assert row["prompt"] is None
+        assert row["reference"] == "refs/b.png"
 
     def test_an_image_with_no_metadata_row_at_all_is_refused(self, tmp_path, conn):
         """Under the lock it has no reference, so nothing could ever score it."""
@@ -230,7 +228,7 @@ class TestTheImg2ImgLock:
         build(tmp_path, {f"s{i}.png": f"prompt {i}" for i in range(6)}, references=False)
         with pytest.raises(prepare.PrepareError):
             prepare.prepare(conn, config(), project_root=tmp_path)
-        assert store.all_samples(conn) == []
+        assert store.counts(conn)["samples"] == 0
         assert store.split_freeze(conn) is None
 
     def test_a_reference_that_is_not_on_disk_is_caught_before_the_freeze(self, tmp_path, conn):
@@ -257,7 +255,7 @@ class TestTheImg2ImgLock:
     def test_a_valid_img2img_corpus_stores_the_reference(self, tmp_path, conn):
         duck_corpus(tmp_path, prompts=4)
         prepare.prepare(conn, config(), project_root=tmp_path)
-        sample = store.all_samples(conn)[0]
+        sample = store.samples_to_score(conn, "clip")[0]
         assert sample["reference"].startswith("refs/")
 
 
@@ -327,7 +325,7 @@ class TestInputsAreValidatedBeforeAnythingIsFrozen:
         (tmp_path / "metadata.csv").write_text("filename,prompt\n")
         with pytest.raises(prepare.PrepareError):
             prepare.prepare(conn, config(), project_root=tmp_path)
-        assert store.all_samples(conn) == []
+        assert store.counts(conn)["samples"] == 0
         assert store.split_freeze(conn) is None
 
     def test_an_import_shaped_config_is_sent_to_the_right_command(self, tmp_path, conn):
@@ -345,14 +343,16 @@ class TestMetadataTravels:
             "b.png,a goose,refs/b.png,sd15-lora-v3,43\n"
         )
         prepare.prepare(conn, config(), project_root=tmp_path)
-        sample = next(s for s in store.all_samples(conn) if s["sample_id"] == "a")
+        sample = conn.execute(
+            "SELECT prompt, metadata FROM samples WHERE sample_id='a'"
+        ).fetchone()
         assert sample["prompt"] == "a duck"
-        assert sample["metadata"] == {"model_version": "sd15-lora-v3", "seed": "42"}
+        assert json.loads(sample["metadata"]) == {"model_version": "sd15-lora-v3", "seed": "42"}
 
     def test_the_image_path_is_stored_relative_to_the_project(self, tmp_path, conn):
         duck_corpus(tmp_path, prompts=4)
         prepare.prepare(conn, config(), project_root=tmp_path)
-        assert store.all_samples(conn)[0]["image"].startswith("images/")
+        assert store.samples_to_score(conn, "clip")[0]["image"].startswith("images/")
 
 
 class TestItWorksFromInsideTheProject:
@@ -373,6 +373,6 @@ class TestItWorksFromInsideTheProject:
         duck_corpus(tmp_path, prompts=4)
         monkeypatch.chdir(tmp_path)
         prepare.prepare(conn, config(), project_root=Path("."))
-        sample = store.all_samples(conn)[0]
+        sample = store.samples_to_score(conn, "clip")[0]
         assert sample["image"].startswith("images/"), "an absolute path would leak the machine"
         assert sample["reference"].startswith("refs/")

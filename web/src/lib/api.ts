@@ -181,6 +181,7 @@ export interface CandidateExplanation {
 }
 
 export interface Project {
+  screen: "label" | "report"
   score_provenance?: ScoreProvenance
   name: string | null
   root: string
@@ -233,23 +234,6 @@ async function get<T>(path: string): Promise<T> {
     throw new ApiError(detail || `Request to ${path} failed (${response.status})`, response.status)
   }
   return response.json() as Promise<T>
-}
-
-/** One row of the corpus, labelled or not. Independent of any derivation. */
-export interface CorpusSample {
-  sample_id: string
-  split: "calibration" | "heldout"
-  image: string
-  /** The img2img origin image path, or "" / null when the corpus recorded none. */
-  reference: string | null
-  /** Provenance the corpus carried — generation model, seed, source, raw rating. */
-  metadata: Record<string, string>
-  prompt: string | null
-  /** null when nobody has judged it — an absence, not a third verdict. */
-  verdict: "ACCEPT" | "REJECT" | null
-  failure_tag: string | null
-  note: string | null
-  scores: Record<string, number>
 }
 
 export interface FailureTag {
@@ -341,9 +325,17 @@ export const submitLabel = (
 export const undoLabel = (sampleId: string) =>
   post<LabelCounts>(`/api/labels/${encodeURIComponent(sampleId)}/undo`)
 
-export const getReport = () => get<Report>("/api/report")
+export async function getReport(): Promise<Report | null> {
+  try {
+    return await get<Report>("/api/report")
+  } catch (error) {
+    // The project has loaded, but a first bake-off may still be pending.
+    if (error instanceof ApiError && error.status === 404) return null
+    throw error
+  }
+}
+
 export const getProject = () => get<Project>("/api/project")
-export const getSamples = () => get<CorpusSample[]>("/api/samples")
 
 /** Attach or replace a human's comment. Empty clears it. */
 export async function putNote(sampleId: string, note: string): Promise<void> {
@@ -364,7 +356,7 @@ export const imageUrl = (sampleId: string) => `/api/images/${encodeURIComponent(
 export const referenceUrl = (sampleId: string) =>
   `/api/images/${encodeURIComponent(sampleId)}/reference`
 
-/** Everything the image hover card shows, normalised from either sample shape. */
+/** Details from the frozen report for the image hover card. */
 export interface SampleDetails {
   prompt: string | null
   split: "calibration" | "heldout"
@@ -377,25 +369,6 @@ export interface SampleDetails {
   metadata: Record<string, string>
   /** One per candidate that scored it. `passed` is null unless a bake-off has run. */
   scores: { candidate: string; value: number; passed: boolean | null }[]
-}
-
-/** True for a non-empty reference path; "" and null are the same absence. */
-const hasRef = (reference: string | null) => Boolean(reference)
-
-/** From the ledger-shaped row the Dataset and Failure screens hold. */
-export function corpusSampleDetails(s: CorpusSample): SampleDetails {
-  return {
-    prompt: s.prompt,
-    split: s.split,
-    verdict: s.verdict,
-    failureTag: s.failure_tag,
-    note: s.note,
-    hasReference: hasRef(s.reference),
-    metadata: s.metadata,
-    scores: Object.entries(s.scores)
-      .map(([candidate, value]) => ({ candidate, value, passed: null }))
-      .sort((a, b) => a.candidate.localeCompare(b.candidate)),
-  }
 }
 
 /** From the report-shaped sample, which carries per-candidate gate decisions too. */
@@ -416,7 +389,7 @@ export function reportSampleDetails(s: Sample): SampleDetails {
     verdict: s.verdict,
     failureTag: s.failure_tag,
     note: s.note,
-    hasReference: hasRef(s.reference),
+    hasReference: Boolean(s.reference),
     metadata: s.metadata,
     scores,
   }

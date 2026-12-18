@@ -1,19 +1,9 @@
 import { Outlet } from "react-router-dom"
-import { getProject } from "@/lib/api"
-import { useAsync } from "@/lib/useAsync"
-import { Nav } from "@/components/Nav"
-import { ScoreSourceProvider } from "@/components/ScoreBadge"
+import type { Project } from "@/lib/api"
 import { ThemeToggle } from "@/components/ThemeToggle"
 import { TooltipProvider } from "@/components/ui/tooltip"
 
-export function Layout() {
-  // Which project the local server has open. Shown on every screen so the header confirms
-  // which corpus you are looking at — you cd into a project and run `lensguard studio`, and
-  // this is what tells you it is the right one. It stays absent while loading or if the server
-  // is unreachable, rather than breaking the shell; a dead server is reported by the page's own
-  // ErrorNote, not here.
-  const project = useAsync(getProject)
-
+export function Layout({ project }: { project: Project | null }) {
   return (
     <TooltipProvider>
       <div className="mx-auto flex min-h-svh max-w-5xl flex-col px-4">
@@ -27,30 +17,25 @@ export function Layout() {
             <p className="text-sm text-muted-foreground">
               How well each metric agrees with blind human judgements, and which ones beat chance.
             </p>
-            {project.data && (
+            {project && (
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pt-0.5 text-xs">
                 <span className="rounded bg-muted px-2 py-0.5 font-medium text-foreground">
-                  {project.data.name ?? "corpus"}
+                  {project.name ?? "corpus"}
                 </span>
                 <code
                   className="max-w-[22rem] truncate font-mono text-muted-foreground"
-                  title={project.data.root}
+                  title={project.root}
                 >
-                  {project.data.root}
+                  {project.root}
                 </code>
               </div>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-            <Nav />
-            <ThemeToggle />
-          </div>
+          <ThemeToggle />
         </header>
 
         <main className="flex-1 py-8">
-          <ScoreSourceProvider value={project.data?.score_provenance ?? {}}>
-            <Outlet />
-          </ScoreSourceProvider>
+          <Outlet />
         </main>
 
         <footer className="border-t border-border py-4 text-xs text-muted-foreground">

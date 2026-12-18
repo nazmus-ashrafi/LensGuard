@@ -50,7 +50,7 @@ def test_each_metric_can_have_its_own_source(tmp_path, ledger):
     origins = store.score_provenance(ledger)
     assert origins["dino"] == {"origin": "imported", "source": "Lab A"}
     assert origins["clipi"] == {"origin": "imported", "source": "Lab B"}
-    assert store.all_samples(ledger)[0]["metadata"] == {}
+    assert store.rows_for_split(ledger, "calibration")[0]["metadata"] == {}
 
 
 class TestProvenanceSweep:
@@ -61,7 +61,7 @@ class TestProvenanceSweep:
             "a,calibration,images/a.png,accept,0.9,ip_adapter,42,unsplash",
         )
         importer.load(ledger, csv_path, project="p")
-        meta = store.all_samples(ledger)[0]["metadata"]
+        meta = store.rows_for_split(ledger, "calibration")[0]["metadata"]
         assert meta == {"method": "ip_adapter", "seed": "42", "source": "unsplash"}
 
     def test_reserved_and_score_columns_are_not_swept(self, tmp_path, ledger):
@@ -72,7 +72,7 @@ class TestProvenanceSweep:
         )
         importer.load(ledger, csv_path, project="p")
         # None of these belong in provenance: they are first-class fields or a candidate score.
-        assert store.all_samples(ledger)[0]["metadata"] == {}
+        assert store.rows_for_split(ledger, "calibration")[0]["metadata"] == {}
 
     def test_a_row_with_no_extra_columns_stores_no_metadata(self, tmp_path, ledger):
         csv_path = _write(
@@ -81,7 +81,7 @@ class TestProvenanceSweep:
             "a,calibration,images/a.png,accept,0.9",
         )
         importer.load(ledger, csv_path, project="p")
-        assert store.all_samples(ledger)[0]["metadata"] == {}
+        assert store.rows_for_split(ledger, "calibration")[0]["metadata"] == {}
 
     def test_blank_provenance_cells_are_dropped_not_stored_empty(self, tmp_path, ledger):
         csv_path = _write(
@@ -91,7 +91,7 @@ class TestProvenanceSweep:
         )
         importer.load(ledger, csv_path, project="p")
         # An empty seed cell is an absence, not a stored empty string.
-        assert store.all_samples(ledger)[0]["metadata"] == {"method": "ip_adapter"}
+        assert store.rows_for_split(ledger, "calibration")[0]["metadata"] == {"method": "ip_adapter"}
 
 
 class TestImportedVerdictsClaimOnlyWhatIsKnown:

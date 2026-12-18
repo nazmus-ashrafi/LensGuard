@@ -7,6 +7,7 @@ Everything else is plumbing; that one is a methodology guarantee expressed as a 
 from __future__ import annotations
 
 import json
+from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -48,6 +49,20 @@ def client(project):
 
 
 class TestProject:
+    def test_report_is_the_default_screen(self, client):
+        assert client.get("/api/project").json()["screen"] == "report"
+
+    def test_label_opens_at_the_root_with_the_label_screen(self, project, monkeypatch, capsys):
+        from lensguard.server import run
+
+        monkeypatch.setattr(run, "free_port", lambda preferred: 8421)
+        launch = Mock()
+        monkeypatch.setattr("uvicorn.run", launch)
+        run.serve(project, screen="label", open_browser=False)
+        assert "Studio running at http://127.0.0.1:8421\n" in capsys.readouterr().out
+        client = TestClient(launch.call_args.args[0])
+        assert client.get("/api/project").json()["screen"] == "label"
+
     def test_it_reports_the_chip_numbers(self, client):
         data = client.get("/api/project").json()
         assert data["name"] == "demo"
@@ -200,12 +215,6 @@ class TestReferenceImage:
         # The base fixture records no reference; a corpus without one must degrade, not error.
         assert client.get("/api/images/s0/reference").status_code == 404
 
-    def test_the_samples_payload_carries_the_reference_flag(self, project):
-        self._add_reference(project, "s0")
-        samples = {s["sample_id"]: s for s in TestClient(create_app(project)).get("/api/samples").json()}
-        assert samples["s0"]["reference"] == "references/s0.jpg"
-        assert samples["s1"]["reference"] is None, "an unset reference is an absence, not ''"
-
     def test_a_reference_escaping_the_project_is_refused(self, project):
         with db.open_ledger(project / db.DB_FILENAME) as conn:
             conn.execute(
@@ -236,13 +245,7 @@ class TestTheStudioBundle:
 
 
 class TestDeepLinks:
-    """Reloading on a client-side route must not 404.
-
-    `StaticFiles(html=True)` maps a directory to its index.html but 404s every other
-    unmatched path, so `/report` broke until an SPA fallback was added. It is invisible
-    until somebody reloads the page on a route they navigated to — which is exactly what
-    a user does when they want to show someone the report.
-    """
+    """Unknown browser paths reach the Studio so it can render its missing-page view."""
 
     @pytest.fixture
     def studio(self, project, monkeypatch, tmp_path):
@@ -273,24 +276,35 @@ class TestDeepLinks:
     def test_the_api_is_not_swallowed_by_the_fallback(self, studio):
         assert studio.get("/api/project").json()["name"] == "demo"
 
+    @pytest.mark.parametrize("path", ["/api", "/api/missing"])
+    def test_missing_api_paths_never_serve_the_studio(self, studio, path):
+        assert studio.get(path).status_code == 404
+
+    def test_samples_listing_is_gone_even_with_the_bundle_mounted(self, studio):
+        assert studio.get("/api/samples").status_code == 404
+
 
 class TestNotes:
-    """Human comments — written later, on a screen where scores are plainly visible.
+    """Human comments can be added after scores become visible.
 
     The delicate part is that annotating must not corrupt the blindness record. The verdict
     was made blind; the note was not; conflating them would put a "these numbers cannot be
     trusted" banner on a perfectly sound report.
     """
 
-    def test_a_note_is_stored_and_read_back(self, client):
+    def _latest_label(self, project):
+        with db.open_ledger(project / db.DB_FILENAME) as conn:
+            return store.latest_labels(conn)["s0"]
+
+    def test_a_note_is_stored_and_read_back(self, client, project):
         client.post("/api/samples/s0/note", json={"note": "No clouds, but identity holds."})
-        row = next(s for s in client.get("/api/samples").json() if s["sample_id"] == "s0")
+        row = self._latest_label(project)
         assert row["note"] == "No clouds, but identity holds."
 
-    def test_annotating_does_not_change_the_verdict(self, client):
-        before = next(s for s in client.get("/api/samples").json() if s["sample_id"] == "s0")
+    def test_annotating_does_not_change_the_verdict(self, client, project):
+        before = self._latest_label(project)
         client.post("/api/samples/s0/note", json={"note": "a comment"})
-        after = next(s for s in client.get("/api/samples").json() if s["sample_id"] == "s0")
+        after = self._latest_label(project)
         assert after["verdict"] == before["verdict"]
 
     def test_annotating_preserves_the_blindness_record(self, client, project):
@@ -312,10 +326,10 @@ class TestNotes:
             ]
         assert notes[-2:] == ["first", "second"], "labels are append-only; nothing is edited"
 
-    def test_an_empty_note_clears_it(self, client):
+    def test_an_empty_note_clears_it(self, client, project):
         client.post("/api/samples/s0/note", json={"note": "temporary"})
         client.post("/api/samples/s0/note", json={"note": "   "})
-        row = next(s for s in client.get("/api/samples").json() if s["sample_id"] == "s0")
+        row = self._latest_label(project)
         assert row["note"] is None
 
     def test_annotating_does_not_invalidate_a_cached_bakeoff(self, client, project):

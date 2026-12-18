@@ -2,9 +2,6 @@ import { type ReactNode } from "react"
 import { Skeleton } from "@/components/ui/skeleton"
 
 /**
- * The cold-open states shared by the read pages (Report, Dataset, Failures), which all fetch
- * from the local ledger on mount.
- *
  * `LoadingState` narrates what is being read rather than showing a bare skeleton: for this
  * product the honest narration of work *is* the documentation (web/AGENTS.md § The UI is the
  * documentation), and a spinner is never a substitute for saying what is happening. It is not

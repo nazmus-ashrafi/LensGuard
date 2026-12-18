@@ -28,13 +28,12 @@ def sample(conn, sid, split="calibration", **scores):
 class TestProvenanceMetadata:
     """The schemaless per-sample blob — generation model, seed, source, raw rating."""
 
-    def test_it_round_trips_through_both_read_paths(self, conn):
+    def test_metadata_round_trips_through_split_rows(self, conn):
         store.add_sample(
             conn, "s1", "calibration", "images/s1.png",
             metadata={"method": "ip_adapter", "seed": "42"},
         )
         store.add_label(conn, "s1", "accept", provenance=store.STUDIO, scores_were_blind=True)
-        assert store.all_samples(conn)[0]["metadata"] == {"method": "ip_adapter", "seed": "42"}
         assert store.rows_for_split(conn, "calibration")[0]["metadata"] == {
             "method": "ip_adapter", "seed": "42",
         }
@@ -42,7 +41,8 @@ class TestProvenanceMetadata:
     def test_no_metadata_reads_as_an_empty_dict_not_none(self, conn):
         # An absent blob and an empty one are the same absence — the UI iterates it either way.
         store.add_sample(conn, "s1", "calibration", "images/s1.png")
-        assert store.all_samples(conn)[0]["metadata"] == {}
+        store.add_label(conn, "s1", "accept", provenance=store.STUDIO, scores_were_blind=True)
+        assert store.rows_for_split(conn, "calibration")[0]["metadata"] == {}
 
 
 class TestLabelsAreAppendOnlyAndLatestWins:
@@ -124,7 +124,8 @@ def test_an_imported_score_cannot_be_overwritten_from_another_source(conn):
     store.add_score(conn, "s", "clip", 0.5, origin=store.IMPORTED, source="Lab A")
     with pytest.raises(ValueError, match="another source"):
         store.add_score(conn, "s", "clip", 0.7, origin=store.IMPORTED, source="Lab B")
-    assert store.all_samples(conn)[0]["scores"] == {"clip": 0.5}
+    scores = conn.execute("SELECT candidate, value FROM scores WHERE sample_id='s'")
+    assert dict(scores) == {"clip": 0.5}
     assert store.score_provenance(conn)["clip"]["source"] == "Lab A"
 
 

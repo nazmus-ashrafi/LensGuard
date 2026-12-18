@@ -239,11 +239,8 @@ def latest_labels(conn: sqlite3.Connection) -> dict[str, sqlite3.Row]:
 def unlabelled_samples(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     """The labelling queue: samples carrying no current verdict, in a stable order.
 
-    🔴 **This query does not touch the `scores` table, and must never be changed to.** It
-    is what the Label screen reads, and a blind verdict is blind because the score is not
-    reachable — not because the UI declines to render it. Filtering `all_samples()` here
-    would put every score one JSON field away from the labeller, and a leak there does not
-    crash anything: it silently anchors the ground truth the whole product rests on.
+    Keep scores out of the query itself. Filtering scored rows here would leave
+    candidate scores one JSON field away from influencing a blind verdict.
 
     `split` is withheld for the same reason. Knowing an image is held-out is a weaker
     anchor than a score, but it is free to not send it.
@@ -497,38 +494,6 @@ def record_holdout_query(
         "queried_at) VALUES (?, ?, ?, ?, ?)",
         (run_id, inputs_hash, n_candidates, n_heldout, _now()),
     )
-
-
-def all_samples(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    """Every sample with its latest label and every score, labelled or not.
-
-    Unlike `rows_for_split` this keeps the unlabelled ones. Browsing a corpus is a
-    different job from fitting a threshold on it, and a sample nobody has judged is a fact
-    worth showing rather than a row to drop.
-    """
-    labels = latest_labels(conn)
-    scores: dict[str, dict[str, float]] = {}
-    for r in conn.execute("SELECT sample_id, candidate, value FROM scores"):
-        scores.setdefault(r["sample_id"], {})[r["candidate"]] = r["value"]
-
-    out = []
-    for s in conn.execute("SELECT * FROM samples ORDER BY split, sample_id"):
-        label = labels.get(s["sample_id"])
-        out.append({
-            "sample_id": s["sample_id"],
-            "split": s["split"],
-            "image": s["image"],
-            "reference": s["reference"],
-            "metadata": _metadata(s),
-            "prompt": s["prompt"],
-            # None, not "unlabelled": a missing verdict is an absence, and inventing a
-            # third category would let it be counted alongside the real two.
-            "verdict": (label["verdict"].upper() if label and label["verdict"] else None),
-            "failure_tag": label["failure_tag"] if label else None,
-            "note": label["note"] if label else None,
-            "scores": scores.get(s["sample_id"], {}),
-        })
-    return out
 
 
 def failure_summary(conn: sqlite3.Connection) -> dict[str, Any]:

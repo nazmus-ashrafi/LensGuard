@@ -61,7 +61,7 @@ class LabelBody(BaseModel):
     note: str = Field(default="", max_length=2000)
 
 
-def create_app(project_root: Path) -> FastAPI:
+def create_app(project_root: Path, *, screen: Literal["label", "report"] = "report") -> FastAPI:
     project_root = project_root.resolve()
     ledger_path = project_root / db.DB_FILENAME
 
@@ -117,6 +117,7 @@ def create_app(project_root: Path) -> FastAPI:
         try:
             counts = store.counts(conn)
             return {
+                "screen": screen,
                 "name": store.project_name(conn),
                 "root": str(project_root),
                 "candidates": store.candidates_present(conn),
@@ -176,19 +177,6 @@ def create_app(project_root: Path) -> FastAPI:
             # The contamination counter, surfaced where the numbers it qualifies are read.
             report["holdout_queries"] = [dict(q) for q in store.holdout_queries(conn)]
             return report
-        finally:
-            conn.close()
-
-    @app.get("/api/samples")
-    def get_samples() -> list[dict]:
-        """The whole corpus, labelled or not.
-
-        Deliberately independent of `/api/report`: browsing what you have is a different
-        job from reading a derivation, and it must work before any bake-off has been run.
-        """
-        conn = ledger()
-        try:
-            return store.all_samples(conn)
         finally:
             conn.close()
 
@@ -316,10 +304,8 @@ def create_app(project_root: Path) -> FastAPI:
         tag and blindness flag with the new note. The earlier text stays in the history.
 
         🔴 `provenance` and `scores_were_blind` are carried forward rather than recomputed.
-        A note is usually
-        written later, on the Dataset screen, with scores plainly in view — but the
-        *verdict* was still made blind, and letting an annotation flip that flag would put
-        a "these numbers cannot be trusted" banner on a report that is perfectly sound.
+        A later comment may be written after seeing scores. That cannot change
+        whether the original verdict was blind.
 
         Notes are also absent from the bake-off's `inputs_hash`, so commenting never
         invalidates a cached run: it changes what a human said *about* an image, not what
@@ -407,22 +393,13 @@ def _mount_studio(app: FastAPI) -> None:
 
 
 class _SPAFiles(StaticFiles):
-    """Static files with a single-page-app fallback.
-
-    `StaticFiles(html=True)` maps a *directory* to its index.html but 404s on any other
-    unmatched path — so a React Router deep link like `/report` would break, which is not
-    obvious until someone reloads the page on a route they navigated to. Unmatched paths
-    fall through to index.html and let the client-side router resolve them.
-
-    Real missing files still 404 through the API, which is where a wrong path actually
-    needs reporting; a missing *asset* returning HTML would be confusing, so only
-    extensionless paths fall back.
-    """
+    """Let React render unknown pages while missing API routes and assets stay 404s."""
 
     async def get_response(self, path: str, scope):  # noqa: ANN001 - starlette's signature
         try:
             return await super().get_response(path, scope)
         except StarletteHTTPException as exc:
-            if exc.status_code == 404 and not Path(path).suffix:
-                return await super().get_response("index.html", scope)
-            raise
+            target = Path(path)
+            if exc.status_code != 404 or target.is_relative_to("api") or target.suffix:
+                raise
+            return await super().get_response("index.html", scope)
