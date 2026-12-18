@@ -241,8 +241,66 @@ describe("image navigation", () => {
   })
 })
 
+describe("ledger progress and verdict locks", () => {
+  it("uses global counts after a verdict even on a partial page", async () => {
+    mockServer(QUEUE, { ...NEXT_IMAGE, counts: { samples: 501, labelled: 500, verdicts: { accept: 250, reject: 250 } } })
+    render(<Label />)
+    await onFirstImage()
+    await userEvent.keyboard("r")
+    await screen.findByText("a rubber duck at dusk")
+    expect(screen.getByRole("progressbar").getAttribute("value")).toBe("500")
+    expect(screen.getByText("99%")).toBeDefined()
+    expect(screen.queryByText("100%")).toBeNull()
+  })
+
+  it("allows correction after completion without increasing progress", async () => {
+    const done: LabelQueue = {
+      ...QUEUE, counts: { samples: 3, labelled: 3, verdicts: { accept: 3 } },
+      images: QUEUE.images.map((image) => ({ ...image, verdict: "accept" })),
+    }
+    mockServer(done, {
+      ...done, counts: { samples: 3, labelled: 3, verdicts: { accept: 2, reject: 1 } },
+      images: done.images.map((image, i) => i === 0 ? { ...image, verdict: "reject" } : image),
+    })
+    render(<Label />)
+    await onFirstImage()
+    expect(screen.getByText("100%")).toBeDefined()
+    expect(screen.getByText("lensguard bake-off")).toBeDefined()
+    await userEvent.keyboard("r")
+    await screen.findByRole("button", { name: "a, rejected" })
+    expect(screen.getByText("100%")).toBeDefined()
+    expect(writes).toHaveLength(1)
+  })
+
+  it("keeps navigation available while locking buttons and shortcuts", async () => {
+    mockServer({ ...QUEUE, locked: true, lock_reason: "Verdicts are locked because scoring has started." })
+    render(<Label />)
+    await onFirstImage()
+    expect(screen.getByText(/locked because scoring/)).toBeDefined()
+    expect(screen.queryByRole("button", { name: /Accept|Reject/ })).toBeNull()
+    expect(screen.queryByText("lensguard bake-off")).toBeNull()
+    await userEvent.keyboard("ar{ArrowDown}")
+    await screen.findByText("a rubber duck at dusk")
+    expect(writes).toEqual([])
+  })
+
+  it("disables verdicts if scoring starts while the tab is open", async () => {
+    const server = vi.fn(async (_url: string, init?: RequestInit) => init?.method === "POST"
+      ? Response.json({ detail: "Verdicts are locked because scoring has started." }, { status: 409 })
+      : Response.json(QUEUE))
+    vi.stubGlobal("fetch", server)
+    render(<Label />)
+    await onFirstImage()
+    await userEvent.keyboard("a")
+    await screen.findByText(/locked because scoring/)
+    expect(screen.queryByRole("button", { name: /Accept|Reject/ })).toBeNull()
+    await userEvent.keyboard("r")
+    expect(server).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe("failure and completion", () => {
-  it("🔴 keeps the image on screen when the commit fails, and says nothing was saved", async () => {
+  it("keeps the image on screen when the commit fails and shows the error", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (_url: string, init?: RequestInit) =>

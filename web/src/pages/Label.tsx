@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import {
+  ApiError,
   getLabelQueue,
   imageUrl,
   referenceUrl,
   submitLabel,
   type LabelQueue,
 } from "@/lib/api"
-import { balanceWarning, intentForKey, type Intent } from "@/lib/labelSession"
+import { balanceWarning, intentForKey, progressPercent, type Intent } from "@/lib/labelSession"
 import { useAsync } from "@/lib/useAsync"
 import { ErrorNote } from "@/components/ErrorNote"
 import { Button } from "@/components/ui/button"
@@ -16,7 +17,10 @@ import { Skeleton } from "@/components/ui/skeleton"
 export function Label() {
   const queue = useAsync(getLabelQueue)
   return queue.loading ? (
-    <Skeleton className="h-96 w-full" />
+    <div role="status" className="space-y-2">
+      <p className="text-sm text-muted-foreground">Reading images and verdicts from the project…</p>
+      <Skeleton className="h-96 w-full" />
+    </div>
   ) : queue.error ? (
     <ErrorNote error={queue.error} />
   ) : queue.data ? (
@@ -29,10 +33,10 @@ function Session({ data }: { data: LabelQueue }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<{ title: string; message: string } | null>(null)
   const pending = useRef(false)
-  const sample = state.sample
   const [imageReady, setImageReady] = useState(false)
   const [referenceReady, setReferenceReady] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const sample = state.sample
   const ready = imageReady && (!sample?.has_reference || referenceReady) && !loadError
 
   const run = useCallback(
@@ -56,6 +60,10 @@ function Session({ data }: { data: LabelQueue }) {
         }
         setState(page)
       } catch (err) {
+        if (err instanceof ApiError && err.status === 409) {
+          setState({ ...state, locked: true, lock_reason: err.message })
+          return
+        }
         setError({
           title: intent.kind === "select" ? "Could not open this image" : "That verdict was not recorded",
           message: err instanceof Error ? err.message : String(err),
@@ -99,18 +107,32 @@ function Session({ data }: { data: LabelQueue }) {
         Candidate scores are not shown during labelling. This keeps human judgements independent.
       </p>
 
-      {state.locked ? <p>{state.lock_reason}</p> : complete && <Complete state={state} />}
+      {state.locked ? (
+        <p role="status" className="rounded-md border border-border bg-card p-3 text-sm">
+          <strong>Project locked.</strong> {state.lock_reason}
+        </p>
+      ) : complete && (
+        <p role="status" className="rounded-md border border-emerald-600/50 bg-emerald-500/5 p-3 text-sm">
+          <strong>Labelling complete</strong> · Review any image to change its verdict, or run{" "}
+          <code className="font-semibold">lensguard bake-off</code>.
+        </p>
+      )}
 
-      {warning && <BalanceWarning minority={warning.minority} n={warning.n} total={
-        (state.counts.verdicts.accept ?? 0) + (state.counts.verdicts.reject ?? 0)
-      } />}
+      {!state.locked && warning && (
+        <BalanceWarning minority={warning.minority} n={warning.n} total={state.counts.labelled} />
+      )}
 
       <div className="grid items-start gap-5 md:grid-cols-[14rem_minmax(0,1fr)]">
         <LabelList state={state} busy={busy} select={(index) => run({ kind: "select", index })} />
         <div className="min-w-0 space-y-4" aria-busy={busy}>
           <div className="flex flex-wrap items-baseline justify-between gap-2" aria-live="polite">
             <h3 className="break-all font-mono text-sm font-medium">{sample.sample_id}</h3>
-            {verdict && <span className="text-sm">Current verdict · {verdict}</span>}
+            {verdict && (
+              <span className="text-sm text-muted-foreground">
+                Current verdict · <strong className="text-foreground">{verdict}</strong>
+                {!state.locked && " · A new verdict replaces this one."}
+              </span>
+            )}
           </div>
           <div key={sample.sample_id} className={sample.has_reference
             ? "grid items-start gap-3 sm:grid-cols-[2fr_1fr]"
@@ -146,6 +168,10 @@ function Session({ data }: { data: LabelQueue }) {
             <p role="status">{imageReady ? "Loading the reference image…" : "Loading the image…"}</p>
           )}
           {!state.locked && <Deciding run={run} busy={busy || !ready} />}
+          <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            {!state.locked && <span>A accept · R reject</span>}
+            <span>↑ ↓ move through images</span>
+          </p>
           {error && <ErrorNote title={error.title} error={error.message} hint="Reload to check the saved verdict." />}
         </div>
       </div>
@@ -154,19 +180,27 @@ function Session({ data }: { data: LabelQueue }) {
 }
 
 function Header({ state }: { state: LabelQueue }) {
-  const { accept = 0, reject = 0 } = state.counts.verdicts
+  const { samples, labelled, verdicts } = state.counts
+  const percent = progressPercent(state.counts)
   return (
-    <div className="flex flex-wrap items-baseline justify-between gap-3">
-      <h2 className="text-lg font-semibold">Blind labelling</h2>
-      <p className="text-sm text-muted-foreground">
-        <span className="font-mono">
-          {state.index + 1} / {state.counts.samples}
-        </span>{" "}
-        in this queue · {accept} accepted · {reject} rejected ·{" "}
-        <span className="font-mono">{state.counts.labelled}</span> of{" "}
-        <span className="font-mono">{state.counts.samples}</span> labelled
-      </p>
-    </div>
+    <header className="space-y-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 className="text-lg font-semibold">Blind labelling</h2>
+        <div aria-live="polite" className="flex flex-wrap items-baseline gap-x-3 text-sm tabular-nums">
+          <span className="text-muted-foreground">
+            {verdicts.accept ?? 0} accepted · {verdicts.reject ?? 0} rejected
+          </span>
+          <span>{labelled} of {samples} labelled</span>
+          <strong>{percent}%</strong>
+        </div>
+      </div>
+      <progress
+        aria-label="Images labelled"
+        value={labelled}
+        max={samples}
+        className="block h-2 w-full appearance-none overflow-hidden rounded-full bg-muted accent-primary [&::-moz-progress-bar]:bg-primary [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary"
+      />
+    </header>
   )
 }
 
@@ -225,19 +259,9 @@ function BalanceWarning({
   )
 }
 
-function Complete({ state }: { state: LabelQueue }) {
-  return (
-    <section className="space-y-3">
-      <h2 className="text-lg font-semibold">Labelling complete</h2>
-      <p>{state.counts.labelled} images labelled.</p>
-      <code>lensguard bake-off</code>
-    </section>
-  )
-}
-
 function Key({ children }: { children: React.ReactNode }) {
   return (
-    <kbd className="mr-2 rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs opacity-70">
+    <kbd className="rounded border border-border bg-card px-1.5 py-0.5 font-mono text-xs font-semibold text-card-foreground">
       {children}
     </kbd>
   )

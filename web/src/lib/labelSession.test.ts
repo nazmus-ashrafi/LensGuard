@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { balanceWarning, intentForKey } from "@/lib/labelSession"
+import { balanceWarning, intentForKey, progressPercent } from "@/lib/labelSession"
 import type { LabelCounts } from "@/lib/api"
 
 const counts = (accept = 0, reject = 0): LabelCounts => ({
@@ -35,6 +35,14 @@ describe("the keyboard contract", () => {
 
   it("ignores U", () => {
     expect(intentForKey("u")).toBeNull()
+  })
+})
+
+describe("ledger progress", () => {
+  it("does not round unfinished work up to 100%", () => {
+    expect(progressPercent({ samples: 501, labelled: 500, verdicts: {} })).toBe(99)
+    expect(progressPercent({ samples: 501, labelled: 501, verdicts: {} })).toBe(100)
+    expect(progressPercent({ samples: 0, labelled: 0, verdicts: {} })).toBe(0)
   })
 })
 

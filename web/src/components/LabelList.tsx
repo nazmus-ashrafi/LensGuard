@@ -65,9 +65,9 @@ export function LabelList({ state, busy, select }: Props) {
                   current ? "border-ring bg-muted" : "border-transparent hover:bg-muted/60",
                 )}
               >
-                <img src={image.thumbnail_url} alt="" loading="lazy" className="size-10 rounded object-cover" />
+                <img src={image.thumbnail_url} alt="" loading="lazy" className="size-10 shrink-0 rounded object-cover" />
                 <span className="min-w-0">
-                  <span className="block truncate font-mono text-xs">{image.sample_id}</span>
+                  <span className="block break-all font-mono text-xs">{image.sample_id}</span>
                   <span className={cn("text-xs capitalize",
                     image.verdict === "accept" && "text-emerald-800 dark:text-emerald-300",
                     image.verdict === "reject" && "text-red-800 dark:text-red-300",

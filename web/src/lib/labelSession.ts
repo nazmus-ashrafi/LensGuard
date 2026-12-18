@@ -17,6 +17,11 @@ export function intentForKey(key: string, index = 0): Intent | null {
   }
 }
 
+/** Rounding up could mark a project complete with images still awaiting a verdict. */
+export function progressPercent({ samples, labelled }: LabelCounts): number {
+  return samples === 0 ? 0 : Math.floor((100 * labelled) / samples)
+}
+
 /**
  * The class-balance warning, or null.
  *
