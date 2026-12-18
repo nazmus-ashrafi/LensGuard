@@ -10,6 +10,7 @@ import { balanceWarning, intentForKey, type Intent } from "@/lib/labelSession"
 import { useAsync } from "@/lib/useAsync"
 import { ErrorNote } from "@/components/ErrorNote"
 import { Button } from "@/components/ui/button"
+import { LabelList } from "@/components/LabelList"
 import { Skeleton } from "@/components/ui/skeleton"
 
 export function Label() {
@@ -26,27 +27,45 @@ export function Label() {
 function Session({ data }: { data: LabelQueue }) {
   const [state, setState] = useState(data)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<{ title: string; message: string } | null>(null)
   const pending = useRef(false)
   const sample = state.sample
+  const [imageReady, setImageReady] = useState(false)
+  const [referenceReady, setReferenceReady] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const ready = imageReady && (!sample?.has_reference || referenceReady) && !loadError
 
   const run = useCallback(
     async (intent: Intent) => {
-      if (!sample || pending.current || state.locked || state.counts.labelled === state.counts.samples) return
+      if (!sample || pending.current) return
+      if (intent.kind === "select") {
+        if (intent.index < 0 || intent.index >= state.counts.samples || intent.index === state.index) return
+      } else if (state.locked || !ready) return
+
       pending.current = true
       setBusy(true)
       setError(null)
       try {
-        // The server selects the next unfinished image from committed verdicts.
-        setState(await submitLabel(sample.sample_id, { verdict: intent.kind }))
+        const page = intent.kind === "select"
+          ? await getLabelQueue(intent.index)
+          : await submitLabel(sample.sample_id, { verdict: intent.kind })
+        if (page.sample?.sample_id !== sample.sample_id) {
+          setImageReady(false)
+          setReferenceReady(false)
+          setLoadError(null)
+        }
+        setState(page)
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err))
+        setError({
+          title: intent.kind === "select" ? "Could not open this image" : "That verdict was not recorded",
+          message: err instanceof Error ? err.message : String(err),
+        })
       } finally {
         pending.current = false
         setBusy(false)
       }
     },
-    [sample, state.locked, state.counts],
+    [sample, state, ready],
   )
 
   useEffect(() => {
@@ -56,7 +75,7 @@ function Session({ data }: { data: LabelQueue }) {
       // Modified keys belong to the browser: ⌘R is a reload, not a rejection.
       if (e.metaKey || e.ctrlKey || e.altKey) return
 
-      const intent = intentForKey(e.key)
+      const intent = intentForKey(e.key, state.index)
       if (!intent) return
       // A held key must never judge the next image after the first write completes.
       if (e.repeat && (intent.kind === "accept" || intent.kind === "reject")) return
@@ -65,65 +84,71 @@ function Session({ data }: { data: LabelQueue }) {
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [run])
+  }, [run, state.index])
 
   const warning = balanceWarning(state.counts)
   if (!sample) return <p>No images are available for labelling.</p>
-  if (state.locked) return <p>{state.lock_reason}</p>
-  if (state.counts.labelled === state.counts.samples) return <Complete state={state} />
+  const verdict = state.images[state.index % state.page_size].verdict
+  const complete = state.counts.labelled === state.counts.samples
 
   return (
     <section className="space-y-4">
       <Header state={state} />
 
-      <p className="rounded-md border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
-        <span className="font-medium text-foreground">Candidate scores are not shown during labelling.</span>{" "}
-        A verdict given with a score such as <span className="font-mono">DINO 0.94</span> in view
-        is anchored to it, and a threshold fitted to anchored verdicts is circular. This screen
-        receives no scores from the server.
+      <p className="text-sm text-muted-foreground">
+        Candidate scores are not shown during labelling. This keeps human judgements independent.
       </p>
+
+      {state.locked ? <p>{state.lock_reason}</p> : complete && <Complete state={state} />}
 
       {warning && <BalanceWarning minority={warning.minority} n={warning.n} total={
         (state.counts.verdicts.accept ?? 0) + (state.counts.verdicts.reject ?? 0)
       } />}
 
-      <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
-        <figure className="space-y-2">
-          <img
-            src={imageUrl(sample.sample_id)}
-            alt="sample awaiting a verdict"
-            className="w-full rounded-md border border-border object-contain"
-          />
-          {sample.prompt && (
-            <figcaption className="font-mono text-xs text-muted-foreground">
-              {sample.prompt}
-            </figcaption>
+      <div className="grid items-start gap-5 md:grid-cols-[14rem_minmax(0,1fr)]">
+        <LabelList state={state} busy={busy} select={(index) => run({ kind: "select", index })} />
+        <div className="min-w-0 space-y-4" aria-busy={busy}>
+          <div className="flex flex-wrap items-baseline justify-between gap-2" aria-live="polite">
+            <h3 className="break-all font-mono text-sm font-medium">{sample.sample_id}</h3>
+            {verdict && <span className="text-sm">Current verdict · {verdict}</span>}
+          </div>
+          <div key={sample.sample_id} className={sample.has_reference
+            ? "grid items-start gap-3 sm:grid-cols-[2fr_1fr]"
+            : ""}>
+            <figure className="space-y-2">
+              <img
+                src={imageUrl(sample.sample_id)}
+                alt="Image for review"
+                onLoad={() => setImageReady(true)}
+                onError={() => setLoadError("Image could not be loaded.")}
+                className="max-h-[46svh] w-full rounded-md border border-border bg-card object-contain"
+              />
+              {sample.prompt && <figcaption className="text-sm">{sample.prompt}</figcaption>}
+            </figure>
+
+            {sample.has_reference && (
+              <figure className="space-y-1">
+                <img
+                  src={referenceUrl(sample.sample_id)}
+                  alt="Reference"
+                  onLoad={() => setReferenceReady(true)}
+                  onError={() => setLoadError("Reference image could not be loaded.")}
+                  className="max-h-[32svh] w-full rounded-md border border-border bg-card object-contain"
+                />
+                <figcaption className="text-xs text-muted-foreground">Reference image</figcaption>
+              </figure>
+            )}
+          </div>
+
+          {loadError ? (
+            <p role="alert">{loadError} Check the project files and reload.</p>
+          ) : !ready && (
+            <p role="status">{imageReady ? "Loading the reference image…" : "Loading the image…"}</p>
           )}
-        </figure>
-
-        {sample.has_reference && (
-          <figure className="space-y-1">
-            <img
-              src={referenceUrl(sample.sample_id)}
-              alt="the reference photo"
-              className="w-full rounded-md border border-border object-cover"
-            />
-            <figcaption className="text-xs text-muted-foreground">
-              Reference image
-            </figcaption>
-          </figure>
-        )}
+          {!state.locked && <Deciding run={run} busy={busy || !ready} />}
+          {error && <ErrorNote title={error.title} error={error.message} hint="Reload to check the saved verdict." />}
+        </div>
       </div>
-
-      <Deciding run={run} busy={busy} />
-
-      {error && (
-        <ErrorNote
-          error={error}
-          title="That verdict was not recorded"
-          hint="Nothing was saved. The same image is still shown, and the verdict can be given again."
-        />
-      )}
     </section>
   )
 }

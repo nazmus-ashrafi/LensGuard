@@ -14,7 +14,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { Label } from "@/pages/Label"
-
 import type { LabelQueue } from "@/lib/api"
 
 const samples = [
@@ -55,12 +54,26 @@ function mockServer(queue = QUEUE, result = NEXT_IMAGE) {
         writes.push({ url, body: init.body ? JSON.parse(init.body as string) : null })
         return new Response(JSON.stringify(result), { status: 200 })
       }
-      return new Response(JSON.stringify(queue), { status: 200 })
+      if (url.startsWith("/api/label/queue?index=")) {
+        const index = Number(url.split("=")[1])
+        const start = index - index % queue.page_size
+        return Response.json({
+          ...queue, index, sample: samples[index],
+          images: QUEUE.images.slice(start, start + queue.page_size).map(
+            (image) => queue.images.find((i) => i.sample_id === image.sample_id) ?? image,
+          ),
+        })
+      }
+      return Response.json(queue)
     }),
   )
 }
 
-const onFirstImage = () => screen.findByText("a rubber duck on snow")
+async function onFirstImage() {
+  await screen.findByText("a rubber duck on snow")
+  fireEvent.load(screen.getByAltText("Image for review"))
+  fireEvent.load(screen.getByAltText("Reference"))
+}
 
 beforeEach(() => mockServer())
 afterEach(() => vi.unstubAllGlobals())
@@ -115,6 +128,7 @@ describe("the keyboard, as wired", () => {
     await userEvent.keyboard("r")
     expect(writes).toEqual([{ url: "/api/labels/a", body: { verdict: "reject" } }])
     await screen.findByText("a rubber duck at dusk")
+    fireEvent.load(screen.getByAltText("Image for review"))
     fireEvent.keyDown(window, { key: "r", repeat: true })
     expect(writes).toHaveLength(1)
   })
@@ -156,6 +170,75 @@ it("offers no undo action and ignores U after a verdict", async () => {
   await userEvent.keyboard("u")
   expect(writes).toHaveLength(1)
   expect(screen.queryByRole("button", { name: /Undo/ })).toBeNull()
+})
+
+describe("image navigation", () => {
+  it("refuses a verdict until both the image and its reference are visible", async () => {
+    render(<Label />)
+    await screen.findByText("a rubber duck on snow")
+    await userEvent.keyboard("a")
+    expect(writes).toEqual([])
+    fireEvent.load(screen.getByAltText("Image for review"))
+    await userEvent.keyboard("r")
+    expect(writes).toEqual([])
+    fireEvent.error(screen.getByAltText("Reference"))
+    expect(screen.getByText(/Reference image could not be loaded/)).toBeDefined()
+  })
+
+  it("blocks a verdict during navigation and while the new image is loading", async () => {
+    render(<Label />)
+    await onFirstImage()
+    fireEvent.keyDown(window, { key: "ArrowDown" })
+    fireEvent.keyDown(window, { key: "a" })
+    await screen.findByText("a rubber duck at dusk")
+    await userEvent.keyboard("r")
+    expect(writes).toEqual([])
+    fireEvent.load(screen.getByAltText("Image for review"))
+    await userEvent.keyboard("a")
+    expect(writes).toEqual([{ url: "/api/labels/b", body: { verdict: "accept" } }])
+  })
+
+  it("opens a prior verdict without writing and posts its correction once", async () => {
+    mockServer(NEXT_IMAGE)
+    render(<Label />)
+    await screen.findByText("a rubber duck at dusk")
+    await userEvent.click(screen.getByRole("button", { name: "a, accepted" }))
+    await onFirstImage()
+    expect(writes).toEqual([])
+    await userEvent.keyboard("r")
+    await screen.findByText("a rubber duck at dusk")
+    expect(writes).toEqual([{ url: "/api/labels/a", body: { verdict: "reject" } }])
+  })
+
+  it("follows the server past images with a verdict", async () => {
+    const images: LabelQueue["images"] = QUEUE.images.map(
+      (image, i) => i === 1 ? { ...image, verdict: "reject" } : image,
+    )
+    mockServer({ ...QUEUE, images }, { ...NEXT_IMAGE, index: 2, sample: samples[2] })
+    render(<Label />)
+    await onFirstImage()
+    await userEvent.keyboard("a")
+    await screen.findByText("a rubber duck underwater")
+    expect(writes).toHaveLength(1)
+  })
+
+  it("navigates across pages and respects the ends of the list", async () => {
+    mockServer({ ...QUEUE, page_size: 2, images: QUEUE.images.slice(0, 2) })
+    render(<Label />)
+    await onFirstImage()
+    await userEvent.keyboard("{ArrowUp}{ArrowDown}")
+    await screen.findByText("a rubber duck at dusk")
+    await userEvent.keyboard("{ArrowDown}")
+    await screen.findByText("a rubber duck underwater")
+    expect(screen.getByRole("button", { name: "Next page" }).hasAttribute("disabled")).toBe(true)
+    await userEvent.keyboard("{ArrowDown}{ArrowUp}")
+    await screen.findByText("a rubber duck at dusk")
+    await userEvent.click(screen.getByRole("button", { name: "Next page" }))
+    await screen.findByText("a rubber duck underwater")
+    await userEvent.click(screen.getByRole("button", { name: "Previous page" }))
+    await onFirstImage()
+    expect(writes).toEqual([])
+  })
 })
 
 describe("failure and completion", () => {

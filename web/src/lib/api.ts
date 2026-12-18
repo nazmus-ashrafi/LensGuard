@@ -253,7 +253,8 @@ export interface LabelQueue {
   lock_reason: string | null
 }
 
-export const getLabelQueue = () => get<LabelQueue>("/api/label/queue")
+export const getLabelQueue = (index?: number) =>
+  get<LabelQueue>("/api/label/queue" + (index === undefined ? "" : `?index=${index}`))
 
 async function post<T>(path: string, body?: unknown): Promise<T> {
   let response: Response
