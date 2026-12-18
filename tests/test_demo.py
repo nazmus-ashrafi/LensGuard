@@ -19,7 +19,7 @@ from lensguard import demo
 from lensguard.cli import bakeoff, importer
 from lensguard.config import settings
 from lensguard.demo import CORPUS
-from lensguard.ledger import db
+from lensguard.ledger import db, store
 
 ASSET_MARKER = ".demo-assets-ready"
 DEMO_LICENSE = "LICENSE-DREAMBENCH-PLUS"
@@ -46,6 +46,7 @@ def test_packaged_demo_reproduces_the_finding(tmp_path):
     ledger = tmp_path / "lensguard.db"
     with db.open_ledger(ledger) as conn:
         summary = importer.load_demo(conn)
+        assert store.score_snapshots(conn) == {"clipi": "CLIP-I", "dino": "DINO V1", "dinov2": "DINOv2"}
         report, status = bakeoff.run(conn, tmp_path)
 
     assert summary["samples"] == 150
@@ -293,7 +294,6 @@ def test_prepare_demo_builds_the_report_even_when_images_fail(tmp_path, monkeypa
     import shutil
 
     from lensguard.cli import main
-    from lensguard.ledger import store
 
     project = tmp_path / "demo"
     monkeypatch.setattr(demo, "demo_project_dir", lambda: project)

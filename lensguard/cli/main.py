@@ -10,6 +10,7 @@ from __future__ import annotations
 import sys
 import time
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Annotated
 
 import typer
@@ -328,32 +329,40 @@ def import_corpus(
         str | None, typer.Option("--source", help="Declared source for all imported scores.")
     ] = None,
 ) -> None:
-    """Load a pre-scored corpus into a ledger.
+    """Import a CSV of images, scores and human verdicts.
 
-    This is the path for a corpus whose scores and human verdicts already exist. LensGuard
-    records the verdicts as imported; it cannot verify whether the labellers could see
-    candidate scores.
+    Import into a fresh project folder. Each image needs a unique ID, a relative
+    path, a split and a verdict. Include both splits. Each scored metric needs
+    a consistent method and provider. Use --source for a shared provider.
 
-    Each candidate requires one scoring procedure. For separate sources, use
-    <name>_score_source and optionally <name>_score_snapshot in the CSV.
+    Illustrative CSV
+
+    \b
+    sample_id,image,split,verdict,dino_score,dino_score_snapshot,dino_score_source
+    img-001,images/001.png,calibration,accept,0.72,DINO V1,DreamBench++
+    img-002,images/002.png,heldout,reject,0.41,DINO V1,DreamBench++
+
+    LensGuard cannot verify whether the labellers could see candidate scores.
     """
     ledger = csv_path.parent / db.DB_FILENAME
-    existed = ledger.exists()
-    if existed:
-        with db.open_ledger(ledger) as conn:
-            workflow = store.workflow(conn)
-        if workflow:
-            typer.echo(f"This project was already {workflow}. Import into a new project folder.")
-            raise typer.Exit(1)
+    if not csv_path.is_file():
+        typer.echo(f"No CSV file at {csv_path}.")
+        raise typer.Exit(1)
 
     name = project or _project_name(ledger.parent)
 
     try:
-        with db.open_ledger(ledger) as conn:
-            summary = importer.load(conn, csv_path, project=name, source=source)
-    except importer.CorpusError as exc:
-        if not existed:
-            ledger.unlink(missing_ok=True)
+        if ledger.exists():
+            with db.open_ledger(ledger) as conn:
+                summary = importer.load(conn, csv_path, project=name, source=source)
+        else:
+            # Publish a complete database only. A racing import cannot replace or delete it.
+            with TemporaryDirectory(dir=ledger.parent) as scratch:
+                temporary = Path(scratch) / db.DB_FILENAME
+                with db.open_ledger(temporary) as conn:
+                    summary = importer.load(conn, csv_path, project=name, source=source)
+                ledger.hardlink_to(temporary)
+    except (importer.CorpusError, OSError) as exc:
         typer.secho(f"✗ {exc}", fg=typer.colors.RED)
         raise typer.Exit(1) from None
 
@@ -371,11 +380,7 @@ def import_corpus(
         for candidate, n in sorted(summary["candidates"].items()):
             note = "" if n == total else f"   ← only {n} of {total}"
             typer.echo(f"    {candidate:<12} {n:>4}{note}")
-    # A corpus arrives either ready to derive from or waiting to be judged, and pointing at
-    # `bake-off` before a single verdict exists sends someone to a screen that can only tell
-    # them there is nothing to report.
-    nxt = "lensguard bake-off" if summary["labelled"] else "lensguard label"
-    typer.echo(f"\n  Next: {nxt}\n")
+    typer.echo("\n  Run `lensguard bake-off` to evaluate the imported scores.\n")
 
 
 def _score_corpus(conn, project_root: Path) -> bool:  # noqa: ANN001 - sqlite3.Connection

@@ -15,6 +15,7 @@ An empty score cell means the candidate did not score that sample.
 from __future__ import annotations
 
 import csv
+import math
 import sqlite3
 from pathlib import Path
 
@@ -47,34 +48,121 @@ def candidate_columns(fieldnames: list[str]) -> dict[str, str]:
     }
 
 
-def _declaration(value: str | None) -> str | None:
-    text = (value or "").strip()
-    if text and not text.isprintable():
-        raise CorpusError("Score sources and model snapshots must be printable, single-line text.")
-    return text or None
+def _read(path: Path) -> tuple[list[dict[str, str]], dict[str, str]]:
+    try:
+        with path.open(newline="", encoding="utf-8-sig") as fh:
+            reader = csv.DictReader(fh, strict=True)
+            fields = reader.fieldnames or []
+            if len(set(fields)) != len(fields):
+                raise CorpusError("Row 1 contains duplicate CSV column names.")
+            missing = [key for key in REQUIRED if key not in fields]
+            if missing:
+                raise CorpusError(f"Row 1 is missing required columns: {', '.join(missing)}.")
+            rows = []
+            for line, row in enumerate(reader, 2):
+                if None in row:
+                    raise CorpusError(f"Row {line} has more values than CSV columns.")
+                rows.append({key: (value or "").strip() for key, value in row.items()})
+    except (OSError, UnicodeError, csv.Error) as exc:
+        raise CorpusError(f"Cannot read {path}: {exc}") from exc
+    if not rows:
+        raise CorpusError(f"{path.name} has a header but no rows.")
+    candidates = candidate_columns(fields)
+    if not candidates:
+        raise CorpusError("Row 1 needs at least one <metric>_score column.")
+    return rows, candidates
+
+
+def _validate_rows(rows: list[dict], candidates: dict[str, str], source: str) -> None:
+    seen = {}
+    splits = set()
+    scored = False
+    for line, row in enumerate(rows, 2):
+        for key in REQUIRED:
+            if not row[key]:
+                raise CorpusError(f"Row {line} is missing `{key}`.")
+        sid = row["sample_id"]
+        if sid in seen:
+            raise CorpusError(f"Row {line} repeats `sample_id` {sid!r} from row {seen[sid]}.")
+        seen[sid] = line
+        row["split"] = row["split"].lower()
+        row["verdict"] = row["verdict"].lower()
+        if row["split"] not in store.SPLITS:
+            raise CorpusError(f"Row {line} needs `split` set to calibration or heldout.")
+        splits.add(row["split"])
+        if row["verdict"] not in ("accept", "reject"):
+            raise CorpusError(f"Row {line} needs `verdict` set to accept or reject.")
+
+        for name, column in candidates.items():
+            if not row[column]:
+                continue
+            scored = True
+            try:
+                value = float(row[column])
+            except ValueError:
+                raise CorpusError(f"Row {line} needs a number in `{column}`.") from None
+            if not math.isfinite(value):
+                raise CorpusError(f"Row {line} needs a finite number in `{column}`.")
+            for suffix, label in (("snapshot", "method declaration"), ("source", "provider")):
+                field = f"{column}_{suffix}"
+                text = row.get(field) or (source if suffix == "source" else "")
+                if not text:
+                    raise CorpusError(
+                        f"Row {line} is missing `{field}`. Enter the same {label} used on "
+                        f"the other scored {name.upper()} rows."
+                    )
+                if not text.isprintable():
+                    raise CorpusError(f"Row {line} needs printable single-line text in `{field}`.")
+    if len(splits) != 2:
+        missing = next(split for split in store.SPLITS if split not in splits)
+        raise CorpusError(f"Row {len(rows) + 1} ends the CSV without a `split` of {missing}.")
+    if not scored:
+        columns = ", ".join(candidates.values())
+        raise CorpusError(f"Rows 2 to {len(rows) + 1} need at least one score in {columns}.")
 
 
 def _score_declarations(
-    rows: list[dict], candidates: dict[str, str], source: str | None
-) -> dict[str, tuple[str | None, str | None]]:
-    default = _declaration(source)
+    rows: list[dict], candidates: dict[str, str], source: str
+) -> dict[str, tuple[str, str]]:
     declarations = {}
-    for name, column in candidates.items():
-        for line, row in enumerate(rows, start=2):
-            if not (row.get(column) or "").strip():
+    for line, row in enumerate(rows, 2):
+        for name, column in candidates.items():
+            provider = row.get(f"{column}_source") or source
+            if source and provider != source:
+                raise CorpusError(f"Row {line} `{column}_source` conflicts with --source.")
+            if not row[column]:
                 continue
-            declared = _declaration(row.get(f"{column}_source"))
-            snapshot = _declaration(row.get(f"{column}_snapshot"))
-            if default and declared and declared != default:
-                raise CorpusError(f"line {line}: {name!r} score source conflicts with --source.")
-            identity = (declared or default, snapshot)
-            if name in declarations and declarations[name] != identity:
+            snapshot = row[f"{column}_snapshot"]
+            first = declarations.setdefault(name, (provider, snapshot))
+            if first != (provider, snapshot):
+                field = "source" if first[0] != provider else "snapshot"
                 raise CorpusError(
-                    f"line {line}: {name!r} requires one score source and model snapshot. "
-                    "Use consistent declarations or separate score columns."
+                    f"Row {line} has a conflicting `{column}_{field}`. "
+                    f"Use the same declaration on all scored {name.upper()} rows."
                 )
-            declarations[name] = identity
     return declarations
+
+
+def _manifest(path: Path, rows: list[dict], candidates: dict[str, str]) -> dict:
+    root = path.parent.resolve()
+    found = config_file.find(root)
+    try:
+        manifest = inputs.capture(
+            root, [path.name], list(candidates), workflow="imported",
+            config=config_file.load(found) if found else None,
+        )
+    except (inputs.InputError, config_file.ConfigError) as exc:
+        raise CorpusError(str(exc)) from exc
+    files = manifest["files"]
+    for line, row in enumerate(rows, 2):
+        for field in ("image", "reference"):
+            name = row.get(field)
+            if name and name not in files:
+                try:
+                    files[name] = inputs.digest(root, name)
+                except inputs.InputError as exc:
+                    raise CorpusError(f"Row {line} `{field}`: {exc}") from exc
+    return manifest
 
 
 def load(
@@ -93,137 +181,49 @@ def _load(conn, csv_path: Path, project: str, source: str | None, *, packaged: b
     workflow = store.workflow(conn)
     if workflow:
         raise CorpusError(f"This project was already {workflow}. Import into a new project folder.")
-    if not csv_path.exists():
-        raise CorpusError(f"no such file: {csv_path}")
-
-    with csv_path.open(newline="", encoding="utf-8") as fh:
-        reader = csv.DictReader(fh)
-        fieldnames = reader.fieldnames or []
-        if len(set(fieldnames)) != len(fieldnames):
-            raise CorpusError("Duplicate CSV column names. Each candidate needs a unique name.")
-        missing = [c for c in REQUIRED if c not in fieldnames]
-        if missing:
-            raise CorpusError(
-                f"{csv_path.name} is missing required column(s): {', '.join(missing)}. "
-                f"Required: {', '.join(REQUIRED)}."
-            )
-        candidates = candidate_columns(fieldnames)
-        rows = list(reader)
-
-    if not rows:
-        raise CorpusError(f"{csv_path.name} has a header but no rows.")
-    for line, row in enumerate(rows, start=2):
-        if None in row:
-            raise CorpusError(f"line {line}: more values than CSV columns.")
-
-    # A corpus with no scores is only a problem if it also carries verdicts: that is a
-    # bake-off corpus with nothing to compare its verdicts against. With neither, it is a
-    # corpus waiting to be labelled — which is what `lensguard label` is for, and refusing
-    # it would leave the Label screen with no way to reach a project at all.
-    #
-    # ⚠️ This is `import` standing in for `prepare`, which is the real entrance for
-    # unlabelled images and which also freezes the split and pre-fetches weights. `import`
-    # takes the split from the CSV and fetches nothing.
-    if not candidates and any((row.get("verdict") or "").strip() for row in rows):
-        raise CorpusError(
-            f"{csv_path.name} has verdicts but no '<name>_score' columns, so there is "
-            "nothing to compare those verdicts against."
-        )
-
-    declarations = _score_declarations(rows, candidates, source)
-    declaration_columns = {
+    rows, candidates = _read(csv_path)
+    if packaged:
+        for row in rows:
+            for name, method in demo.SCORE_METHODS.items():
+                row[f"{name}_score_snapshot"] = method
+    default = (source or "").strip()
+    _validate_rows(rows, candidates, default)
+    manifest = None if packaged else _manifest(csv_path, rows, candidates)
+    declarations = _score_declarations(rows, candidates, default)
+    reserved = RESERVED | set(candidates.values()) | {
         f"{column}_{field}" for column in candidates.values() for field in ("source", "snapshot")
     }
-    if not packaged:
-        files = [csv_path.name]
+    scores_written = dict.fromkeys(candidates, 0)
+    with conn:
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        if store.workflow(conn):
+            raise CorpusError("An experiment already exists in this project folder.")
+        store.set_project(conn, project)
+        if manifest:
+            store.record_inputs(conn, manifest)
         for row in rows:
-            files.extend((row[k] or "").strip() for k in ("image", "reference") if row.get(k))
-        found = config_file.find(csv_path.parent)
-        try:
-            manifest = inputs.capture(
-                csv_path.parent, files, list(candidates), workflow="imported",
-                config=config_file.load(found) if found else None,
+            sid = row["sample_id"]
+            metadata = {k: v for k, v in row.items() if v and k not in reserved}
+            store.add_sample(
+                conn, sid, row["split"], row["image"],
+                prompt=row.get("prompt") or None, reference=row.get("reference") or None,
+                metadata=metadata or None,
             )
-        except (inputs.InputError, config_file.ConfigError) as exc:
-            raise CorpusError(str(exc)) from exc
-    store.set_project(conn, project)
-    if not packaged:
-        store.record_inputs(conn, manifest)
-    scores_written = {name: 0 for name in candidates}
-    labelled = 0
-
-    for line, row in enumerate(rows, start=2):  # header is line 1
-        sample_id = (row.get("sample_id") or "").strip()
-        if not sample_id:
-            raise CorpusError(f"{csv_path.name} line {line}: empty sample_id")
-
-        split = (row.get("split") or "").strip().lower()
-        if split not in store.SPLITS:
-            raise CorpusError(
-                f"{csv_path.name} line {line}: split {split!r} is not one of "
-                f"{', '.join(store.SPLITS)}"
-            )
-
-        metadata = {
-            col: value.strip()
-            for col, value in row.items()
-            if col not in RESERVED
-            and col not in declaration_columns
-            and not col.endswith(SCORE_SUFFIX)
-            and (value or "").strip()
-        }
-        store.add_sample(
-            conn,
-            sample_id,
-            split,
-            image=(row.get("image") or "").strip(),
-            prompt=(row.get("prompt") or "").strip() or None,
-            reference=(row.get("reference") or "").strip() or None,
-            metadata=metadata or None,
-        )
-
-        for candidate, column in candidates.items():
-            raw = (row.get(column) or "").strip()
-            if not raw:
-                continue  # not scored — distinct from scored zero, and left absent
-            try:
-                value = float(raw)
-            except ValueError:
-                raise CorpusError(
-                    f"{csv_path.name} line {line}: {column}={raw!r} is not a number"
-                ) from None
-            declared, snapshot = declarations[candidate]
-            store.add_score(
-                conn, sample_id, candidate, value, model_snapshot=snapshot,
-                origin=store.IMPORTED, source=declared,
-            )
-            scores_written[candidate] += 1
-
-        verdict = (row.get("verdict") or "").strip().lower() or None
-        if verdict is not None and verdict not in ("accept", "reject"):
-            raise CorpusError(
-                f"{csv_path.name} line {line}: verdict {verdict!r} is not accept or reject"
-            )
-        if verdict is not None:
+            for candidate, column in candidates.items():
+                if row[column]:
+                    provider, snapshot = declarations[candidate]
+                    store.add_score(
+                        conn, sid, candidate, float(row[column]), model_snapshot=snapshot,
+                        origin=store.IMPORTED, source=provider,
+                    )
+                    scores_written[candidate] += 1
             store.add_label(
-                conn,
-                sample_id,
-                verdict,
-                # A CSV says what a human decided; it says nothing about the conditions
-                # they decided under. This tool did not run the labelling session, cannot
-                # tell whether a score was on screen at the time, and so records the one
-                # thing it does know — that the verdict was imported. `scores_were_blind`
-                # is left False because it is a claim we would be making up, and
-                # `label_provenance` is what the report reads to say so honestly.
-                provenance=store.IMPORTED,
-                scores_were_blind=False,
+                conn, sid, row["verdict"], provenance=store.IMPORTED, scores_were_blind=False,
             )
-            labelled += 1
-
-    conn.commit()
     return {
         "samples": len(rows),
-        "labelled": labelled,
+        "labelled": len(rows),
         "candidates": scores_written,
         "counts": store.counts(conn),
     }

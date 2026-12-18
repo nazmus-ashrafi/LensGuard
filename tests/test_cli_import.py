@@ -1,10 +1,4 @@
-"""The `import` command's ledger-file lifecycle.
-
-`db.open_ledger` creates and migrates the ledger file the moment the command opens it —
-before the importer has read a line of the CSV. If a rejected CSV leaves that empty ledger
-behind, the command's own "already exists" guard then blocks the retry, forcing a manual
-`rm` before a corrected CSV can be imported. These pin the cleanup.
-"""
+"""Rejected CSVs must leave the project ready for a corrected import."""
 
 from __future__ import annotations
 
@@ -46,6 +40,7 @@ def test_help_describes_imported_label_blindness_as_unverified():
     output = " ".join(unstyle(result.output).split())
 
     assert result.exit_code == 0
+    assert "img-001,images/001.png,calibration,accept,0.72,DINO V1,DreamBench++" in output
     assert (
         "cannot verify whether the labellers could see candidate scores" in output
     )
@@ -62,8 +57,6 @@ def test_rejected_import_removes_the_ledger_it_created(tmp_path):
     )
 
     assert result.exit_code == 1
-    # The bug this guards: open_ledger created the file before the CSV was validated, so a
-    # rejected import leaves an empty ledger, and re-running hits "already exists".
     assert not ledger.exists()
 
 
@@ -73,9 +66,9 @@ def test_a_good_import_keeps_its_ledger(tmp_path):
         (tmp_path / name).write_bytes(b"image")
     good_csv = tmp_path / "corpus.csv"
     good_csv.write_text(
-        "sample_id,split,image,verdict,clip_score\n"
-        "a,calibration,a.png,accept,0.9\n"
-        "b,heldout,b.png,reject,0.1\n",
+        "sample_id,split,image,verdict,clip_score,clip_score_snapshot,clip_score_source\n"
+        "a,calibration,a.png,accept,0.9,v1,self\n"
+        "b,heldout,b.png,reject,0.1,v1,self\n",
         encoding="utf-8",
     )
     ledger = tmp_path / "lensguard.db"
@@ -103,3 +96,53 @@ def test_missing_ledger_names_both_entry_points(tmp_path, command):
     assert result.exit_code == 1
     assert str(tmp_path / "lensguard.db") in result.output
     assert "lensguard prepare" in result.output and "lensguard import" in result.output
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("sample_id", ""), ("sample_id", "a"), ("image", ""), ("image", "missing.png"),
+    ("split", "test"), ("split", "calibration"), ("verdict", ""),
+    ("verdict", "maybe"), ("dino_score", "NaN"), ("dino_score", "oops"),
+    ("dino_score_snapshot", ""), ("dino_score_source", ""),
+    ("dino_score_source", "other"), ("dino_score_snapshot", "v2"),
+])
+def test_invalid_rows_name_the_field_and_allow_retry(tmp_path, field, value):
+    csv = tmp_path / "scores.csv"
+    (tmp_path / "a.png").write_bytes(b"image")
+    header = "sample_id,image,split,verdict,dino_score,dino_score_snapshot,dino_score_source"
+    first = "a,a.png,calibration,accept,0.8,v1,self"
+    last = "b,a.png,heldout,reject,0.2,v1,self"
+    bad = last.split(",")
+    bad[header.split(",").index(field)] = value
+    csv.write_text("\n".join([header, first, ",".join(bad)]))
+    result = runner.invoke(app, ["import", str(csv)])
+    assert result.exit_code == 1 and "Row 3" in result.output and field in result.output, result.output
+    assert not (tmp_path / db.DB_FILENAME).exists()
+    csv.write_text("\n".join([header, first, last]))
+    assert runner.invoke(app, ["import", str(csv)]).exit_code == 0
+
+
+def test_completeness_precedes_declaration_consistency(tmp_path):
+    path = tmp_path / "scores.csv"
+    (tmp_path / "a.png").write_bytes(b"image")
+    path.write_text(
+        "sample_id,image,split,verdict,dino_score,dino_score_snapshot,dino_score_source\n"
+        "a,a.png,calibration,accept,0.8,v1,self\n"
+        "b,a.png,heldout,reject,0.2,v2,self\n"
+        "c,a.png,heldout,reject,0.1,,self\n"
+    )
+    result = runner.invoke(app, ["import", str(path)])
+    assert "Row 4 is missing `dino_score_snapshot`" in result.output
+    assert not (tmp_path / db.DB_FILENAME).exists()
+
+
+def test_import_needs_at_least_one_actual_score(tmp_path):
+    path = tmp_path / "scores.csv"
+    (tmp_path / "a.png").write_bytes(b"image")
+    path.write_text(
+        "sample_id,image,split,verdict,dino_score\n"
+        "a,a.png,calibration,accept,\n"
+        "b,a.png,heldout,reject,\n"
+    )
+    result = runner.invoke(app, ["import", str(path)])
+    assert result.exit_code == 1 and "dino_score" in result.output
+    assert not (tmp_path / db.DB_FILENAME).exists()

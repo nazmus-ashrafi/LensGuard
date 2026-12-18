@@ -39,6 +39,8 @@ REDISTRIBUTION_FILES = ("LICENSE-DREAMBENCH-PLUS", "NOTICE")
 #: The project name the demo ledger is created under.
 PROJECT_NAME = "DreamBench++ · concept preservation"
 SCORE_SOURCE = "DreamBench++"
+# Published method names. The exact checkpoint revisions were not reported.
+SCORE_METHODS = {"clipi": "CLIP-I", "dino": "DINO V1", "dinov2": "DINOv2"}
 
 #: Identifies the packaged demo without relying on its display name or cache path.
 MARKER = ".lensguard-demo"

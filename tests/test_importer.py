@@ -26,7 +26,20 @@ def _write(tmp_path, header: str, *rows: str):
         image.parent.mkdir(exist_ok=True)
         image.write_bytes(b"image")
     csv_path = tmp_path / "corpus.csv"
-    csv_path.write_text(header + "\n" + "\n".join(rows) + "\n")
+    fields = header.split(",")
+    data = [row.split(",") for row in rows]
+    if len(data) == 1:
+        other = data[0].copy()
+        other[:2] = ["b", "heldout"]
+        data.append(other)
+    for column in importer.candidate_columns(fields).values():
+        for suffix, default in (("source", "self"), ("snapshot", "v1")):
+            key = f"{column}_{suffix}"
+            if key not in fields:
+                fields.append(key)
+                for row in data:
+                    row.append(default if row[fields.index(column)] else "")
+    csv_path.write_text("\n".join(",".join(row) for row in [fields, *data]))
     return csv_path
 
 
@@ -38,7 +51,7 @@ def test_conflicting_score_declarations_are_refused_before_writing(tmp_path, led
         "a,calibration,a.png,accept,0.8,first",
         "b,heldout,b.png,reject,0.1,second",
     )
-    with pytest.raises(importer.CorpusError, match="dino"):
+    with pytest.raises(importer.CorpusError, match=field):
         importer.load(ledger, csv_path, project="p")
     assert store.counts(ledger)["samples"] == 0
 
@@ -143,34 +156,20 @@ class TestImportedVerdictsClaimOnlyWhatIsKnown:
         )
 
 
+def test_import_requires_scores_and_verdicts(tmp_path, ledger):
+    path = _write(
+        tmp_path, "sample_id,split,image,verdict",
+        "a,calibration,a.png,", "b,heldout,b.png,",
+    )
+    with pytest.raises(importer.CorpusError, match="_score"):
+        importer.load(ledger, path, project="p")
+    assert store.project_name(ledger) is None
 
-class TestACorpusWaitingToBeLabelled:
-    """`import` accepts an unscored, unlabelled corpus — it is a labelling queue.
 
-    Scores and verdicts are refused together or accepted together for a reason: verdicts
-    with no scores is a bake-off corpus with nothing to compare against, while neither is
-    simply a project that has not started yet.
-    """
-
-    def test_an_unscored_unlabelled_corpus_loads(self, tmp_path, ledger):
-        csv_path = _write(
-            tmp_path,
-            "sample_id,split,image,prompt,verdict",
-            "a,calibration,images/a.png,a duck,",
-            "b,heldout,images/b.png,a duck at dusk,",
-        )
-        summary = importer.load(ledger, csv_path, project="p")
-        assert summary["samples"] == 2
-        assert summary["labelled"] == 0
-        assert [row["verdict"] for row in store.label_page(ledger, 0, 2)] == [None, None], (
-            "an imported labelling corpus must arrive in the Label screen's queue"
-        )
-
-    def test_verdicts_with_no_scores_are_still_refused(self, tmp_path, ledger):
-        csv_path = _write(
-            tmp_path,
-            "sample_id,split,image,verdict",
-            "a,calibration,images/a.png,accept",
-        )
-        with pytest.raises(importer.CorpusError, match="nothing to compare"):
-            importer.load(ledger, csv_path, project="p")
+def test_import_refuses_a_second_experiment_without_altering_the_first(tmp_path, ledger):
+    csv = _write(tmp_path, "sample_id,split,image,verdict,x_score", "a,calibration,a.png,accept,0.9")
+    importer.load(ledger, csv, project="original")
+    with pytest.raises(importer.CorpusError, match="already imported"):
+        importer.load(ledger, csv, project="second")
+    assert store.project_name(ledger) == "original"
+    assert len(store.latest_labels(ledger)) == 2
