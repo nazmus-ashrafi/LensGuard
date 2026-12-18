@@ -328,11 +328,6 @@ class TestInputsAreValidatedBeforeAnythingIsFrozen:
         assert store.counts(conn)["samples"] == 0
         assert store.split_freeze(conn) is None
 
-    def test_an_import_shaped_config_is_sent_to_the_right_command(self, tmp_path, conn):
-        cfg = parse({"dataset": {"source": "import", "path": "corpus.csv"}})
-        with pytest.raises(prepare.PrepareError, match="lensguard import"):
-            prepare.prepare(conn, cfg, project_root=tmp_path)
-
 
 class TestMetadataTravels:
     def test_the_prompt_and_extra_columns_reach_the_ledger(self, tmp_path, conn):

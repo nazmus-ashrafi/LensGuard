@@ -1,10 +1,4 @@
-"""`lensguard.yaml` — the hand-authored project config.
-
-Two files matter more than any single field, and both are asserted verbatim below: the
-minimal nine-line one, which is the product's whole argument for having no setup
-screens, and a DreamBench++ one, which is the richest thing the schema has to express. If
-either stops parsing, the documented config and the code have diverged.
-"""
+"""Validate project paths, split settings and candidate declarations."""
 
 from __future__ import annotations
 
@@ -33,20 +27,7 @@ candidates:
 # The config a benchmark team would write.
 DREAMBENCH_CONFIG = """
 project: dreambench-concept
-description: >
-  Which reference-identity metric best predicts human concept-preservation judgement?
-
-dataset:
-  source: import
-  path: corpus.csv
-
-labels:
-  provenance: imported
-  type: rating
-  dimension: concept_preservation
-  scale: [0, 4]
-  binarise:
-    accept_when: "rating >= 3"
+images: ./images
 
 split:
   group_by: reference
@@ -55,7 +36,6 @@ split:
 
 candidates:
   - name: clip-i
-    column: clipi_score
     higher_is_better: true
     measures: "Does the output keep the reference subject's identity?"
     misses: "Blind to the prompt."
@@ -85,15 +65,12 @@ class TestTheNineLineFile:
 
     def test_the_unwritten_blocks_take_the_story_defaults(self, tmp_path):
         p = cfg.load(write(tmp_path, STORY_CONFIG))
-        assert p.labels.type == "verdict"
-        assert p.labels.provenance == "studio"
         assert p.split_config.seed == 42
         assert p.split_config.group_by is None
 
-    def test_a_bare_candidate_name_needs_no_column(self, tmp_path):
+    def test_a_bare_candidate_name_defaults_to_higher_is_better(self, tmp_path):
         p = cfg.load(write(tmp_path, STORY_CONFIG))
         clip = p.candidate_list[0]
-        assert clip.column is None
         assert clip.higher_is_better is True
 
 
@@ -111,15 +88,6 @@ class TestTheDreamBenchFile:
     def test_it_parses(self, tmp_path):
         p = cfg.load(write(tmp_path, DREAMBENCH_CONFIG))
         assert p.project == "dreambench-concept"
-        assert p.dataset.source == "import"
-        assert p.labels.type == "rating"
-        assert p.labels.scale == (0, 4)
-        assert p.labels.binarise.accept_when == "rating >= 3"
-
-    def test_failure_tags_are_refused(self, tmp_path):
-        path = write(tmp_path, "images: ./images\nlabels:\n  failure_tags: [BLUR]\n")
-        with pytest.raises(cfg.ConfigError, match="failure_tags"):
-            cfg.load(path)
 
     def test_the_grouping_column_survives(self, tmp_path):
         p = cfg.load(write(tmp_path, DREAMBENCH_CONFIG))
@@ -127,7 +95,6 @@ class TestTheDreamBenchFile:
 
     def test_a_candidate_carries_its_direction_and_its_blind_spot(self, tmp_path):
         c = cfg.load(write(tmp_path, DREAMBENCH_CONFIG)).candidate_list[0]
-        assert c.column == "clipi_score"
         assert c.higher_is_better is True
         assert "Blind to the prompt" in c.misses
 
@@ -161,16 +128,18 @@ class TestValidationSaysWhatToFix:
         with pytest.raises(cfg.ConfigError, match="canditates"):
             cfg.load(write(tmp_path, "images: ./x\ncanditates: [clip]\n"))
 
-    def test_a_rating_project_must_declare_how_it_binarises(self, tmp_path):
-        with pytest.raises(cfg.ConfigError, match="binarise"):
-            cfg.load(write(tmp_path, "images: ./x\nlabels:\n  type: rating\n"))
-
-    def test_a_verdict_project_may_not_declare_a_binarisation(self, tmp_path):
-        # It would be read by nothing, and a rule that looks pre-registered but is inert
-        # is worse than no rule.
-        bad = "images: ./x\nlabels:\n  type: verdict\n  binarise:\n    accept_when: 'r >= 3'\n"
-        with pytest.raises(cfg.ConfigError, match="binarise"):
-            cfg.load(write(tmp_path, bad))
+    @pytest.mark.parametrize(("key", "setting"), [
+        ("labels", "labels: {type: verdict}"),
+        ("dataset", "dataset: {source: import, path: corpus.csv}"),
+        ("description", "description: sample"),
+        ("column", "candidates: [{name: clip, column: clip_score}]"),
+    ])
+    def test_unused_settings_are_refused_by_name(self, tmp_path, key, setting):
+        with pytest.raises(cfg.ConfigError, match=key) as exc:
+            cfg.load(write(tmp_path, f"images: ./images\n{setting}\n"))
+        if key == "column":
+            assert "candidates.0.column:" in str(exc.value)
+            assert "valid string" not in str(exc.value)
 
     def test_a_held_out_fraction_outside_the_open_unit_interval_is_refused(self, tmp_path):
         for bad in ("0.0", "1.0", "1.5"):

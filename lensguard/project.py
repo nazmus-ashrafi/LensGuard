@@ -1,42 +1,17 @@
-"""`lensguard.yaml` — the project config, authored by hand.
+"""Read the hand-written project configuration in lensguard.yaml.
 
-**This is not `config.py`.** The two are different layers and confusing them is how a
-derived number ends up looking like a setting:
-
-- `config.py` — *our* internal settings. Model ids, limits, ports.
-- `lensguard.yaml` — *the user's* experiment. Which images, which candidates, what a
-  verdict means. Authoritative and hand-edited; the Studio never writes it.
-- `lensguard.json` — the *derivation's* output. Read-only forever.
-
-🔴 **A threshold never appears in any of them but the third.** It is fitted evidence, not
-configuration, and a threshold a human can edit is a threshold a human can fudge.
-
-## Why almost everything is optional
-
-The product makes a load-bearing claim about this file: nine lines, three of which are
-never touched. That compactness is the entire argument for having no setup
-screens, so the minimal file has to stay minimal:
-
-    images:   ./renders
-    metadata: ./metadata.csv
-
-    sample: 150
-    split:  0.7
-
-    candidates: [clip, dino]
-
-Optional fields let a third-party benchmark declare ordinal ratings and candidate
-explanations without complicating the minimal configuration. Defaults are
-chosen to match the minimal config exactly, because a default nobody sees is a decision made on
-their behalf.
+The project selects images, metadata, sampling, the calibration split and
+candidates. Candidate declarations can specify score direction and describe
+what each metric measures or misses. Internal settings live in config.py.
+Only the frozen lensguard.json records fitted thresholds.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 CONFIG_FILENAME = "lensguard.yaml"
 
@@ -57,58 +32,9 @@ class Candidate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str
-    # Present only for an imported corpus that carries scores. A candidate LensGuard
-    # computes itself needs no column — it produces the values.
-    column: str | None = None
     higher_is_better: bool = True
     measures: str = ""
     misses: str = ""
-
-
-class Binarise(BaseModel):
-    """How an ordinal rating becomes accept/reject.
-
-    🔴 This rule must be written down **before** any score is seen and never revised
-    afterwards. Two fitted parameters — a binarisation cut chosen after looking at the
-    result, plus a fitted threshold — is a way to manufacture a positive J out of noise.
-    Putting the rule in a file a reviewer can read is what makes the pre-registration real
-    rather than asserted.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    accept_when: str = Field(description="e.g. 'rating >= 3'")
-
-
-class Labels(BaseModel):
-    """The label format and its provenance."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    # 'verdict' records a blind accept or reject decision in the Studio.
-    # 'rating' — an ordinal judgement from elsewhere, cut into accept/reject by `binarise`.
-    type: Literal["verdict", "rating"] = "verdict"
-    # Whether LensGuard collected these labels itself. It is recorded per row in the
-    # ledger; this declares what to expect for labels that arrive by import.
-    provenance: Literal["studio", "imported"] = "studio"
-    dimension: str = ""
-    scale: tuple[int, int] | None = None
-    binarise: Binarise | None = None
-
-    @model_validator(mode="after")
-    def _check_shape(self) -> Labels:
-        if self.type == "rating" and self.binarise is None:
-            raise ValueError(
-                "labels.type is 'rating', so labels.binarise is required — an ordinal "
-                "rating cannot become accept/reject without a declared rule, and that "
-                "rule must be fixed before any score is seen"
-            )
-        if self.type == "verdict" and self.binarise is not None:
-            raise ValueError(
-                "labels.binarise only applies to labels.type 'rating'; a verdict is "
-                "already accept/reject"
-            )
-        return self
 
 
 class Split(BaseModel):
@@ -124,26 +50,14 @@ class Split(BaseModel):
     group_by: str | None = None
 
 
-class Dataset(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    # 'scan' — a folder of images plus a metadata CSV, the usual path.
-    # 'import' — a single CSV that already carries scores and verdicts.
-    source: Literal["scan", "import"] = "scan"
-    path: Path | None = None
-
-
 class Project(BaseModel):
     """A whole `lensguard.yaml`."""
 
     model_config = ConfigDict(extra="forbid")
 
     project: str = "corpus"
-    description: str = ""
-
-    images: Path | None = None
+    images: Path
     metadata: Path | None = None
-    dataset: Dataset | None = None
 
     sample: int | None = Field(default=None, gt=0)
     # The minimal config writes `split: 0.7` — the calibration share, which reads more naturally
@@ -157,16 +71,6 @@ class Project(BaseModel):
     split: Annotated[float, Field(gt=0.0, lt=1.0)] | Split | None = None
 
     candidates: list[str | Candidate] = Field(default_factory=list)
-    labels: Labels = Field(default_factory=Labels)
-
-    @model_validator(mode="after")
-    def _needs_somewhere_to_read_images(self) -> Project:
-        if self.images is None and self.dataset is None:
-            raise ValueError(
-                "a project needs either `images:` (a folder to scan) or `dataset:` "
-                "(a CSV to import); it has neither"
-            )
-        return self
 
     @property
     def split_config(self) -> Split:
@@ -193,6 +97,8 @@ def _key(error: dict[str, Any]) -> str:
     one line naming `split`.
     """
     parts = [str(p) for p in error["loc"]]
+    if parts[:1] == ["candidates"] and parts[2:3] == ["Candidate"]:
+        return ".".join(parts[:2] + parts[3:])
     if len(parts) > 1 and not parts[-1].islower():
         parts = parts[:-1]  # a model name, e.g. `Split`
     elif len(parts) > 1 and "-" in parts[-1]:
@@ -204,6 +110,10 @@ def _describe(errors: list[dict[str, Any]]) -> str:
     """Every problem as one line each, one line per key."""
     seen: dict[str, str] = {}
     for error in errors:
+        # A candidate written as a mapping only needs the errors from the mapping branch.
+        loc = error["loc"]
+        if loc[:1] == ("candidates",) and loc[2:] == ("str",) and isinstance(error["input"], dict):
+            continue
         # First message per key wins: union branches are reported in declaration order, so
         # the first is the one matching how the value was actually written.
         seen.setdefault(_key(error), error["msg"])

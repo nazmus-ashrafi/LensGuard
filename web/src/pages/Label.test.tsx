@@ -22,7 +22,6 @@ const QUEUE = {
     { sample_id: "c", prompt: "a rubber duck underwater", has_reference: false },
   ],
   counts: { samples: 3, labelled: 0, verdicts: {} },
-  label_type: "verdict" as const,
 }
 
 /** Every POST the screen made, in order. The subject of most assertions below. */

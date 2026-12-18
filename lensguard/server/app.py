@@ -111,7 +111,6 @@ def create_app(project_root: Path, *, screen: Literal["label", "report"] = "repo
                 "candidates": store.candidates_present(conn),
                 "score_provenance": project_sources(conn),
                 "coverage": store.coverage(conn),
-                "description": config.description if config else "",
                 "explanations": [
                     {
                         "candidate": c.name,
@@ -200,7 +199,6 @@ def create_app(project_root: Path, *, screen: Literal["label", "report"] = "repo
         try:
             return {
                 "queue": store.unlabelled_samples(conn),
-                "label_type": config.labels.type if config else "verdict",
                 "counts": _label_state(conn),
             }
         finally:

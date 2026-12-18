@@ -215,12 +215,6 @@ def prepare(
             "new project directory instead."
         )
 
-    if config.images is None:
-        raise PrepareError(
-            "this config has no `images:` folder — it describes an imported corpus. "
-            "Use `lensguard import` for that."
-        )
-
     images_dir = (project_root / config.images).resolve()
     images = scan_images(images_dir)
 

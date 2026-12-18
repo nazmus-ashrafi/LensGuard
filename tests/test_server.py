@@ -475,7 +475,6 @@ class TestUndo:
 
 CONFIG = """
 project: configured-project
-description: Which identity metric predicts human judgement?
 
 images: ./images
 
@@ -506,19 +505,12 @@ class TestTheConfigReachesTheScreens:
             "higher_is_better": True,
         }]
 
-    def test_the_label_type_is_declared_rather_than_inferred(self, configured):
-        assert configured.get("/api/label/queue").json()["label_type"] == "verdict"
-
-    def test_a_rating_project_declares_its_type(self, unlabelled):
-        (unlabelled / "lensguard.yaml").write_text(
-            "images: ./images\n"
-            "labels:\n"
-            "  type: rating\n"
-            "  binarise:\n"
-            "    accept_when: 'rating >= 3'\n"
-        )
-        body = TestClient(create_app(unlabelled)).get("/api/label/queue").json()
-        assert body["label_type"] == "rating"
+    @pytest.mark.parametrize(("route", "key"), [
+        ("/api/project", "description"),
+        ("/api/label/queue", "label_type"),
+    ])
+    def test_unused_settings_are_absent(self, configured, route, key):
+        assert key not in configured.get(route).json()
 
     def test_a_broken_config_stops_the_server_rather_than_half_configuring_it(
         self, unlabelled

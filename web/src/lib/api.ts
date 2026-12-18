@@ -187,7 +187,6 @@ export interface Project {
   verdicts: Record<string, number>
   label_provenance: LabelProvenance
   all_labels_blind: boolean
-  description: string
   /** Empty when the project declared no explanations — never a fabricated one. */
   explanations: CandidateExplanation[]
 }
@@ -253,7 +252,6 @@ export interface LabelCounts {
 
 export interface LabelQueue {
   queue: QueuedSample[]
-  label_type: "verdict" | "rating"
   counts: LabelCounts
 }
 
