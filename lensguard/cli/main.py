@@ -143,28 +143,19 @@ def demo_command(
 @app.command("init")
 def init(
     directory: Annotated[Path, typer.Argument(help="Project directory.")] = Path("."),
-    example: Annotated[bool, typer.Option("--example", help="Write a working config.")] = False,
 ) -> None:
-    """Write a working `lensguard.yaml`; do not copy or generate any user data.
+    """Write lensguard.yaml and do not copy or generate any user data.
 
-    The command may create the project directory, but the only file it writes is the config.
-    Point that config at your generated images and metadata CSV before running `prepare`.
+    Create the directory if needed. Keep existing configs intact.
     """
-    if not example:
-        typer.secho(
-            "  ⓘ Run `lensguard init --example` to write a working configuration;\n"
-            "    `init` without `--example` writes nothing.",
-            fg=typer.colors.YELLOW,
-        )
-        raise typer.Exit(1)
-
     target = directory / config_file.CONFIG_FILENAME
-    if target.exists():
-        typer.secho(f"{target} already exists — not overwriting it.", fg=typer.colors.RED)
-        raise typer.Exit(1)
-
     directory.mkdir(parents=True, exist_ok=True)
-    target.write_text(EXAMPLE_CONFIG, encoding="utf-8")
+    try:
+        with target.open("x", encoding="utf-8") as output:
+            output.write(EXAMPLE_CONFIG)
+    except FileExistsError:
+        typer.secho(f"{target} already exists — not overwriting it.", fg=typer.colors.RED)
+        raise typer.Exit(1) from None
     typer.echo(f"\n  Wrote {target}")
     typer.echo("  Edit the two paths at the top, then run: lensguard prepare\n")
 
@@ -184,7 +175,7 @@ def prepare_project(
     if found is None:
         typer.secho(
             f"no {config_file.CONFIG_FILENAME} in {directory}. "
-            "Run `lensguard init --example` to write one.",
+            "Run `lensguard init` to write one.",
             fg=typer.colors.RED,
         )
         raise typer.Exit(1)

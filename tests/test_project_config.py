@@ -104,7 +104,7 @@ class TestTheDreamBenchFile:
 
 class TestValidationSaysWhatToFix:
     def test_a_missing_file_names_the_command_that_writes_one(self, tmp_path):
-        with pytest.raises(cfg.ConfigError, match="init --example"):
+        with pytest.raises(cfg.ConfigError, match="lensguard init"):
             cfg.load(tmp_path / cfg.CONFIG_FILENAME)
 
     def test_broken_yaml_is_reported_as_yaml_not_as_a_schema_error(self, tmp_path):

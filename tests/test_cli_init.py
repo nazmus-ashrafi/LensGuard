@@ -16,9 +16,19 @@ def test_help_says_init_does_not_copy_user_data():
 
 
 def test_example_config_states_the_input_contract(tmp_path):
-    result = runner.invoke(app, ["init", str(tmp_path), "--example"])
+    result = runner.invoke(app, ["init", str(tmp_path)])
 
     assert result.exit_code == 0
     config = (tmp_path / "lensguard.yaml").read_text(encoding="utf-8")
     assert "never copies or generates your data" in config
     assert "filename,prompt,reference" in config
+
+
+def test_init_defaults_to_current_folder_and_preserves_edits(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert runner.invoke(app, ["init"]).exit_code == 0
+    config = tmp_path / "lensguard.yaml"
+    config.write_text("images: my-images")
+    assert runner.invoke(app, ["init"]).exit_code == 1
+    assert config.read_text() == "images: my-images"
+    assert runner.invoke(app, ["init", "--example"]).exit_code == 2

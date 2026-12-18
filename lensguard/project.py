@@ -127,7 +127,7 @@ def parse(data: Any, *, source: str = CONFIG_FILENAME) -> Project:
     should not have to run the command five times to discover five typos.
     """
     if data is None:
-        raise ConfigError(f"{source} is empty. `lensguard init --example` writes a working one.")
+        raise ConfigError(f"{source} is empty. `lensguard init` writes a working one.")
     if not isinstance(data, dict):
         raise ConfigError(f"{source} must be a mapping of settings, not {type(data).__name__}.")
     try:
@@ -140,8 +140,7 @@ def load(path: Path) -> Project:
     """Read and validate a `lensguard.yaml`."""
     if not path.exists():
         raise ConfigError(
-            f"no {path} here. `lensguard init --example` writes a working one, or pass "
-            "--config to point at another."
+            f"no {path} here. `lensguard init` writes a working one."
         )
     # Imported inside the function purely for CLI start-up cost; pyyaml is a core
     # dependency, so this is not the extras rule.
