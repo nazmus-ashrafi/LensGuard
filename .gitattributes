@@ -1,0 +1,6 @@
+# Check out every text file with LF line endings on every platform, so files whose
+# bytes are fingerprinted (the licence, the demo data) are identical everywhere.
+* text=auto eol=lf
+
+# Kept byte for byte as built, including its CRLF line endings.
+lensguard/demo/corpus.csv -text
