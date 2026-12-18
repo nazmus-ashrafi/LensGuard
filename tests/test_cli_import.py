@@ -19,7 +19,7 @@ def test_file_source_reaches_the_ledger_and_conflicts_allow_retry(tmp_path):
     path.write_text(
         "sample_id,split,image,verdict,dino_score,dino_score_source,dino_score_snapshot\n"
         "a,calibration,a.png,accept,0.9,Lab A,v1\n"
-        "b,heldout,b.png,reject,0.1,,v1\n"
+        "b,heldout,b.png,reject,0.1,,v1\n", encoding="utf-8"
     )
     ledger = tmp_path / "lensguard.db"
     args = ["import", str(path), "--source"]
@@ -113,11 +113,11 @@ def test_invalid_rows_name_the_field_and_allow_retry(tmp_path, field, value):
     last = "b,a.png,heldout,reject,0.2,v1,self"
     bad = last.split(",")
     bad[header.split(",").index(field)] = value
-    csv.write_text("\n".join([header, first, ",".join(bad)]))
+    csv.write_text("\n".join([header, first, ",".join(bad)]), encoding="utf-8")
     result = runner.invoke(app, ["import", str(csv)])
     assert result.exit_code == 1 and "Row 3" in result.output and field in result.output, result.output
     assert not (tmp_path / db.DB_FILENAME).exists()
-    csv.write_text("\n".join([header, first, last]))
+    csv.write_text("\n".join([header, first, last]), encoding="utf-8")
     assert runner.invoke(app, ["import", str(csv)]).exit_code == 0
 
 
@@ -128,7 +128,7 @@ def test_completeness_precedes_declaration_consistency(tmp_path):
         "sample_id,image,split,verdict,dino_score,dino_score_snapshot,dino_score_source\n"
         "a,a.png,calibration,accept,0.8,v1,self\n"
         "b,a.png,heldout,reject,0.2,v2,self\n"
-        "c,a.png,heldout,reject,0.1,,self\n"
+        "c,a.png,heldout,reject,0.1,,self\n", encoding="utf-8"
     )
     result = runner.invoke(app, ["import", str(path)])
     assert "Row 4 is missing `dino_score_snapshot`" in result.output
@@ -141,7 +141,7 @@ def test_import_needs_at_least_one_actual_score(tmp_path):
     path.write_text(
         "sample_id,image,split,verdict,dino_score\n"
         "a,a.png,calibration,accept,\n"
-        "b,a.png,heldout,reject,\n"
+        "b,a.png,heldout,reject,\n", encoding="utf-8"
     )
     result = runner.invoke(app, ["import", str(path)])
     assert result.exit_code == 1 and "dino_score" in result.output

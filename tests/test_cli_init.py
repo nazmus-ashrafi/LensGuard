@@ -32,9 +32,9 @@ def test_init_defaults_to_current_folder_and_preserves_edits(tmp_path, monkeypat
     monkeypatch.chdir(tmp_path)
     assert runner.invoke(app, ["init"]).exit_code == 0
     config = tmp_path / "lensguard.yaml"
-    config.write_text("images: my-images")
+    config.write_text("images: my-images", encoding="utf-8")
     assert runner.invoke(app, ["init"]).exit_code == 1
-    assert config.read_text() == "images: my-images"
+    assert config.read_text(encoding="utf-8") == "images: my-images"
     assert runner.invoke(app, ["init", "--example"]).exit_code == 2
 
 

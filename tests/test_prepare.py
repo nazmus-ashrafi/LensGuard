@@ -158,7 +158,7 @@ class TestGroupingIsOnByDefault:
         for i in range(8):
             Image.new("RGB", (4, 4)).save(tmp_path / "refs" / f"s{i}.png")
             rows.append(f"s{i}.png,prompt {i},refs/s{i}.png,duck{i % 2}")
-        (tmp_path / "metadata.csv").write_text("\n".join(rows) + "\n")
+        (tmp_path / "metadata.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
 
         summary = prepare.prepare(
             conn, config(split={"group_by": "subject"}), project_root=tmp_path
@@ -240,7 +240,7 @@ class TestTheImg2ImgLock:
     def test_a_reference_outside_the_project_is_refused(self, tmp_path, conn):
         build(tmp_path, {"a.png": "a duck"})
         (tmp_path / "metadata.csv").write_text(
-            "filename,prompt,reference\na.png,a duck,../../etc/passwd\n"
+            "filename,prompt,reference\na.png,a duck,../../etc/passwd\n", encoding="utf-8"
         )
         with pytest.raises(prepare.PrepareError, match="outside the project"):
             prepare.prepare(conn, config(), project_root=tmp_path)
@@ -249,7 +249,7 @@ class TestTheImg2ImgLock:
         build(tmp_path, {f"s{i}.png": f"prompt {i}" for i in range(3)}, references=False)
         with pytest.raises(prepare.PrepareError):
             prepare.prepare(conn, config(), project_root=tmp_path)
-        listing = (tmp_path / prepare.PROBLEMS_FILENAME).read_text()
+        listing = (tmp_path / prepare.PROBLEMS_FILENAME).read_text(encoding="utf-8")
         assert listing.count("no reference image") == 3
 
     def test_a_valid_img2img_corpus_stores_the_reference(self, tmp_path, conn):
@@ -287,7 +287,7 @@ class TestInputsAreValidatedBeforeAnythingIsFrozen:
         (tmp_path / "images/p01_0.png").write_bytes(b"broken")
         (tmp_path / "refs/p02_0.png").write_bytes(b"broken")
         (tmp_path / "refs/p03_0.png").unlink()
-        with (tmp_path / "metadata.csv").open("a") as fh:
+        with (tmp_path / "metadata.csv").open("a", encoding="utf-8") as fh:
             fh.write("renders/p04_0.png,another prompt,refs/p04_0.png\n")
         with pytest.raises(prepare.PrepareError) as exc:
             prepare.prepare(conn, config(), project_root=tmp_path)
@@ -302,7 +302,7 @@ class TestInputsAreValidatedBeforeAnythingIsFrozen:
         duck_corpus(tmp_path, prompts=4, per_prompt=1)
         image = tmp_path / "images/p00_0.png"
         if problem == "repeated":
-            with (tmp_path / "metadata.csv").open("a") as fh:
+            with (tmp_path / "metadata.csv").open("a", encoding="utf-8") as fh:
                 fh.write("p00_0.png,other,refs/p00_0.png\n")
         elif problem == "missing":
             image.unlink()
@@ -314,19 +314,19 @@ class TestInputsAreValidatedBeforeAnythingIsFrozen:
 
 
     def test_a_missing_image_folder_is_reported(self, tmp_path, conn):
-        (tmp_path / "metadata.csv").write_text("filename,prompt\n")
+        (tmp_path / "metadata.csv").write_text("filename,prompt\n", encoding="utf-8")
         with pytest.raises(prepare.PrepareError, match="no image folder"):
             prepare.prepare(conn, config(), project_root=tmp_path)
 
     def test_an_empty_image_folder_is_reported(self, tmp_path, conn):
         (tmp_path / "images").mkdir()
-        (tmp_path / "metadata.csv").write_text("filename,prompt\n")
+        (tmp_path / "metadata.csv").write_text("filename,prompt\n", encoding="utf-8")
         with pytest.raises(prepare.PrepareError, match="no images"):
             prepare.prepare(conn, config(), project_root=tmp_path)
 
     def test_a_metadata_file_with_no_filename_column_is_reported(self, tmp_path, conn):
         duck_corpus(tmp_path, prompts=4)
-        (tmp_path / "metadata.csv").write_text("name,prompt\nx,y\n")
+        (tmp_path / "metadata.csv").write_text("name,prompt\nx,y\n", encoding="utf-8")
         with pytest.raises(prepare.PrepareError, match="filename"):
             prepare.prepare(conn, config(), project_root=tmp_path)
 
@@ -339,7 +339,7 @@ class TestInputsAreValidatedBeforeAnythingIsFrozen:
         """
         duck_corpus(tmp_path, prompts=4)
         (tmp_path / "metadata.csv").write_text(
-            "filename,prompt\np00_0.png,a duck, on snow\n"
+            "filename,prompt\np00_0.png,a duck, on snow\n", encoding="utf-8"
         )
         with pytest.raises(prepare.PrepareError, match="must be quoted"):
             prepare.prepare(conn, config(), project_root=tmp_path)
@@ -354,7 +354,7 @@ class TestInputsAreValidatedBeforeAnythingIsFrozen:
 
     def test_nothing_is_written_when_preparation_fails(self, tmp_path, conn):
         (tmp_path / "images").mkdir()
-        (tmp_path / "metadata.csv").write_text("filename,prompt\n")
+        (tmp_path / "metadata.csv").write_text("filename,prompt\n", encoding="utf-8")
         with pytest.raises(prepare.PrepareError):
             prepare.prepare(conn, config(), project_root=tmp_path)
         assert store.counts(conn)["samples"] == 0
@@ -367,7 +367,7 @@ class TestMetadataTravels:
         (tmp_path / "metadata.csv").write_text(
             "filename,prompt,reference,model_version,seed\n"
             "a.png,a duck,refs/a.png,sd15-lora-v3,42\n"
-            "b.png,a goose,refs/b.png,sd15-lora-v3,43\n"
+            "b.png,a goose,refs/b.png,sd15-lora-v3,43\n", encoding="utf-8"
         )
         prepare.prepare(conn, config(), project_root=tmp_path)
         sample = conn.execute(
@@ -414,7 +414,7 @@ class TestItWorksFromInsideTheProject:
 def test_prepare_checks_local_judges_before_freezing(tmp_path, monkeypatch, reply, error):
     duck_corpus(tmp_path, prompts=4, per_prompt=1)
     (tmp_path / "lensguard.yaml").write_text(
-        "images: images\nmetadata: metadata.csv\ncandidates: [ollama:qwen3.5:4b, ollama:llava]\n"
+        "images: images\nmetadata: metadata.csv\ncandidates: [ollama:qwen3.5:4b, ollama:llava]\n", encoding="utf-8"
     )
     monkeypatch.setattr(settings, "ollama_base_url", "http://localhost:11435/")
     request = MagicMock()

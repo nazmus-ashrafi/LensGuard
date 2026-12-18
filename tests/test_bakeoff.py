@@ -89,14 +89,14 @@ def test_frozen_sources_are_part_of_the_cache_identity(project):
     conn.execute("UPDATE scores SET origin='imported', source='Lab A'")
     out = root / "lensguard.json"
     report, _ = bakeoff.run(conn, root)
-    frozen = json.loads(out.read_text())
+    frozen = json.loads(out.read_text(encoding="utf-8"))
     assert frozen["score_provenance"]["good"] == {"origin": "imported", "source": "Lab A"}
     assert report == frozen
     conn.execute("UPDATE scores SET source='Lab B'")
     with pytest.raises(RuntimeError, match="already been evaluated"):
         bakeoff.run(conn, root)
     assert len(store.holdout_queries(conn)) == 1
-    assert json.loads(out.read_text()) == frozen
+    assert json.loads(out.read_text(encoding="utf-8")) == frozen
 
 
 class TestInputsHash:
@@ -163,7 +163,7 @@ class TestConfirmation:
         from tests.test_prepare import config, duck_corpus
 
         duck_corpus(tmp_path, prompts=4, per_prompt=1)
-        (tmp_path / "lensguard.yaml").write_text("images: images\nmetadata: metadata.csv\n")
+        (tmp_path / "lensguard.yaml").write_text("images: images\nmetadata: metadata.csv\n", encoding="utf-8")
         with db.open_ledger(tmp_path / db.DB_FILENAME) as conn:
             prepare.prepare(conn, config(), project_root=tmp_path)
             store.add_label(conn, "p00_0", "accept", provenance=store.STUDIO, scores_were_blind=True)
@@ -234,11 +234,11 @@ class TestFrozenFile:
         if evaluated:
             bakeoff.run(conn, root)
         out = root / "lensguard.json"
-        out.write_text("unrelated")
+        out.write_text("unrelated", encoding="utf-8")
         result = CliRunner().invoke(app, ["bake-off", str(root), "--yes"])
         assert result.exit_code == 1, result.output
         assert "lensguard.json" in result.output and "refus" in result.output.lower()
-        assert out.read_text() == "unrelated"
+        assert out.read_text(encoding="utf-8") == "unrelated"
         assert len(store.holdout_queries(conn)) == int(evaluated)
 
 
@@ -385,7 +385,7 @@ class TestTheReport:
         conn, tmp = project
         out = tmp / "lensguard.json"
         bakeoff.run(conn, tmp)
-        written = json.loads(out.read_text())
+        written = json.loads(out.read_text(encoding="utf-8"))
         assert written["artifact_version"] == 2
         assert written["lensguard_version"] == version("lensguard")
         assert written["inputs_hash"] == store.latest_run(conn)["inputs_hash"]
@@ -569,7 +569,7 @@ class TestDirectionComesFromTheRegistryAndTheConfig:
     ])
     def test_imported_distance_gate(self, tmp_path, metric, declaration):
         (tmp_path / "lensguard.yaml").write_text(
-            f"images: images\ncandidates:\n  - {declaration}\n"
+            f"images: images\ncandidates:\n  - {declaration}\n", encoding="utf-8"
         )
         images = tmp_path / "images"
         images.mkdir()
@@ -581,7 +581,7 @@ class TestDirectionComesFromTheRegistryAndTheConfig:
             split = "calibration" if i < 50 else "heldout"
             verdict, distance = ("accept", 0.1) if i % 2 else ("reject", 0.9)
             rows.append(f"s{i},images/sample.png,{split},{verdict},{distance},v1,fixture")
-        csv.write_text("\n".join(rows))
+        csv.write_text("\n".join(rows), encoding="utf-8")
         runner = CliRunner()
         imported = runner.invoke(app, ["import", str(csv)])
         assert imported.exit_code == 0, imported.output
@@ -607,7 +607,7 @@ class TestDirectionComesFromTheRegistryAndTheConfig:
             "images: ./images\n"
             "candidates:\n"
             "  - name: clipi\n"
-            "    higher_is_better: false\n"
+            "    higher_is_better: false\n", encoding="utf-8"
         )
         assert bakeoff.declared_directions(tmp_path) == {"clipi": False}
 

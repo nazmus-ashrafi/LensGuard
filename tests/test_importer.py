@@ -39,7 +39,7 @@ def _write(tmp_path, header: str, *rows: str):
                 fields.append(key)
                 for row in data:
                     row.append(default if row[fields.index(column)] else "")
-    csv_path.write_text("\n".join(",".join(row) for row in [fields, *data]))
+    csv_path.write_text("\n".join(",".join(row) for row in [fields, *data]), encoding="utf-8")
     return csv_path
 
 

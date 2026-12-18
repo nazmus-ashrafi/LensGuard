@@ -278,8 +278,8 @@ class TestDeepLinks:
 
         bundle = tmp_path / "bundle"
         (bundle / "assets").mkdir(parents=True)
-        (bundle / "index.html").write_text("<!doctype html><title>Studio</title>")
-        (bundle / "assets" / "app.js").write_text("console.log(1)")
+        (bundle / "index.html").write_text("<!doctype html><title>Studio</title>", encoding="utf-8")
+        (bundle / "assets" / "app.js").write_text("console.log(1)", encoding="utf-8")
         monkeypatch.setattr(server_app, "STATIC_DIR", bundle)
         return local_client(server_app.create_app(project))
 
@@ -529,7 +529,7 @@ candidates:
 
 @pytest.fixture
 def configured(unlabelled):
-    (unlabelled / "lensguard.yaml").write_text(CONFIG)
+    (unlabelled / "lensguard.yaml").write_text(CONFIG, encoding="utf-8")
     return local_client(create_app(unlabelled))
 
 
@@ -557,6 +557,6 @@ class TestTheConfigReachesTheScreens:
     def test_a_broken_config_stops_the_server_rather_than_half_configuring_it(
         self, unlabelled
     ):
-        (unlabelled / "lensguard.yaml").write_text("images: ./images\ncanditates: [clip]\n")
+        (unlabelled / "lensguard.yaml").write_text("images: ./images\ncanditates: [clip]\n", encoding="utf-8")
         with pytest.raises(ConfigError, match="canditates"):
             create_app(unlabelled)

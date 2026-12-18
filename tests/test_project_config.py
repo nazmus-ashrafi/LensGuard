@@ -42,7 +42,7 @@ candidates:
 
 def write(tmp_path, text: str):
     path = tmp_path / cfg.CONFIG_FILENAME
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8")
     return path
 
 

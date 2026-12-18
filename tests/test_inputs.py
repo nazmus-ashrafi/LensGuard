@@ -15,7 +15,7 @@ from tests.test_prepare import duck_corpus
 def prepared(tmp_path, monkeypatch):
     duck_corpus(tmp_path, prompts=4, per_prompt=1)
     (tmp_path / "lensguard.yaml").write_text(
-        "images: images\nmetadata: metadata.csv\ncandidates: [clip]\n"
+        "images: images\nmetadata: metadata.csv\ncandidates: [clip]\n", encoding="utf-8"
     )
     monkeypatch.setattr(main, "_report_availability", lambda names: True)
     result = CliRunner().invoke(main.app, ["prepare", str(tmp_path)])
@@ -45,7 +45,7 @@ def test_prepared_files_and_candidates_are_fixed(prepared, monkeypatch, name):
     if name.startswith("refs/"):
         path.unlink()
     elif name.endswith(".yaml"):
-        path.write_text(path.read_text().replace("[clip]", "[clip, dino]"))
+        path.write_text(path.read_text(encoding="utf-8").replace("[clip]", "[clip, dino]"), encoding="utf-8")
     else:
         path.write_bytes(b"changed")
     assert_blocked(prepared, monkeypatch, name)
@@ -73,7 +73,7 @@ def test_imported_files_are_fixed(tmp_path, name, monkeypatch):
     csv.write_text(
         "sample_id,split,image,reference,verdict,x_score,x_score_snapshot,x_score_source\n"
         "a,calibration,a.png,ref.png,accept,0.8,v1,self\n"
-        "b,heldout,b.png,ref.png,reject,0.2,v1,self\n"
+        "b,heldout,b.png,ref.png,reject,0.2,v1,self\n", encoding="utf-8"
     )
     for image in ("a.png", "b.png", "ref.png"):
         (tmp_path / image).write_bytes(b"original")
@@ -91,7 +91,7 @@ def write_scores(root):
             f"{i},pair.png,{'calibration' if i < 8 else 'heldout'},"
             f"{'accept' if i % 2 else 'reject'},{0.8 if i % 2 else 0.2},v1,self\n"
             for i in range(12)
-        )
+        ), encoding="utf-8"
     )
     (root / "pair.png").write_bytes(b"image")
     return csv
@@ -106,7 +106,7 @@ def test_import_cannot_replace_a_prepared_experiment(prepared):
 
 
 def test_imported_scores_never_trigger_local_scoring_or_preparation(tmp_path, monkeypatch):
-    (tmp_path / "lensguard.yaml").write_text("images: images\ncandidates: [x, clip]\n")
+    (tmp_path / "lensguard.yaml").write_text("images: images\ncandidates: [x, clip]\n", encoding="utf-8")
     runner = CliRunner()
     result = runner.invoke(main.app, ["import", str(write_scores(tmp_path))])
     assert result.exit_code == 0, result.output
@@ -118,7 +118,7 @@ def test_imported_scores_never_trigger_local_scoring_or_preparation(tmp_path, mo
     assert not calls
     assert prepare.exit_code == 1 and "imported" in prepare.output
     assert result.exit_code == 0, result.output
-    report = json.loads((tmp_path / "lensguard.json").read_text())
+    report = json.loads((tmp_path / "lensguard.json").read_text(encoding="utf-8"))
     assert [entry["candidate"] for entry in report["leaderboard"]] == ["x"]
 
 

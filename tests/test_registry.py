@@ -36,7 +36,7 @@ class TestTheRegistryIsUsableWithoutTheModels:
             "print('torch' in sys.modules or 'transformers' in sys.modules)"
         )
         out = subprocess.run(
-            [sys.executable, "-c", code], capture_output=True, text=True, check=True
+            [sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8", check=True
         )
         assert out.stdout.strip() == "False", (
             "the registry pulled in a heavy dependency at import; every question asked of "
@@ -58,7 +58,7 @@ class TestTheRegistryIsUsableWithoutTheModels:
             "'PIL' in sys.modules)"
         )
         out = subprocess.run(
-            [sys.executable, "-c", code], capture_output=True, text=True, check=True
+            [sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8", check=True
         )
         assert out.stdout.strip() == "False", (
             "the base-install judge reached the optional metrics stack despite declaring "
