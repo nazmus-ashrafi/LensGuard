@@ -188,8 +188,6 @@ def build_report(
                 "youden_j": chosen.heldout.youden_j,
                 "j_low": chosen.heldout.j_low,
                 "j_high": chosen.heldout.j_high,
-                "enforceable": True,
-                "caveat": None,
             }
             if chosen else None
         ),

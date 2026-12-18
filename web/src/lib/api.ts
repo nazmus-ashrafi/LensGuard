@@ -143,8 +143,6 @@ export interface Report {
     youden_j: number | null
     j_low: number | null
     j_high: number | null
-    enforceable: boolean
-    caveat: string | null
   } | null
   honesty: {
     selection_effect: string | null

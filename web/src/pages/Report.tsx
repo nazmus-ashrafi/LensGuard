@@ -268,7 +268,6 @@ function ReportContent({ report: r, project }: { report: FrozenReport; project: 
               {r.chosen.candidate} at {r.chosen.threshold.toFixed(4)}
             </h3>
             <ScoreBadge candidate={r.chosen.candidate} />
-            {r.chosen.caveat && <p className="text-sm text-muted-foreground">{r.chosen.caveat}</p>}
             {r.honesty.selection_effect && (
               <p className="text-xs text-muted-foreground">{r.honesty.selection_effect}</p>
             )}

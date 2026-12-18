@@ -304,6 +304,8 @@ class TestTheReport:
 
         assert report["leaderboard"][0]["model_snapshot"] == candidate.model_snapshot
         assert report["chosen"]["model_snapshot"] == candidate.model_snapshot
+        assert "enforceable" not in report["chosen"]
+        assert "caveat" not in report["chosen"]
 
 
 class TestRefusals:

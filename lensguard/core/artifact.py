@@ -34,6 +34,9 @@ class ArtifactError(Exception):
 class Gate:
     """The frozen decision, loadable in a user's own pipeline.
 
+    Scores passed to `Gate.check()` must come from the model snapshot recorded
+    in the file. The caller is responsible for matching that snapshot.
+
         from lensguard import Gate
         gate = Gate.load("lensguard.json")
         if gate.check(scores) == "failed":
@@ -52,8 +55,6 @@ class Gate:
     n_calibration: int
     n_heldout: int
     derived_at: str
-    enforceable: bool
-    caveat: str | None
 
     @classmethod
     def load(cls, path: str | Path = DEFAULT_FILENAME) -> Gate:
@@ -81,21 +82,19 @@ class Gate:
                 f"{path} records no usable candidate — every one failed validation. "
                 "That is a finding, not a file to load: there is no gate to enforce."
             )
+        if not isinstance(chosen.get("higher_is_better"), bool):
+            raise ArtifactError(f"{path} must record higher_is_better as true or false.")
         return cls(
             candidate=chosen["candidate"],
             model_snapshot=chosen.get("model_snapshot"),
             threshold=chosen["threshold"],
-            # Defaults True only so an artifact written before this field existed still
-            # loads; every artifact this build writes carries it explicitly.
-            higher_is_better=chosen.get("higher_is_better", True),
+            higher_is_better=chosen["higher_is_better"],
             youden_j=chosen.get("youden_j"),
             j_low=chosen.get("j_low"),
             j_high=chosen.get("j_high"),
             n_calibration=data["corpus"]["calibration"],
             n_heldout=data["corpus"]["heldout"],
             derived_at=data["derived_at"],
-            enforceable=chosen.get("enforceable", False),
-            caveat=chosen.get("caveat"),
         )
 
     def check(self, scores: dict[str, float]) -> str:
