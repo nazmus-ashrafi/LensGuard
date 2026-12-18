@@ -249,31 +249,15 @@ def _report_availability(names: list[str]) -> bool:
 
 
 def _fetch_weights(names: list[str]) -> bool:
-    """Download every candidate's weights now, so nothing downloads mid-run.
-
-    🔴 This is the point of doing every download before labelling. Labelling ~150 images is ~25 minutes of
-    unpaid effort, and a 600 MB fetch *after* that is the moment someone closes the
-    terminal for good. Having the package and having the weights are different things, and
-    catching only the first is the trap.
-
-    Idempotent: the hub cache makes a second run a no-op, so a re-run costs nothing and the
-    second line of output tells the truth about that.
-    """
+    """Check the model cache before labelling and report the time spent per candidate."""
     from lensguard.candidates import registry  # noqa: PLC0415 — stdlib-only
 
     wanted = [c for c in (registry.get(n) for n in names) if c and c.model_id]
     if not wanted:
-        typer.secho(
-            "  ⓘ No candidate here downloads weights, so nothing to fetch.",
-            fg=typer.colors.BRIGHT_BLACK,
-        )
         return True
 
-    typer.echo("\n  Fetching model weights, so nothing downloads mid-run:")
+    typer.echo("\n  Checking model weights and downloading missing files")
     for candidate in wanted:
-        # On its own line, finished with a newline: a first fetch prints the hub's real
-        # byte-count progress bar, and sharing a line with it garbles both. Elapsed time
-        # follows underneath.
         typer.echo(f"    {candidate.name:<8} {candidate.model_snapshot}")
         start = time.monotonic()
         try:
@@ -287,8 +271,6 @@ def _fetch_weights(names: list[str]) -> bool:
                 fg=typer.colors.RED,
             )
             return False
-        # Elapsed, never a percentage — the hub reports its own progress and we cannot
-        # compute one for a cached no-op.
         typer.secho(f"    {'':<8} done ({time.monotonic() - start:.1f}s)",
                     fg=typer.colors.GREEN)
     return True

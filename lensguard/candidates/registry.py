@@ -142,18 +142,27 @@ class Candidate:
         """
         if not self.model_id:
             return
+        if self.name == "lpips":
+            from lensguard.candidates import metrics  # noqa: PLC0415
+
+            metrics._load_lpips()
+            return
+
         from transformers import AutoModel, AutoProcessor  # noqa: PLC0415
 
-        from lensguard.candidates.metrics import quiet_checkpoint_reports  # noqa: PLC0415
+        from lensguard.config import quiet_checkpoint_reports  # noqa: PLC0415
 
-        # The same suppression the scorers use, and for the same reason — see that helper.
-        # The hub's own download progress is untouched: a real 600 MB fetch still narrates
-        # itself, with genuine byte counts rather than a percentage we invented.
+        def fetch(loader, **kwargs):
+            # A local lookup also avoids online discovery of optional processor files.
+            try:
+                loader(self.model_id, revision=self.model_revision, local_files_only=True, **kwargs)
+            except OSError:
+                loader(self.model_id, revision=self.model_revision, local_files_only=False, **kwargs)
+
         with quiet_checkpoint_reports():
-            AutoModel.from_pretrained(self.model_id, revision=self.model_revision)
-            AutoProcessor.from_pretrained(
-                self.model_id, revision=self.model_revision, backend="pil"
-            )
+            fetch(AutoModel.from_pretrained)
+            if self.name != "dino":
+                fetch(AutoProcessor.from_pretrained, backend="pil")
 
 
 # The built-ins. Deliberately a plain list rather than a decorator-based plugin system:
@@ -249,12 +258,14 @@ def get(name: str) -> Candidate | None:
     if name in _BY_NAME:
         candidate = _BY_NAME[name]
         setting_names = _MODEL_SETTINGS.get(name)
-        if setting_names:
+        if setting_names or name == "lpips":
             # Internal settings are a base dependency, but imported only when a configured
             # model is requested. This keeps the descriptor table itself stdlib-only while
             # ensuring prepare and scoring resolve the same id/revision pair.
             from lensguard.config import settings  # noqa: PLC0415
 
+            if name == "lpips":
+                return replace(candidate, model_id=f"lpips/{settings.lpips_net}")
             model_field, revision_field = setting_names
             return replace(
                 candidate,

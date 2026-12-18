@@ -18,8 +18,10 @@ that extra is installed.
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 from pydantic import Field
@@ -74,3 +76,33 @@ class Settings(BaseSettings):
 
 
 settings = Settings()  # constructed once, imported everywhere
+
+
+@contextmanager
+def quiet_checkpoint_reports():
+    """Limit model-loading chatter to the duration of a checkpoint load.
+
+    The pinned DINO checkpoint omits an unused pooler. SigLIP reports unused
+    special tokens. Keep Hub errors and retry notices visible during downloads.
+    """
+    from transformers.utils import logging as transformers_log  # noqa: PLC0415
+
+    def skip_token_prompt(record):
+        message = record.getMessage()
+        return not (record.levelno == logging.WARNING and "HF_TOKEN" in message
+                    and "higher rate limits" in message)
+
+    hub = logging.getLogger("huggingface_hub.utils._http")
+    previous = transformers_log.get_verbosity()
+    progress = transformers_log.is_progress_bar_enabled()
+    hub.addFilter(skip_token_prompt)
+    transformers_log.set_verbosity_error()
+    if progress:
+        transformers_log.disable_progress_bar()
+    try:
+        yield
+    finally:
+        if progress:
+            transformers_log.enable_progress_bar()
+        transformers_log.set_verbosity(previous)
+        hub.removeFilter(skip_token_prompt)

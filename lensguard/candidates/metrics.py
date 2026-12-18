@@ -39,13 +39,13 @@ import gc
 import io
 import logging
 import warnings
-from contextlib import contextmanager, redirect_stdout
+from contextlib import redirect_stdout
 
 import numpy as np
 import torch
 from PIL import Image
 
-from lensguard.config import settings
+from lensguard.config import quiet_checkpoint_reports, settings
 
 log = logging.getLogger(__name__)
 
@@ -53,36 +53,6 @@ _clip: tuple | None = None
 _siglip: tuple | None = None
 _dino: tuple | None = None
 _lpips = None
-
-
-@contextmanager
-def quiet_checkpoint_reports():
-    """Silence transformers' *load-time* metadata reports. Nothing else.
-
-    Two of our three checkpoints print an alarming-looking table every time they load, and
-    both are understood:
-
-    * **DINO** has no pooler, so a MISSING-params report names `pooler.dense.*` as "newly
-      initialized". We read the CLS token precisely because the pooler is random — see
-      `dino_score`. Nothing downstream touches it.
-    * **SigLIP** carries CLIP's `bos_token_id` / `eos_token_id` (49406, 49407) in its config,
-      outside its own 0-31999 vocabulary. Its text path does not use them, and the metric
-      was verified by measurement — the numbers are in `siglip_score`.
-
-    Left visible, these land in the middle of `bake-off`'s narration and tell a user their
-    scores may be garbage, which has been measured to be false. Suppressing something known
-    and documented is not the same as hiding a failure: this is scoped to model *loading*,
-    inference is untouched, and a genuinely new warning still surfaces where the work
-    happens.
-    """
-    from transformers.utils import logging as hf_logging  # noqa: PLC0415
-
-    previous = hf_logging.get_verbosity()
-    hf_logging.set_verbosity_error()
-    try:
-        yield
-    finally:
-        hf_logging.set_verbosity(previous)
 
 
 def _device() -> str:
@@ -110,13 +80,13 @@ def _load_clip():
         log.info("loading CLIP: %s@%s", settings.clip_model, settings.clip_model_revision)
         with quiet_checkpoint_reports():
             model = CLIPModel.from_pretrained(
-                settings.clip_model, revision=settings.clip_model_revision
+                settings.clip_model, revision=settings.clip_model_revision, local_files_only=True
             ).to(_device()).eval()
             _clip = (
                 model,
                 CLIPProcessor.from_pretrained(
                     settings.clip_model,
-                    revision=settings.clip_model_revision,
+                    revision=settings.clip_model_revision, local_files_only=True,
                     backend="pil",
                 ),
             )
@@ -135,19 +105,19 @@ def _load_siglip():
         )
         with quiet_checkpoint_reports():
             model = SiglipModel.from_pretrained(
-                settings.siglip_model, revision=settings.siglip_model_revision
+                settings.siglip_model, revision=settings.siglip_model_revision, local_files_only=True
             ).to(_device()).eval()
-        # `backend="pil"` for the same two reasons CLIP pins it: torchvision may be absent,
-        # and two preprocessing paths would produce two slightly different scores against
-        # one shared threshold.
-        _siglip = (
-            model,
-            AutoProcessor.from_pretrained(
-                settings.siglip_model,
-                revision=settings.siglip_model_revision,
-                backend="pil",
-            ),
-        )
+            # `backend="pil"` for the same two reasons CLIP pins it: torchvision may be absent,
+            # and two preprocessing paths would produce two slightly different scores against
+            # one shared threshold.
+            _siglip = (
+                model,
+                AutoProcessor.from_pretrained(
+                    settings.siglip_model,
+                    revision=settings.siglip_model_revision, local_files_only=True,
+                    backend="pil",
+                ),
+            )
     return _siglip
 
 
@@ -189,7 +159,7 @@ def _load_dino():
         log.info("loading DINO: %s@%s", settings.dino_model, settings.dino_model_revision)
         with quiet_checkpoint_reports():
             _dino = AutoModel.from_pretrained(
-                settings.dino_model, revision=settings.dino_model_revision
+                settings.dino_model, revision=settings.dino_model_revision, local_files_only=True
             ).to(_device()).eval()
     return _dino
 

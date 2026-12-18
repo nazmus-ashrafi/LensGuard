@@ -107,11 +107,12 @@ class TestPinnedModelLoaders:
         metrics._load_clip()
 
         model_loader.assert_called_once_with(
-            settings.clip_model, revision=settings.clip_model_revision
+            settings.clip_model, revision=settings.clip_model_revision, local_files_only=True
         )
         processor_loader.assert_called_once_with(
             settings.clip_model,
             revision=settings.clip_model_revision,
+            local_files_only=True,
             backend="pil",
         )
 
@@ -127,11 +128,12 @@ class TestPinnedModelLoaders:
         metrics._load_siglip()
 
         model_loader.assert_called_once_with(
-            settings.siglip_model, revision=settings.siglip_model_revision
+            settings.siglip_model, revision=settings.siglip_model_revision, local_files_only=True
         )
         processor_loader.assert_called_once_with(
             settings.siglip_model,
             revision=settings.siglip_model_revision,
+            local_files_only=True,
             backend="pil",
         )
 
@@ -145,7 +147,7 @@ class TestPinnedModelLoaders:
         metrics._load_dino()
 
         model_loader.assert_called_once_with(
-            settings.dino_model, revision=settings.dino_model_revision
+            settings.dino_model, revision=settings.dino_model_revision, local_files_only=True
         )
 
 

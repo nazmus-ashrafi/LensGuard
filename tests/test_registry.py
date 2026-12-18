@@ -15,9 +15,11 @@ than chance" for a metric that separates the classes exactly.
 from __future__ import annotations
 
 import ast
+import logging
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -210,14 +212,35 @@ class TestPrefetch:
         candidate = registry.get("clip")
         candidate.prefetch()
 
+        pinned = {"revision": candidate.model_revision, "local_files_only": True}
         assert calls == [
-            ("model", candidate.model_id, {"revision": candidate.model_revision}),
-            (
-                "processor",
-                candidate.model_id,
-                {"revision": candidate.model_revision, "backend": "pil"},
-            ),
+            ("model", candidate.model_id, pinned),
+            ("processor", candidate.model_id, {**pinned, "backend": "pil"}),
         ]
+
+    def test_lpips_prepares_the_configured_backbone(self, monkeypatch, capsys):
+        lpips = pytest.importorskip("lpips")
+        from lensguard.candidates import metrics
+        from lensguard.cli import main
+        from lensguard.config import settings
+
+        constructor = Mock()
+        monkeypatch.setattr(settings, "lpips_net", "alex")
+        monkeypatch.setattr(metrics, "_lpips", None)
+        monkeypatch.setattr(lpips, "LPIPS", constructor)
+        assert main._fetch_weights(["lpips"])
+        constructor.assert_called_once_with(net="alex")
+        assert "lpips/alex" in capsys.readouterr().out
+
+    def test_only_missing_files_require_a_download(self, monkeypatch):
+        transformers = pytest.importorskip("transformers")
+        model = Mock(side_effect=[OSError("not cached"), object()])
+        processor = Mock()
+        monkeypatch.setattr(transformers.AutoModel, "from_pretrained", model)
+        monkeypatch.setattr(transformers.AutoProcessor, "from_pretrained", processor)
+        registry.get("clip").prefetch()
+        assert [c.kwargs["local_files_only"] for c in model.call_args_list] == [True, False]
+        assert processor.call_args.kwargs["local_files_only"] is True
 
 
 class TestScoringDispatch:
@@ -255,7 +278,7 @@ class TestScoringDispatch:
 
 
 class TestPrefetchIsQuietButNotSilent:
-    def test_it_restores_the_libraries_logging_level(self, monkeypatch):
+    def test_it_restores_the_libraries_logging_level(self, monkeypatch, caplog):
         """Verbosity is lowered for the load report, not permanently.
 
         DINO's checkpoint has no pooler, so transformers prints a MISSING-params table on
@@ -266,8 +289,19 @@ class TestPrefetchIsQuietButNotSilent:
         transformers = pytest.importorskip("transformers")
         hf_logging = transformers.utils.logging
 
+        def load(*args, **kwargs):
+            hub = logging.getLogger("huggingface_hub.utils._http")
+            hub.warning("Please set a HF_TOKEN for higher rate limits.")
+            hub.warning("Network retry")
+            assert not hf_logging.is_progress_bar_enabled()
+
+        monkeypatch.setattr(transformers.AutoModel, "from_pretrained", load)
+        monkeypatch.setattr(transformers.AutoProcessor, "from_pretrained", load)
         before = hf_logging.get_verbosity()
+        progress = hf_logging.is_progress_bar_enabled()
         registry.get("clip").prefetch()
+        assert "HF_TOKEN" not in caplog.text and "Network retry" in caplog.text
+        assert hf_logging.is_progress_bar_enabled() == progress
         assert hf_logging.get_verbosity() == before
 
     def test_a_failure_restores_it_too(self, monkeypatch):
