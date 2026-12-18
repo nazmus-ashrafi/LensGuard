@@ -4,9 +4,11 @@ import {
   type LeaderboardEntry,
   type Performance,
   type Project,
+  type Report as FrozenReport,
 } from "@/lib/api"
 import { useAsync } from "@/lib/useAsync"
 import { ErrorNote } from "@/components/ErrorNote"
+import { ScoreBadge, ScoreSourceProvider } from "@/components/ScoreBadge"
 import { LoadingState, EmptyState } from "@/components/PageState"
 import { SeparationPlot } from "@/components/evaluation/SeparationPlot"
 import { ConfusionMatrix } from "@/components/evaluation/ConfusionMatrix"
@@ -121,7 +123,14 @@ export function Report() {
       </EmptyState>
     )
 
-  const r = report.data
+  return (
+    <ScoreSourceProvider value={report.data.score_provenance ?? {}}>
+      <ReportContent report={report.data} project={project.data} />
+    </ScoreSourceProvider>
+  )
+}
+
+function ReportContent({ report: r, project }: { report: FrozenReport; project: Project | null }) {
   const usable = r.leaderboard.filter((e) => e.applicable && !e.composite)
   const tiedLeaders = usable.filter(
     (e) => e.heldout.beats_chance && e.ties_with.length > 0,
@@ -202,6 +211,7 @@ export function Report() {
               <tr key={e.candidate} className="border-t border-border align-top">
                 <td className="py-3 pr-4">
                   <span className="font-mono text-sm font-semibold">{e.candidate}</span>
+                  {e.coverage > 0 && <ScoreBadge candidate={e.candidate} />}
                   {e.applicable && e.threshold !== null && (
                     <div className="text-xs text-muted-foreground">
                       threshold {e.threshold.toFixed(4)}
@@ -268,6 +278,7 @@ export function Report() {
             <h3 className="text-base font-semibold">
               {r.chosen.candidate} at {r.chosen.threshold.toFixed(4)}
             </h3>
+            <ScoreBadge candidate={r.chosen.candidate} />
             {r.chosen.caveat && <p className="text-sm text-muted-foreground">{r.chosen.caveat}</p>}
             {r.honesty.selection_effect && (
               <p className="text-xs text-muted-foreground">{r.honesty.selection_effect}</p>
@@ -308,7 +319,10 @@ export function Report() {
           >
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-baseline gap-x-3">
-                <h4 className="font-mono text-sm font-semibold">{e.candidate}</h4>
+                <div>
+                  <h4 className="font-mono text-sm font-semibold">{e.candidate}</h4>
+                  <ScoreBadge candidate={e.candidate} />
+                </div>
                 <Verdict entry={e} />
                 <span className="ml-auto text-xs text-muted-foreground">
                   calibration J {signed(e.calibration.youden_j)} → held-out{" "}
@@ -331,7 +345,7 @@ export function Report() {
                   explain any project's candidates rather than the three the demo app
                   happened to use. A score shown without its blind spot invites more trust
                   than it has earned. */}
-              <Explanation project={project.data} candidate={e.candidate} />
+              <Explanation project={project} candidate={e.candidate} />
             </div>
 
             {/* The scatter takes the full width — its job is the horizontal spread of scores,
@@ -357,13 +371,14 @@ export function Report() {
       </div>
 
       <p className="text-xs text-muted-foreground">
-        {project.data && (
+        {project && (
           <>
-            Project at <code className="font-mono">{project.data.root}</code>.{" "}
+            Project at <code className="font-mono">{project.root}</code>.{" "}
           </>
         )}
         Artifact v{r.artifact_version}, derived {r.derived_at.slice(0, 10)}. {r.demo ? (
-          <>The labels and frozen split come from the DreamBench++ benchmark.</>
+          <>LensGuard converted DreamBench++ human ratings to binary verdicts and
+            assigned the calibration and held-out sets.</>
         ) : r.corpus.split_freeze ? (
           <>
             The split was assigned before any labelling and stored, so it could not be

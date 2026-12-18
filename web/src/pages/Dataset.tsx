@@ -3,6 +3,7 @@ import { corpusSampleDetails, getProject, getSamples, type CorpusSample } from "
 import { useAsync } from "@/lib/useAsync"
 import { FAILURE_VECTORS } from "@/lib/constants"
 import { Thumb } from "@/components/Thumb"
+import { ScoreBadge } from "@/components/ScoreBadge"
 import { NoteEditor } from "@/components/NoteEditor"
 import { ErrorNote } from "@/components/ErrorNote"
 import { LoadingState, EmptyState } from "@/components/PageState"
@@ -54,6 +55,7 @@ export function Dataset() {
 
   if (samples.loading) return <LoadingState label="Loading the corpus from the ledger…" />
   if (samples.error) return <ErrorNote error={samples.error} />
+  if (project.error) return <ErrorNote error={project.error} />
   if ((samples.data ?? []).length === 0)
     return (
       <EmptyState title="No corpus loaded yet.">
@@ -107,7 +109,7 @@ export function Dataset() {
             <col className="w-28" />
             <col className="w-[30%]" />
             {candidates.map((c) => (
-              <col key={c} className="w-20" />
+              <col key={c} className="w-36" />
             ))}
           </colgroup>
           <TableHeader>
@@ -118,8 +120,11 @@ export function Dataset() {
               <TableHead>Human</TableHead>
               <TableHead>Comment</TableHead>
               {candidates.map((c) => (
-                <TableHead key={c} className="text-right font-mono text-xs">
-                  {c}
+                <TableHead key={c} className="py-2 text-right font-mono text-xs">
+                  <div className="flex flex-col items-end">
+                    {c}
+                    <ScoreBadge candidate={c} />
+                  </div>
                 </TableHead>
               ))}
             </TableRow>

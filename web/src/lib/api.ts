@@ -117,7 +117,13 @@ export interface SplitFreeze {
   frozen_at: string
 }
 
+export type ScoreProvenance = Record<string, {
+  origin: "imported" | "lensguard" | "unknown"
+  source: string | null
+}>
+
 export interface Report {
+  score_provenance?: ScoreProvenance
   artifact_version: number
   derived_at: string
   project: string | null
@@ -175,6 +181,7 @@ export interface CandidateExplanation {
 }
 
 export interface Project {
+  score_provenance?: ScoreProvenance
   name: string | null
   root: string
   candidates: string[]

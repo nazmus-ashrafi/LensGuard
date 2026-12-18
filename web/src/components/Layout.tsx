@@ -2,6 +2,7 @@ import { Outlet } from "react-router-dom"
 import { getProject } from "@/lib/api"
 import { useAsync } from "@/lib/useAsync"
 import { Nav } from "@/components/Nav"
+import { ScoreSourceProvider } from "@/components/ScoreBadge"
 import { ThemeToggle } from "@/components/ThemeToggle"
 import { TooltipProvider } from "@/components/ui/tooltip"
 
@@ -47,7 +48,9 @@ export function Layout() {
         </header>
 
         <main className="flex-1 py-8">
-          <Outlet />
+          <ScoreSourceProvider value={project.data?.score_provenance ?? {}}>
+            <Outlet />
+          </ScoreSourceProvider>
         </main>
 
         <footer className="border-t border-border py-4 text-xs text-muted-foreground">

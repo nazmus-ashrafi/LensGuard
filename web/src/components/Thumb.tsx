@@ -1,5 +1,6 @@
 import { imageUrl, referenceUrl, type SampleDetails } from "@/lib/api"
 import { FAILURE_VECTORS } from "@/lib/constants"
+import { ScoreBadge } from "@/components/ScoreBadge"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
 
 /**
@@ -107,7 +108,10 @@ function Details({ details }: { details: SampleDetails }) {
           </div>
           {scores.map((s) => (
             <div key={s.candidate} className="flex items-baseline gap-2">
-              <span className="font-mono text-[11px] text-muted-foreground">{s.candidate}</span>
+              <div className="min-w-0">
+                <span className="font-mono text-[11px] text-muted-foreground">{s.candidate}</span>
+                <ScoreBadge candidate={s.candidate} />
+              </div>
               <span className="font-mono tabular-nums text-foreground">{s.value.toFixed(4)}</span>
               {s.passed !== null && (
                 <span
