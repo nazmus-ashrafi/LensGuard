@@ -576,22 +576,16 @@ def label(
         raise typer.Exit(1)
 
     with db.open_ledger(ledger) as conn:
-        counts = store.counts(conn)
-        remaining = len(store.unlabelled_samples(conn))
+        counts = store.label_counts(conn)
+        remaining = counts["samples"] - counts["labelled"]
+        reason = store.label_lock_reason(conn)
 
-    if remaining == 0:
-        typer.secho(
-            f"  ⓘ All {counts['samples']} samples already carry a verdict — there is "
-            "nothing to label.\n    Run `lensguard bake-off` to derive from them.",
-            fg=typer.colors.YELLOW,
-        )
+    if reason:
+        typer.secho(f"  {reason}", fg=typer.colors.YELLOW)
+    elif remaining == 0:
+        typer.echo("  All images have a verdict. Review them here or run `lensguard bake-off`.")
     else:
         typer.echo(f"\n  {remaining} of {counts['samples']} samples still need a verdict.")
-        typer.secho(
-            "  Scores are computed only by `bake-off`, so none can be shown during "
-            "labelling.",
-            fg=typer.colors.BRIGHT_BLACK,
-        )
 
     serve(project, port=port, open_browser=not no_browser, screen="label")
 

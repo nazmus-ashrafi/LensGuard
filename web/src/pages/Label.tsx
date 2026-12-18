@@ -1,39 +1,17 @@
-import { useCallback, useEffect, useReducer, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import {
   getLabelQueue,
   imageUrl,
   referenceUrl,
   submitLabel,
-  undoLabel,
   type LabelQueue,
 } from "@/lib/api"
-import {
-  balanceWarning,
-  currentSample,
-  currentVerdict,
-  initialState,
-  intentForKey,
-  reduce,
-  undoTarget,
-  type Intent,
-  type SessionState,
-} from "@/lib/labelSession"
+import { balanceWarning, intentForKey, type Intent } from "@/lib/labelSession"
 import { useAsync } from "@/lib/useAsync"
 import { ErrorNote } from "@/components/ErrorNote"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 
-/**
- * Blind labelling — the ground truth every threshold in this tool is fitted to.
- *
- * **No score is shown, and none is fetched.** That is the method, not a styling choice: a
- * verdict given while looking at `DINO 0.94` is anchored to the machine's opinion, and a
- * threshold fitted to anchored labels is circular reasoning that still looks rigorous. The
- * queue endpoint cannot carry a score, so this holds even if this file is rewritten.
- *
- * The other two invariants are in `lib/labelSession.ts`: the keymap that no arrow key can
- * reach a verdict through, and the separation of "go back and look" from "undo".
- */
 export function Label() {
   const queue = useAsync(getLabelQueue)
   return queue.loading ? (
@@ -45,57 +23,30 @@ export function Label() {
   ) : null
 }
 
-/** Keyed on the fetched queue so a reload starts a genuinely fresh session. */
 function Session({ data }: { data: LabelQueue }) {
-  const [state, dispatch] = useReducer(reduce, initialState(data.queue, data.counts))
-  const [committing, setCommitting] = useState(false)
+  const [state, setState] = useState(data)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const pending = useRef(false)
+  const sample = state.sample
 
   const run = useCallback(
     async (intent: Intent) => {
-      const sample = currentSample(state)
-      switch (intent.kind) {
-        case "back":
-          return dispatch({ type: "back" })
-        case "accept":
-        case "reject": {
-          if (!sample || committing) return
-          const verdict = intent.kind
-          setCommitting(true)
-          dispatch({ type: "busy" })
-          try {
-            // Awaited before the next image renders: the verdict is on disk by the time
-            // the human sees anything new. No batching, no save button, nothing to lose.
-            const counts = await submitLabel(sample.sample_id, { verdict })
-            dispatch({
-              type: "committed",
-              sampleId: sample.sample_id,
-              given: verdict,
-              counts,
-            })
-          } catch (err) {
-            dispatch({ type: "failed", error: err instanceof Error ? err.message : String(err) })
-          } finally {
-            setCommitting(false)
-          }
-          return
-        }
-        case "undo": {
-          const target = undoTarget(state)
-          if (!target || committing) return
-          setCommitting(true)
-          dispatch({ type: "busy" })
-          try {
-            const counts = await undoLabel(target)
-            dispatch({ type: "undone", sampleId: target, counts })
-          } catch (err) {
-            dispatch({ type: "failed", error: err instanceof Error ? err.message : String(err) })
-          } finally {
-            setCommitting(false)
-          }
-        }
+      if (!sample || pending.current || state.locked || state.counts.labelled === state.counts.samples) return
+      pending.current = true
+      setBusy(true)
+      setError(null)
+      try {
+        // The server selects the next unfinished image from committed verdicts.
+        setState(await submitLabel(sample.sample_id, { verdict: intent.kind }))
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+      } finally {
+        pending.current = false
+        setBusy(false)
       }
     },
-    [state, committing],
+    [sample, state.locked, state.counts],
   )
 
   useEffect(() => {
@@ -104,7 +55,6 @@ function Session({ data }: { data: LabelQueue }) {
       if (target?.tagName === "TEXTAREA" || target?.tagName === "INPUT") return
       // Modified keys belong to the browser: ⌘R is a reload, not a rejection.
       if (e.metaKey || e.ctrlKey || e.altKey) return
-      if (committing) return
 
       const intent = intentForKey(e.key)
       if (!intent) return
@@ -115,13 +65,12 @@ function Session({ data }: { data: LabelQueue }) {
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [run, committing])
+  }, [run])
 
-  const sample = currentSample(state)
-  const already = currentVerdict(state)
   const warning = balanceWarning(state.counts)
-
-  if (!sample) return <Complete state={state} />
+  if (!sample) return <p>No images are available for labelling.</p>
+  if (state.locked) return <p>{state.lock_reason}</p>
+  if (state.counts.labelled === state.counts.samples) return <Complete state={state} />
 
   return (
     <section className="space-y-4">
@@ -166,18 +115,11 @@ function Session({ data }: { data: LabelQueue }) {
         )}
       </div>
 
-      {already && (
-        <p className="rounded-md border border-border bg-muted/40 p-3 text-sm">
-          Previous verdict <span className="font-semibold">{already}</span>.
-          A new verdict supersedes the previous one. The ledger keeps both.
-        </p>
-      )}
+      <Deciding run={run} busy={busy} />
 
-      <Deciding state={state} run={run} busy={committing} />
-
-      {state.error && (
+      {error && (
         <ErrorNote
-          error={state.error}
+          error={error}
           title="That verdict was not recorded"
           hint="Nothing was saved. The same image is still shown, and the verdict can be given again."
         />
@@ -186,14 +128,14 @@ function Session({ data }: { data: LabelQueue }) {
   )
 }
 
-function Header({ state }: { state: SessionState }) {
+function Header({ state }: { state: LabelQueue }) {
   const { accept = 0, reject = 0 } = state.counts.verdicts
   return (
     <div className="flex flex-wrap items-baseline justify-between gap-3">
       <h2 className="text-lg font-semibold">Blind labelling</h2>
       <p className="text-sm text-muted-foreground">
         <span className="font-mono">
-          {state.index + 1} / {state.queue.length}
+          {state.index + 1} / {state.counts.samples}
         </span>{" "}
         in this queue · {accept} accepted · {reject} rejected ·{" "}
         <span className="font-mono">{state.counts.labelled}</span> of{" "}
@@ -204,11 +146,9 @@ function Header({ state }: { state: SessionState }) {
 }
 
 function Deciding({
-  state,
   run,
   busy,
 }: {
-  state: SessionState
   run: (intent: Intent) => void
   busy: boolean
 }) {
@@ -219,23 +159,6 @@ function Deciding({
       </Button>
       <Button variant="destructive" onClick={() => run({ kind: "reject" })} disabled={busy}>
         Reject <Key>R</Key>
-      </Button>
-      <span className="mx-1 h-5 w-px bg-border" />
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => run({ kind: "back" })}
-        disabled={busy || state.index === 0}
-      >
-        Back <Key>←</Key>
-      </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => run({ kind: "undo" })}
-        disabled={busy || undoTarget(state) === null}
-      >
-        Undo last <Key>U</Key>
       </Button>
     </div>
   )
@@ -277,29 +200,12 @@ function BalanceWarning({
   )
 }
 
-function Complete({ state }: { state: SessionState }) {
-  const { accept = 0, reject = 0 } = state.counts.verdicts
-  const nothingToDo = state.queue.length === 0
+function Complete({ state }: { state: LabelQueue }) {
   return (
     <section className="space-y-3">
-      <h2 className="text-lg font-semibold">
-        {nothingToDo ? "All samples have a verdict" : "Labelling complete"}
-      </h2>
-      <p className="text-sm text-muted-foreground">
-        {nothingToDo ? (
-          <>
-            Every sample in this project has a verdict, so none remains to be labelled.
-          </>
-        ) : (
-          <>
-            <span className="font-mono">{state.counts.labelled}</span> labelled — {accept}{" "}
-            accepted, {reject} rejected.
-          </>
-        )}
-      </p>
-      <p className="text-sm text-muted-foreground">
-        Next: <span className="font-mono">lensguard bake-off</span>
-      </p>
+      <h2 className="text-lg font-semibold">Labelling complete</h2>
+      <p>{state.counts.labelled} images labelled.</p>
+      <code>lensguard bake-off</code>
     </section>
   )
 }

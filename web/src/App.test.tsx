@@ -14,7 +14,12 @@ function openStudio(mode: "label" | "report", path = "/", reportStatus = 404) {
     if (url === "/api/project") return Response.json({ screen: mode, name: "Ducks", root: "/ducks" })
     if (url === "/api/label/queue") {
       return Response.json({
-        queue: [{ sample_id: "a", prompt: "A duck on snow", has_reference: false }],
+        sample: { sample_id: "a", prompt: "A duck on snow", has_reference: false },
+        images: [{ sample_id: "a", verdict: null, thumbnail_url: "/api/images/a" }],
+        index: 0,
+        page_size: 12,
+        locked: false,
+        lock_reason: null,
         counts: { samples: 1, labelled: 0, verdicts: {} },
       })
     }

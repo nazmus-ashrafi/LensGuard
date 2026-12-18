@@ -66,6 +66,8 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     ollama_timeout_seconds: float = Field(default=300.0, gt=0)
 
+    label_page_size: int = Field(default=12, gt=0)
+
     # First-run demo assets. The socket timeout bounds each blocked network operation rather
     # than the whole 24 MB transfer, so a slow but active download can still finish.
     cache_root: Path = Field(default_factory=_default_cache_root)

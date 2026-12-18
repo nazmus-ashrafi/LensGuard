@@ -158,7 +158,7 @@ class TestACorpusWaitingToBeLabelled:
         summary = importer.load(ledger, csv_path, project="p")
         assert summary["samples"] == 2
         assert summary["labelled"] == 0
-        assert len(store.unlabelled_samples(ledger)) == 2, (
+        assert [row["verdict"] for row in store.label_page(ledger, 0, 2)] == [None, None], (
             "an imported labelling corpus must arrive in the Label screen's queue"
         )
 

@@ -333,27 +333,53 @@ def labelling(unlabelled):
 
 
 class TestTheLabelQueue:
-    def test_it_offers_every_unjudged_sample_in_a_fixed_order(self, labelling):
-        queue = labelling.get("/api/label/queue").json()["queue"]
-        assert [s["sample_id"] for s in queue] == ["u0", "u1", "u2", "u3"]
+    def test_pages_allow_navigation_to_labelled_images(self, labelling, monkeypatch):
+        from lensguard.config import settings
 
-    def test_a_committed_verdict_leaves_the_queue(self, labelling):
+        monkeypatch.setattr(settings, "label_page_size", 2)
         labelling.post("/api/labels/u0", json={"verdict": "accept"})
-        queue = labelling.get("/api/label/queue").json()["queue"]
-        assert [s["sample_id"] for s in queue] == ["u1", "u2", "u3"], (
-            "the queue holding only unlabelled samples is the whole of resumability — "
-            "reload and you are on the same image, with no cursor stored anywhere"
-        )
+        resumed = labelling.get("/api/label/queue").json()
+        assert resumed["locked"] is False
+        assert resumed["sample"]["sample_id"] == "u1"
+        assert [s["sample_id"] for s in resumed["images"]] == ["u0", "u1"]
+        assert resumed["images"][0]["verdict"] == "accept"
+        page = labelling.get("/api/label/queue?index=2").json()
+        assert [s["sample_id"] for s in page["images"]] == ["u2", "u3"]
+        assert page["index"] == 2
+        assert page["page_size"] == 2
+        assert page["sample"]["prompt"] == "prompt 2"
+        assert labelling.get("/api/label/queue?index=0").json()["sample"]["sample_id"] == "u0"
+        assert labelling.get("/api/label/queue?index=4").status_code == 404
+        assert labelling.get("/api/label/queue?index=-1").status_code == 422
 
-    def test_an_undone_verdict_returns_to_the_queue(self, labelling):
-        labelling.post("/api/labels/u0", json={"verdict": "accept"})
-        labelling.post("/api/labels/u0/undo")
-        assert labelling.get("/api/label/queue").json()["queue"][0]["sample_id"] == "u0"
+    def test_an_old_retraction_counts_as_unlabelled(self, labelling, unlabelled):
+        with db.open_ledger(unlabelled / db.DB_FILENAME) as conn:
+            for verdict in ("accept", None):
+                store.add_label(conn, "u0", verdict, provenance=store.STUDIO, scores_were_blind=True)
+            conn.commit()
+        page = labelling.get("/api/label/queue").json()
+        assert page["images"][0]["verdict"] is None
+        assert page["sample"]["sample_id"] == "u0"
+        assert page["counts"]["labelled"] == 0
 
-    def test_a_fully_labelled_project_has_an_empty_queue_not_an_error(self, client):
-        body = client.get("/api/label/queue").json()
-        assert body["queue"] == []
-        assert body["counts"]["labelled"] == 12
+    def test_advances_past_judged_images_and_wraps_to_unfinished_work(self, labelling):
+        def accept(sid):
+            return labelling.post(f"/api/labels/{sid}", json={"verdict": "accept"}).json()
+
+        accept("u2")
+        assert accept("u1")["sample"]["sample_id"] == "u3"
+        assert accept("u3")["sample"]["sample_id"] == "u0"
+        done = accept("u0")
+        assert done["counts"]["labelled"] == 4
+        assert done["sample"]["sample_id"] == "u0"
+        assert len(labelling.get("/api/label/queue").json()["images"]) == 4
+
+    def test_empty_project_has_no_selected_image(self, tmp_path):
+        with db.open_ledger(tmp_path / db.DB_FILENAME):
+            pass
+        page = TestClient(create_app(tmp_path)).get("/api/label/queue").json()
+        assert page["images"] == []
+        assert page["sample"] is None
 
     def test_queue_omits_rejection_reasons(self, labelling):
         assert "failure_tags" not in labelling.get("/api/label/queue").json()
@@ -384,14 +410,19 @@ class TestTheQueueCannotLeakAScore:
             conn.commit()
 
         body = TestClient(create_app(unlabelled)).get("/api/label/queue").json()
-        assert len(body["queue"]) == 4, "the scan below is worthless against an empty queue"
+        assert len(body["images"]) == 4
+        assert body["locked"]
+        for image in body["images"]:
+            assert set(image) == {"sample_id", "thumbnail_url", "verdict"}
+            assert image["thumbnail_url"] == f"/api/images/{image['sample_id']}"
+        assert "split" not in json.dumps(body)
         serialised = json.dumps(body)
-        assert "0.9134" not in serialised and "score" not in serialised.lower(), (
+        assert "0.9134" not in serialised and "score" not in serialised.lower() and "clip" not in serialised, (
             f"the labelling payload must carry no score in any form: {serialised}"
         )
 
     def test_a_queued_sample_carries_only_what_a_human_needs_to_judge(self, labelling):
-        sample = labelling.get("/api/label/queue").json()["queue"][0]
+        sample = labelling.get("/api/label/queue").json()["sample"]
         assert set(sample) == {"sample_id", "prompt", "has_reference"}, (
             "each new field here is a new chance to leak; the split is withheld for the "
             "same reason — knowing an image is held-out is a weaker anchor, but a free one "
@@ -418,23 +449,37 @@ class TestCommittingAVerdict:
         assert row["scores_were_blind"] == 1
         assert row["verdict"] == "reject"
 
-    def test_blindness_is_measured_not_taken_from_the_client(self, labelling, unlabelled):
-        """The claim has to survive the day something scores before labelling finishes."""
+    @pytest.mark.parametrize("reason", ["scoring", "held-out"])
+    def test_a_lock_prevents_changes_to_any_sample(self, labelling, unlabelled, reason):
         with db.open_ledger(unlabelled / db.DB_FILENAME) as conn:
-            store.add_score(conn, "u2", "clip", 0.42)
+            if reason == "scoring":
+                store.add_score(conn, "u2", "clip", 0.42)
+            else:
+                store.start_run(conn, "r", "bake-off", "hash", ["clip"], 4)
+                store.record_holdout_query(conn, "r", "hash", 1, 1)
             conn.commit()
-        labelling.post("/api/labels/u2", json={"verdict": "accept"})
+
+        response = labelling.post("/api/labels/u0", json={"verdict": "accept"})
+        assert response.status_code == 409
+        assert reason in response.json()["detail"].lower()
+        page = labelling.get("/api/label/queue").json()
+        assert page["locked"] is True
+        assert page["lock_reason"] == response.json()["detail"]
+        assert page["counts"]["labelled"] == 0
+
+    def test_imported_verdicts_are_locked(self, unlabelled, labelling):
         with db.open_ledger(unlabelled / db.DB_FILENAME) as conn:
-            assert store.latest_labels(conn)["u2"]["scores_were_blind"] == 0, (
-                "a score existed for this sample, so the verdict cannot be claimed blind"
-            )
-            assert store.counts(conn)["all_labels_blind"] is False
+            store.add_score(conn, "u0", "clip", 0.45, origin=store.IMPORTED, source="Lab")
+            store.add_label(conn, "u0", "accept", provenance=store.IMPORTED, scores_were_blind=False)
+            conn.commit()
+        assert labelling.post("/api/labels/u0", json={"verdict": "reject"}).status_code == 409
+        assert labelling.get("/api/label/queue").json()["images"][0]["verdict"] == "accept"
 
     def test_it_returns_ledger_counts_rather_than_letting_the_screen_tally(self, labelling):
         first = labelling.post("/api/labels/u0", json={"verdict": "accept"}).json()
-        assert first == {"samples": 4, "labelled": 1, "verdicts": {"accept": 1}}
+        assert first["counts"] == {"samples": 4, "labelled": 1, "verdicts": {"accept": 1}}
         second = labelling.post("/api/labels/u1", json={"verdict": "reject"}).json()
-        assert second["verdicts"] == {"accept": 1, "reject": 1}
+        assert second["counts"]["verdicts"] == {"accept": 1, "reject": 1}
 
     def test_an_unknown_verdict_is_refused(self, labelling):
         assert labelling.post("/api/labels/u0", json={"verdict": "maybe"}).status_code == 422
@@ -443,34 +488,22 @@ class TestCommittingAVerdict:
         assert labelling.post("/api/labels/ghost", json={"verdict": "accept"}).status_code == 404
 
 
-class TestUndo:
-    def test_undo_supersedes_without_erasing(self, labelling, unlabelled):
+    def test_replacement_preserves_both_verdicts_but_only_counts_the_latest(
+        self, labelling, unlabelled
+    ):
         labelling.post("/api/labels/u0", json={"verdict": "accept"})
-        labelling.post("/api/labels/u0/undo")
+        result = labelling.post("/api/labels/u0", json={"verdict": "reject"}).json()
+        assert result["counts"] == {"samples": 4, "labelled": 1, "verdicts": {"reject": 1}}
+        assert result["images"][0]["verdict"] == "reject"
         with db.open_ledger(unlabelled / db.DB_FILENAME) as conn:
-            assert store.latest_labels(conn)["u0"]["verdict"] is None
-            history = list(conn.execute(
-                "SELECT verdict FROM labels WHERE sample_id = 'u0' ORDER BY label_id"
-            ))
-        assert [r["verdict"] for r in history] == ["accept", None], (
-            "what a human decided, and then changed their mind about, is kept"
-        )
+            rows = conn.execute("SELECT verdict FROM labels ORDER BY label_id")
+            assert [r["verdict"] for r in rows] == ["accept", "reject"]
 
-    def test_undo_uncounts_the_verdict(self, labelling):
+    def test_the_undo_route_is_gone(self, labelling):
         labelling.post("/api/labels/u0", json={"verdict": "accept"})
-        state = labelling.post("/api/labels/u0/undo").json()
-        assert state["labelled"] == 0
-        assert state["verdicts"] == {}
-
-    def test_relabelling_after_an_undo_wins(self, labelling, unlabelled):
-        labelling.post("/api/labels/u0", json={"verdict": "accept"})
-        labelling.post("/api/labels/u0/undo")
-        labelling.post("/api/labels/u0", json={"verdict": "reject"})
-        with db.open_ledger(unlabelled / db.DB_FILENAME) as conn:
-            assert store.latest_labels(conn)["u0"]["verdict"] == "reject"
-
-    def test_undoing_nothing_is_refused(self, labelling):
-        assert labelling.post("/api/labels/u0/undo").status_code == 404
+        assert labelling.post("/api/labels/u0/undo").status_code in (404, 405)
+        paths = labelling.get("/api/openapi.json").json()["paths"]
+        assert "/api/labels/{sample_id}/undo" not in paths
 
 
 CONFIG = """

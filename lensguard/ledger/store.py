@@ -180,17 +180,13 @@ def add_label(
     )
 
 
-def has_score(conn: sqlite3.Connection, sample_id: str) -> bool:
-    """Does any candidate already have a score for this sample?
-
-    The Label screen writes `scores_were_blind` from this rather than asserting it. Today
-    the answer is always False during labelling — nothing computes scores before
-    `bake-off`, which is deliberate. But a claim that
-    is checked stays true when that changes, and a claim that is hardcoded does not.
-    """
-    return conn.execute(
-        "SELECT 1 FROM scores WHERE sample_id = ? LIMIT 1", (sample_id,)
-    ).fetchone() is not None
+def label_lock_reason(conn: sqlite3.Connection) -> str | None:
+    """A single recorded score locks every verdict, even after interrupted scoring."""
+    if conn.execute("SELECT 1 FROM holdout_queries LIMIT 1").fetchone():
+        return "Verdicts are locked because held-out data has been evaluated."
+    if conn.execute("SELECT 1 FROM scores LIMIT 1").fetchone():
+        return "Verdicts are locked because scoring has started or results were imported."
+    return None
 
 
 # --- reads ----------------------------------------------------------------------
@@ -234,31 +230,47 @@ def latest_labels(conn: sqlite3.Connection) -> dict[str, sqlite3.Row]:
     }
 
 
-def unlabelled_samples(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    """The labelling queue: samples carrying no current verdict, in a stable order.
+# Restrict the blind list at the query boundary. The latest verdict may be NULL
+# when an older ledger contains a retraction.
+_LABEL_ROWS = """
+    SELECT s.sample_id, (
+        SELECT verdict FROM labels WHERE sample_id = s.sample_id
+        ORDER BY label_id DESC LIMIT 1
+    ) AS verdict FROM samples s
+"""
 
-    Keep scores out of the query itself. Filtering scored rows here would leave
-    candidate scores one JSON field away from influencing a blind verdict.
 
-    `split` is withheld for the same reason. Knowing an image is held-out is a weaker
-    anchor than a score, but it is free to not send it.
+def label_counts(conn: sqlite3.Connection) -> dict:
+    totals = dict(conn.execute(f"SELECT verdict, COUNT(*) FROM ({_LABEL_ROWS}) GROUP BY verdict"))
+    remaining = totals.pop(None, 0)
+    labelled = sum(totals.values())
+    return {"samples": labelled + remaining, "labelled": labelled, "verdicts": totals}
 
-    Order is by `sample_id` so the queue is identical on every load. Combined with "only
-    unlabelled rows appear", that is the whole of resumability: reload the page and you are
-    on the same image, with no cursor stored anywhere.
+
+def next_label_index(conn: sqlite3.Connection, after: str | None = None) -> int:
+    """Resume at the first gap, wrapping around after a correction.
+
+    Once complete, keep the last decision visible for review.
     """
-    labelled = {sid for sid, row in latest_labels(conn).items() if row["verdict"] is not None}
-    return [
-        {
-            "sample_id": r["sample_id"],
-            "prompt": r["prompt"],
-            "has_reference": bool(r["reference"]),
-        }
-        for r in conn.execute(
-            "SELECT sample_id, prompt, reference FROM samples ORDER BY sample_id"
-        )
-        if r["sample_id"] not in labelled
-    ]
+    row = conn.execute(
+        f"SELECT sample_id FROM ({_LABEL_ROWS}) WHERE verdict IS NULL "
+        "ORDER BY sample_id > ? DESC, sample_id LIMIT 1", (after,)
+    ).fetchone()
+    target = row["sample_id"] if row else after
+    return conn.execute("SELECT COUNT(*) FROM samples WHERE sample_id < ?", (target,)).fetchone()[0]
+
+
+def label_page(conn: sqlite3.Connection, offset: int, size: int) -> list[sqlite3.Row]:
+    return conn.execute(
+        _LABEL_ROWS + " ORDER BY s.sample_id LIMIT ? OFFSET ?", (size, offset)
+    ).fetchall()
+
+
+def label_sample(conn: sqlite3.Connection, sample_id: str) -> dict:
+    row = conn.execute(
+        "SELECT prompt, reference FROM samples WHERE sample_id = ?", (sample_id,)
+    ).fetchone()
+    return {"sample_id": sample_id, "prompt": row["prompt"], "has_reference": bool(row["reference"])}
 
 
 def samples_to_score(

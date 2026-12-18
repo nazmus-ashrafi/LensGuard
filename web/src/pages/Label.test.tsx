@@ -15,26 +15,45 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { Label } from "@/pages/Label"
 
-const QUEUE = {
-  queue: [
-    { sample_id: "a", prompt: "a rubber duck on snow", has_reference: true },
-    { sample_id: "b", prompt: "a rubber duck at dusk", has_reference: false },
-    { sample_id: "c", prompt: "a rubber duck underwater", has_reference: false },
-  ],
+import type { LabelQueue } from "@/lib/api"
+
+const samples = [
+  { sample_id: "a", prompt: "a rubber duck on snow", has_reference: true },
+  { sample_id: "b", prompt: "a rubber duck at dusk", has_reference: false },
+  { sample_id: "c", prompt: "a rubber duck underwater", has_reference: false },
+]
+
+const QUEUE: LabelQueue = {
+  sample: samples[0],
+  images: samples.map(({ sample_id }) => ({
+    sample_id, thumbnail_url: `/api/images/${sample_id}`, verdict: null,
+  })),
+  index: 0,
+  page_size: 12,
   counts: { samples: 3, labelled: 0, verdicts: {} },
+  locked: false,
+  lock_reason: null,
+}
+
+const NEXT_IMAGE: LabelQueue = {
+  ...QUEUE,
+  sample: samples[1],
+  index: 1,
+  counts: { samples: 3, labelled: 1, verdicts: { accept: 1 } },
+  images: QUEUE.images.map((image, i) => i === 0 ? { ...image, verdict: "accept" } : image),
 }
 
 /** Every POST the screen made, in order. The subject of most assertions below. */
 let writes: { url: string; body: unknown }[] = []
 
-function mockServer(queue: typeof QUEUE = QUEUE) {
+function mockServer(queue = QUEUE, result = NEXT_IMAGE) {
   writes = []
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
       if (init?.method === "POST") {
         writes.push({ url, body: init.body ? JSON.parse(init.body as string) : null })
-        return new Response(JSON.stringify(queue.counts), { status: 200 })
+        return new Response(JSON.stringify(result), { status: 200 })
       }
       return new Response(JSON.stringify(queue), { status: 200 })
     }),
@@ -129,35 +148,14 @@ describe("the keyboard, as wired", () => {
   })
 })
 
-describe("back and undo", () => {
-  it("← returns to the previous image and writes nothing", async () => {
-    render(<Label />)
-    await onFirstImage()
-    await userEvent.keyboard("a")
-    await screen.findByText("a rubber duck at dusk")
-    await userEvent.keyboard("{ArrowLeft}")
-    await onFirstImage()
-    expect(writes).toHaveLength(1)
-    expect(screen.getByText(/Previous verdict/)).toBeDefined()
-  })
-
-  it("U retracts the last verdict through the undo route", async () => {
-    render(<Label />)
-    await onFirstImage()
-    await userEvent.keyboard("a")
-    await screen.findByText("a rubber duck at dusk")
-    await userEvent.keyboard("u")
-    await waitFor(() => expect(writes).toHaveLength(2))
-    expect(writes[1].url).toBe("/api/labels/a/undo")
-    await onFirstImage()
-  })
-
-  it("has nothing to undo before anything has been committed", async () => {
-    render(<Label />)
-    await onFirstImage()
-    await userEvent.keyboard("u")
-    expect(writes).toEqual([])
-  })
+it("offers no undo action and ignores U after a verdict", async () => {
+  render(<Label />)
+  await onFirstImage()
+  await userEvent.keyboard("a")
+  await screen.findByText("a rubber duck at dusk")
+  await userEvent.keyboard("u")
+  expect(writes).toHaveLength(1)
+  expect(screen.queryByRole("button", { name: /Undo/ })).toBeNull()
 })
 
 describe("failure and completion", () => {
@@ -178,16 +176,14 @@ describe("failure and completion", () => {
     expect(screen.getByText("a rubber duck on snow")).toBeDefined()
   })
 
-  it("explains an empty queue rather than looking broken", async () => {
-    mockServer({ ...QUEUE, queue: [], counts: { samples: 3, labelled: 3, verdicts: {} } })
+  it("explains a genuinely empty project", async () => {
+    mockServer({ ...QUEUE, sample: null, images: [], counts: { samples: 0, labelled: 0, verdicts: {} } })
     render(<Label />)
-    expect(await screen.findByText("All samples have a verdict")).toBeDefined()
-    expect(screen.getByText(/Every sample in this project has a verdict/)).toBeDefined()
-    expect(screen.queryByText(/Imported corpora/)).toBeNull()
+    expect(await screen.findByText(/No images are available/)).toBeDefined()
   })
 
   it("names the next command when the queue runs out", async () => {
-    mockServer({ ...QUEUE, queue: [QUEUE.queue[0]] })
+    mockServer(QUEUE, { ...QUEUE, counts: { samples: 3, labelled: 3, verdicts: { accept: 3 } } })
     render(<Label />)
     await onFirstImage()
     await userEvent.keyboard("a")

@@ -227,14 +227,7 @@ async function get<T>(path: string): Promise<T> {
   return response.json() as Promise<T>
 }
 
-/**
- * One sample awaiting a verdict.
- *
- * 🔴 There is no score field, and adding one would break the product rather than the
- * build. The server's queue never joins the scores table — see `store.unlabelled_samples`
- * — so a blind verdict is blind because the number is unreachable, not because this
- * screen chooses not to draw it. `split` is withheld for the same reason.
- */
+/** Only the selected image carries judgement context. */
 export interface QueuedSample {
   sample_id: string
   prompt: string | null
@@ -248,9 +241,16 @@ export interface LabelCounts {
   verdicts: Record<string, number>
 }
 
+export type Verdict = "accept" | "reject"
+
 export interface LabelQueue {
-  queue: QueuedSample[]
+  images: { sample_id: string; thumbnail_url: string; verdict: Verdict | null }[]
+  index: number
+  page_size: number
+  sample: QueuedSample | null
   counts: LabelCounts
+  locked: boolean
+  lock_reason: string | null
 }
 
 export const getLabelQueue = () => get<LabelQueue>("/api/label/queue")
@@ -284,12 +284,8 @@ async function post<T>(path: string, body?: unknown): Promise<T> {
  */
 export const submitLabel = (
   sampleId: string,
-  body: { verdict: "accept" | "reject" },
-) => post<LabelCounts>(`/api/labels/${encodeURIComponent(sampleId)}`, body)
-
-/** Retract a verdict. Appends; the ledger keeps what was decided and then undone. */
-export const undoLabel = (sampleId: string) =>
-  post<LabelCounts>(`/api/labels/${encodeURIComponent(sampleId)}/undo`)
+  body: { verdict: Verdict },
+) => post<LabelQueue>(`/api/labels/${encodeURIComponent(sampleId)}`, body)
 
 export async function getReport(): Promise<Report | null> {
   try {

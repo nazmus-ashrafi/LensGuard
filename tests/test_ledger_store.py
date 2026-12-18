@@ -204,11 +204,11 @@ class TestLabelProvenance:
         with pytest.raises(ValueError, match="provenance"):
             store.add_label(conn, "s1", "accept", provenance="vibes", scores_were_blind=True)
 
-    def test_has_score_sees_what_the_labeller_could_have_seen(self, conn):
-        sample(conn, "scored", clip=0.3)
+    def test_one_score_locks_the_whole_project(self, conn):
         store.add_sample(conn, "bare", "calibration", "b.png")
-        assert store.has_score(conn, "scored") is True
-        assert store.has_score(conn, "bare") is False
+        assert store.label_lock_reason(conn) is None
+        sample(conn, "scored", clip=0.3)
+        assert "scoring" in store.label_lock_reason(conn)
 
 
 class TestTheCachedRunGuardAndHoldoutLedger:
