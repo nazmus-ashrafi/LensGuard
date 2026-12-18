@@ -49,18 +49,14 @@ LensGuard grew out of an image-generation app gated by CLIP and DINO. Its rule w
 97 blind human labels on a calibration split, then validated once on held-out data:
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/assets/calibration-trap-branded.png" alt="LensGuard's measured calibration trap: the rule scored Youden's J plus 0.582 on the calibration data where it was fitted, but the same frozen rule scored minus 0.052 on held-out data, with 60 percent sensitivity and 34.8 percent specificity. CLIP separately scored J 0.121 with specificity 0.12 on prompt drift." width="760">
+  <img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/assets/calibration-trap-branded.png" alt="LensGuard's measured calibration trap: the rule scored Youden's J plus 0.582 on the calibration data where it was fitted, but the same frozen rule scored minus 0.052 on held-out data, with 60 percent sensitivity and 34.8 percent specificity." width="760">
 </p>
 
 The rule fitted its calibration data well (J = +0.582) and did no better than chance on held-out
 data (J = −0.052). We did not re-tune it after seeing the held-out result; doing that would
 defeat the purpose of holding data out.
 
-A second finding concerned prompt drift, the largest failure category (35 of 81 rejections).
-**CLIP, the image–text metric, rarely caught it** (J = 0.121, specificity = 0.12): on this
-corpus, the metric commonly used to assess prompt adherence did little to detect it.
-
-Neither result can be obtained without comparing candidate scores with human decisions.
+This result cannot be obtained without comparing candidate scores with human decisions.
 LensGuard makes that comparison repeatable on any labelled image set.
 
 ## Quick start
@@ -81,6 +77,18 @@ pip install lensguard
 Already have scores and human verdicts for a corpus? `lensguard import corpus.csv` loads
 them in place of `prepare` and `label`. LensGuard records those verdicts as imported,
 because it cannot check that they were given blind.
+
+Each score column must use one source, model version and scoring procedure throughout.
+For a single source, `lensguard import corpus.csv --source "Lab A"` records the attribution
+for all scores. For different sources, supply a column such as `dino_score_source` alongside
+`dino_score`. An optional `dino_score_snapshot` column identifies the model version.
+Declarations must agree across all scored rows for each candidate. LensGuard checks
+these declarations for consistency. The data provider is responsible for ensuring
+that the same model and preprocessing were used throughout each column.
+
+Studio displays score provenance beneath each candidate. Imported scores can be
+unnamed or carry a declared source. Locally scored candidates are marked
+`Computed by LensGuard`. Use distinct candidate names for imported and local scores.
 
 ### 1. Organize raw images and metadata
 
