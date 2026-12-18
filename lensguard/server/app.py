@@ -38,16 +38,6 @@ from lensguard.ledger import db, store
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 
-class NoteBody(BaseModel):
-    """A human's comment on one sample.
-
-    Bounded because it is stored verbatim and rendered in a table; a note is a sentence
-    about an image, not a document. Empty clears it.
-    """
-
-    note: str = Field(default="", max_length=2000)
-
-
 class LabelBody(BaseModel):
     """One blind verdict, as the Label screen submits it.
 
@@ -58,7 +48,6 @@ class LabelBody(BaseModel):
 
     verdict: Literal["accept", "reject"]
     failure_tag: str | None = Field(default=None, max_length=120)
-    note: str = Field(default="", max_length=2000)
 
 
 def create_app(project_root: Path, *, screen: Literal["label", "report"] = "report") -> FastAPI:
@@ -261,7 +250,6 @@ def create_app(project_root: Path, *, screen: Literal["label", "report"] = "repo
                 # pool groups rejections. Dropping it keeps the ledger honest about what a
                 # verdict meant.
                 failure_tag=(body.failure_tag or None) if body.verdict == "reject" else None,
-                note=body.note.strip() or None,
             )
             conn.commit()
             return _label_state(conn)
@@ -293,43 +281,6 @@ def create_app(project_root: Path, *, screen: Literal["label", "report"] = "repo
             )
             conn.commit()
             return _label_state(conn)
-        finally:
-            conn.close()
-
-    @app.post("/api/samples/{sample_id}/note")
-    def put_note(sample_id: str, body: NoteBody) -> dict:
-        """Attach or replace a human's comment on a sample.
-
-        Labels are append-only, so this writes a **new** row carrying the existing verdict,
-        tag and blindness flag with the new note. The earlier text stays in the history.
-
-        🔴 `provenance` and `scores_were_blind` are carried forward rather than recomputed.
-        A later comment may be written after seeing scores. That cannot change
-        whether the original verdict was blind.
-
-        Notes are also absent from the bake-off's `inputs_hash`, so commenting never
-        invalidates a cached run: it changes what a human said *about* an image, not what
-        they decided.
-        """
-        conn = ledger()
-        try:
-            existing = store.latest_labels(conn).get(sample_id)
-            if existing is None:
-                raise HTTPException(
-                    status_code=404,
-                    detail=f"{sample_id} has no verdict yet, so there is nothing to annotate.",
-                )
-            store.add_label(
-                conn,
-                sample_id,
-                existing["verdict"],
-                provenance=existing["provenance"],
-                scores_were_blind=bool(existing["scores_were_blind"]),
-                failure_tag=existing["failure_tag"],
-                note=body.note.strip() or None,
-            )
-            conn.commit()
-            return {"sample_id": sample_id, "note": body.note.strip() or None}
         finally:
             conn.close()
 

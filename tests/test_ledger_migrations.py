@@ -195,6 +195,32 @@ class TestUpgradingAnExistingLedger:
             }
 
 
+def test_v8_drops_only_notes_from_label_history(tmp_path, monkeypatch):
+    path = tmp_path / "lensguard.db"
+    with monkeypatch.context() as old:
+        old.setattr(db, "MIGRATIONS", [m for m in db.MIGRATIONS if m[0] <= 7])
+        with db.open_ledger(path) as conn:
+            conn.execute(
+                "INSERT INTO samples (sample_id, split, image, created_at) "
+                "VALUES ('s', 'heldout', 'a.png', '2026-01-01')"
+            )
+            conn.execute(
+                "INSERT INTO labels (sample_id, verdict, failure_tag, note, scores_were_blind, "
+                "provenance, created_at) VALUES "
+                "('s', 'reject', 'BLUR', 'Soft edges', 1, 'studio', '2026-01-01'), "
+                "('s', NULL, NULL, NULL, 1, 'studio', '2026-01-02')"
+            )
+            conn.commit()
+            before = [dict(r) for r in conn.execute("SELECT * FROM labels ORDER BY label_id")]
+
+    monkeypatch.setattr(db, "MIGRATIONS", [m for m in db.MIGRATIONS if m[0] <= 8])
+    with db.open_ledger(path) as conn:
+        assert db.user_version(conn) == 8
+        for row in before:
+            del row["note"]
+        assert [dict(r) for r in conn.execute("SELECT * FROM labels ORDER BY label_id")] == before
+
+
 class TestTheSchemaEnforcesWhatItClaims:
     def test_split_is_constrained(self, ledger):
         with pytest.raises(sqlite3.IntegrityError):

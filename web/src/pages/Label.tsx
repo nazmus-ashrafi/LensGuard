@@ -23,7 +23,6 @@ import { useAsync } from "@/lib/useAsync"
 import { ErrorNote } from "@/components/ErrorNote"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Textarea } from "@/components/ui/textarea"
 
 /**
  * Blind labelling — the ground truth every threshold in this tool is fitted to.
@@ -75,7 +74,6 @@ function Session({ data }: { data: LabelQueue }) {
             const counts = await submitLabel(sample.sample_id, {
               verdict,
               failure_tag: failureTag,
-              note: state.note,
             })
             dispatch({
               type: "committed",
@@ -111,8 +109,6 @@ function Session({ data }: { data: LabelQueue }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // A note is prose. Typing "a texture artifact" into it must not accept the image —
-      // this is the difference between an annoying UI and a corrupted corpus.
       const target = e.target as HTMLElement | null
       if (target?.tagName === "TEXTAREA" || target?.tagName === "INPUT") return
       // Modified keys belong to the browser: ⌘R is a reload, not a rejection.
@@ -190,8 +186,6 @@ function Session({ data }: { data: LabelQueue }) {
       ) : (
         <Tagging
           tags={data.failure_tags}
-          note={state.note}
-          onNote={(note) => dispatch({ type: "setNote", note })}
           run={run}
           busy={committing}
         />
@@ -265,14 +259,10 @@ function Deciding({
 
 function Tagging({
   tags,
-  note,
-  onNote,
   run,
   busy,
 }: {
   tags: FailureTagOption[]
-  note: string
-  onNote: (note: string) => void
   run: (intent: Intent) => void
   busy: boolean
 }) {
@@ -319,22 +309,6 @@ function Tagging({
           <Key>0</Key>
           Reject without a reason
         </Button>
-      </div>
-
-      <div className="space-y-1">
-        <label htmlFor="label-note" className="text-sm font-medium">
-          Note <span className="font-normal text-muted-foreground">(optional)</span>
-        </label>
-        <Textarea
-          id="label-note"
-          value={note}
-          onChange={(e) => onNote(e.target.value)}
-          placeholder="Optional note: what should change in this image."
-          rows={2}
-        />
-        <p className="text-xs text-muted-foreground">
-          Saved together with the verdict.
-        </p>
       </div>
 
       <Button variant="ghost" size="sm" onClick={() => run({ kind: "cancelTags" })} disabled={busy}>

@@ -7,9 +7,9 @@ live without a 600 MB model download.
 Verdicts and scores have separate provenance. The importer records declared score
 sources and cannot verify the conditions under which human ratings were collected.
 
-Expected columns — `sample_id`, `split`, `image`, `verdict` are required; `prompt`,
-`reference`, `note`, `failure_tag` are optional; and any `<name>_score` column becomes a
-candidate. An empty score cell means *not scored*, which is not the same as zero.
+Required fields are `sample_id`, `split`, `image` and `verdict`. Optional fields include
+`prompt`, `reference` and `failure_tag`. Each `<name>_score` column defines a candidate.
+An empty score cell means the candidate did not score that sample.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ SCORE_SUFFIX = "_score"
 # `<name>_score` column is swept into the sample's `metadata` provenance blob, so a corpus
 # can carry the generation model, seed, source, or a raw rating without a schema change.
 RESERVED = frozenset(
-    {"sample_id", "split", "image", "reference", "prompt", "verdict", "failure_tag", "note"}
+    {"sample_id", "split", "image", "reference", "prompt", "verdict", "failure_tag"}
 )
 
 
@@ -189,7 +189,6 @@ def load(
                 provenance=store.IMPORTED,
                 scores_were_blind=False,
                 failure_tag=(row.get("failure_tag") or "").strip() or None,
-                note=(row.get("note") or "").strip() or None,
             )
             labelled += 1
 

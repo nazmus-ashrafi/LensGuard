@@ -83,7 +83,6 @@ export interface Sample {
   prompt: string | null
   verdict: "ACCEPT" | "REJECT"
   failure_tag: string | null
-  note: string | null
   /** What each candidate's frozen threshold decided. null = it never scored this sample. */
   gate: Record<string, boolean | null>
   /** `<candidate>_score` keys, absent when that candidate did not score this sample. */
@@ -240,7 +239,6 @@ export interface FailureTag {
   tag: string
   count: number
   share: number | null
-  notes: { sample_id: string; note: string }[]
 }
 
 export interface FailureSummary {
@@ -318,7 +316,7 @@ async function post<T>(path: string, body?: unknown): Promise<T> {
  */
 export const submitLabel = (
   sampleId: string,
-  body: { verdict: "accept" | "reject"; failure_tag?: string | null; note?: string },
+  body: { verdict: "accept" | "reject"; failure_tag?: string | null },
 ) => post<LabelCounts>(`/api/labels/${encodeURIComponent(sampleId)}`, body)
 
 /** Retract a verdict. Appends; the ledger keeps what was decided and then undone. */
@@ -337,18 +335,6 @@ export async function getReport(): Promise<Report | null> {
 
 export const getProject = () => get<Project>("/api/project")
 
-/** Attach or replace a human's comment. Empty clears it. */
-export async function putNote(sampleId: string, note: string): Promise<void> {
-  const response = await fetch(`/api/samples/${encodeURIComponent(sampleId)}/note`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ note }),
-  })
-  if (!response.ok) {
-    const detail = await response.json().then((b) => b?.detail).catch(() => null)
-    throw new ApiError(detail || "Couldn't save that comment.", response.status)
-  }
-}
 export const getFailures = () => get<FailureSummary>("/api/failures")
 
 /** Images are addressed by sample id — the client never names a path. */
@@ -362,7 +348,6 @@ export interface SampleDetails {
   split: "calibration" | "heldout"
   verdict: "ACCEPT" | "REJECT" | null
   failureTag: string | null
-  note: string | null
   /** True when an img2img origin image exists to show beside the generated one. */
   hasReference: boolean
   /** Provenance the corpus carried — generation model, seed, source, raw rating. */
@@ -388,7 +373,6 @@ export function reportSampleDetails(s: Sample): SampleDetails {
     split: s.split,
     verdict: s.verdict,
     failureTag: s.failure_tag,
-    note: s.note,
     hasReference: Boolean(s.reference),
     metadata: s.metadata,
     scores,

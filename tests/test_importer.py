@@ -64,11 +64,20 @@ class TestProvenanceSweep:
         meta = store.rows_for_split(ledger, "calibration")[0]["metadata"]
         assert meta == {"method": "ip_adapter", "seed": "42", "source": "unsplash"}
 
+    def test_note_is_sample_metadata(self, tmp_path, ledger):
+        csv_path = _write(
+            tmp_path,
+            "sample_id,split,image,verdict,clip_score,note",
+            "a,calibration,a.png,reject,0.2,Soft edges",
+        )
+        importer.load(ledger, csv_path, project="p")
+        assert store.rows_for_split(ledger, "calibration")[0]["metadata"] == {"note": "Soft edges"}
+
     def test_reserved_and_score_columns_are_not_swept(self, tmp_path, ledger):
         csv_path = _write(
             tmp_path,
-            "sample_id,split,image,reference,prompt,verdict,failure_tag,note,dino_score",
-            "a,calibration,images/a.png,ref/a.png,a cat,reject,ARTIFACT,ugly,0.7",
+            "sample_id,split,image,reference,prompt,verdict,failure_tag,dino_score",
+            "a,calibration,images/a.png,ref/a.png,a cat,reject,ARTIFACT,0.7",
         )
         importer.load(ledger, csv_path, project="p")
         # None of these belong in provenance: they are first-class fields or a candidate score.

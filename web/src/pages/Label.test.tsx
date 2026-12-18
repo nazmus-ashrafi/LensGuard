@@ -83,7 +83,7 @@ describe("the keyboard, as wired", () => {
     await waitFor(() => expect(writes).toHaveLength(1))
     expect(writes[0]).toEqual({
       url: "/api/labels/a",
-      body: { verdict: "accept", failure_tag: null, note: "" },
+      body: { verdict: "accept", failure_tag: null },
     })
   })
 
@@ -128,31 +128,6 @@ describe("the keyboard, as wired", () => {
     await onFirstImage()
     await userEvent.keyboard("{Enter}{ }{Backspace}zq{Tab}")
     expect(writes).toEqual([])
-  })
-
-  it("🔴 typing a note never labels, however many verdict keys it contains", async () => {
-    render(<Label />)
-    await onFirstImage()
-    await userEvent.keyboard("r")
-    const note = await screen.findByLabelText(/Note/)
-    // Contains a, r, u and a digit — every key that means something outside this field.
-    await userEvent.type(note, "a rough surface, artifact 2")
-    expect(writes).toEqual([])
-    expect(screen.getByText("What was wrong?")).toBeDefined()
-  })
-
-  it("commits the note in the same write as the verdict", async () => {
-    render(<Label />)
-    await onFirstImage()
-    await userEvent.keyboard("r")
-    await userEvent.type(await screen.findByLabelText(/Note/), "doubled reflection")
-    await userEvent.click(screen.getByRole("button", { name: /Geometry distortion/ }))
-    await waitFor(() => expect(writes).toHaveLength(1))
-    expect(writes[0].body).toEqual({
-      verdict: "reject",
-      failure_tag: "GEOMETRY_DISTORTION",
-      note: "doubled reflection",
-    })
   })
 
   it("Esc leaves the reasons without writing", async () => {

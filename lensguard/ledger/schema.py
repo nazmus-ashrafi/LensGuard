@@ -199,6 +199,7 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
             "CHECK (source IS NULL OR (origin = 'imported' AND length(trim(source)) > 0))",
         ],
     ),
+    (8, ["ALTER TABLE labels DROP COLUMN note"]),
 ]
 
 LATEST_VERSION = MIGRATIONS[-1][0]

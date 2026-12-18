@@ -165,7 +165,6 @@ def add_label(
     provenance: str,
     scores_were_blind: bool,
     failure_tag: str | None = None,
-    note: str | None = None,
 ) -> None:
     """Append a verdict. `verdict=None` is an undo: it supersedes without erasing.
 
@@ -176,9 +175,9 @@ def add_label(
     if provenance not in PROVENANCES:
         raise ValueError(f"unknown provenance {provenance!r}; expected one of {PROVENANCES}")
     conn.execute(
-        "INSERT INTO labels (sample_id, verdict, failure_tag, note, scores_were_blind, "
-        "provenance, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (sample_id, verdict, failure_tag, note, int(scores_were_blind), provenance, _now()),
+        "INSERT INTO labels (sample_id, verdict, failure_tag, scores_were_blind, "
+        "provenance, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (sample_id, verdict, failure_tag, int(scores_were_blind), provenance, _now()),
     )
 
 
@@ -388,7 +387,6 @@ def rows_for_split(conn: sqlite3.Connection, split: str) -> list[dict[str, Any]]
             # lowercase. One translation, at one boundary.
             "verdict": label["verdict"].upper(),
             "failure_tag": label["failure_tag"],
-            "note": label["note"],
         }
         for candidate, value in scores.get(s["sample_id"], {}).items():
             row[f"{candidate}_score"] = value
@@ -512,10 +510,8 @@ def failure_summary(conn: sqlite3.Connection) -> dict[str, Any]:
         if not tag:
             untagged += 1
             continue
-        entry = tags.setdefault(tag, {"tag": tag, "count": 0, "notes": []})
+        entry = tags.setdefault(tag, {"tag": tag, "count": 0})
         entry["count"] += 1
-        if row["note"]:
-            entry["notes"].append({"sample_id": row["sample_id"], "note": row["note"]})
 
     total = len(rejected)
     ranked = sorted(tags.values(), key=lambda t: (-t["count"], t["tag"]))

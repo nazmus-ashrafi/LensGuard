@@ -139,12 +139,10 @@ describe("committing a verdict", () => {
     expect(state.given.a).toEqual({ verdict: "reject", failureTag: "TEXTURE" })
   })
 
-  it("closes the panel and clears the note, so it cannot land on the next image", () => {
+  it("closes the panel after a verdict", () => {
     let state = reduce(fresh(), { type: "openTags" })
-    state = reduce(state, { type: "setNote", note: "the reflection is doubled" })
     state = commit(state, "a", "reject", "TEXTURE")
     expect(state.panel).toBe("deciding")
-    expect(state.note).toBe("")
   })
 
   it("takes its counts from the server rather than tallying its own", () => {
@@ -171,12 +169,10 @@ describe("a failed commit", () => {
 })
 
 describe("cancelling the reject panel", () => {
-  it("writes nothing and discards the half-written note", () => {
+  it("writes nothing and keeps the current image", () => {
     let state = reduce(fresh(), { type: "openTags" })
-    state = reduce(state, { type: "setNote", note: "half a thought" })
     state = reduce(state, { type: "cancelTags" })
     expect(state.panel).toBe("deciding")
-    expect(state.note).toBe("")
     expect(state.index).toBe(0)
     expect(state.given).toEqual({})
   })

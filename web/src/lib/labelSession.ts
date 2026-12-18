@@ -44,7 +44,6 @@ export interface SessionState {
   queue: QueuedSample[]
   index: number
   panel: Panel
-  note: string
   given: Record<string, GivenVerdict>
   /** Sample ids in commit order. `U` retracts the most recent — this session's only. */
   undoStack: string[]
@@ -61,7 +60,6 @@ export function initialState(
     queue,
     index: 0,
     panel: "deciding",
-    note: "",
     given: {},
     undoStack: [],
     counts,
@@ -116,7 +114,6 @@ export function intentForKey(
 export type Action =
   | { type: "openTags" }
   | { type: "cancelTags" }
-  | { type: "setNote"; note: string }
   | { type: "back" }
   | { type: "busy" }
   | { type: "failed"; error: string }
@@ -129,18 +126,12 @@ export function reduce(state: SessionState, action: Action): SessionState {
       return { ...state, panel: "tagging", error: null }
 
     case "cancelTags":
-      // The note goes with the panel: it was written to explain a rejection that is no
-      // longer happening, and carrying it onto the next image would attach it to the
-      // wrong one.
-      return { ...state, panel: "deciding", note: "" }
-
-    case "setNote":
-      return { ...state, note: action.note }
+      return { ...state, panel: "deciding" }
 
     case "back":
       return state.index === 0
         ? state
-        : { ...state, index: state.index - 1, panel: "deciding", note: "", error: null }
+        : { ...state, index: state.index - 1, panel: "deciding", error: null }
 
     case "busy":
       return { ...state, busy: true, error: null }
@@ -156,7 +147,6 @@ export function reduce(state: SessionState, action: Action): SessionState {
         busy: false,
         error: null,
         panel: "deciding",
-        note: "",
         given: { ...state.given, [action.sampleId]: action.given },
         undoStack: [...state.undoStack, action.sampleId],
         index: state.index + 1,
@@ -172,7 +162,6 @@ export function reduce(state: SessionState, action: Action): SessionState {
         busy: false,
         error: null,
         panel: "deciding",
-        note: "",
         given,
         undoStack: state.undoStack.filter((id) => id !== action.sampleId),
         // Land on the sample that was just retracted: an undo is nearly always the first

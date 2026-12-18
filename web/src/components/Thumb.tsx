@@ -5,7 +5,7 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/h
 
 /**
  * A small image that, on hover, opens a card with everything known about the sample:
- * the full picture, the human verdict, its failure tag and note, and every candidate's
+ * the full picture, the human verdict, its failure tag, and every candidate's
  * automated score.
  *
  * There is no thumbnail pipeline — the local server sends the original — so a 44px cell
@@ -77,7 +77,7 @@ function Framed({ src, alt, label }: { src: string; alt: string; label: string }
 }
 
 function Details({ details }: { details: SampleDetails }) {
-  const { prompt, split, verdict, failureTag, note, scores, metadata } = details
+  const { prompt, split, verdict, failureTag, scores, metadata } = details
   const provenance = Object.entries(metadata)
   return (
     <div className="space-y-2.5 text-xs">
@@ -94,12 +94,6 @@ function Details({ details }: { details: SampleDetails }) {
           {split === "heldout" ? "held-out" : "calibration"}
         </span>
       </div>
-
-      {note && (
-        <p className="border-l-2 border-border pl-2 italic leading-snug text-muted-foreground">
-          “{note}”
-        </p>
-      )}
 
       {scores.length > 0 && (
         <div className="space-y-1 border-t border-border pt-2">
