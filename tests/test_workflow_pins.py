@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
 import yaml
 
 
@@ -18,6 +19,13 @@ CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 TIMESTAMP_WORKFLOW = ROOT / ".github" / "workflows" / "timestamp.yml"
 FULL_COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
 EXACT_OTS_REQUIREMENT = re.compile(r"opentimestamps-client==[^\s]+")
+
+# The source archive on PyPI carries the package and its tests but not the repository's
+# CI configuration, so these checks only apply to a checkout of the repository.
+pytestmark = pytest.mark.skipif(
+    not (CI_WORKFLOW.exists() and TIMESTAMP_WORKFLOW.exists()),
+    reason="the GitHub workflow files are not part of the source archive",
+)
 
 REVIEWED_CI_ACTIONS = {
     "actions/checkout": "3d3c42e5aac5ba805825da76410c181273ba90b1",  # v7.0.1
