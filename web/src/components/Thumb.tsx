@@ -1,11 +1,10 @@
 import { imageUrl, referenceUrl, type SampleDetails } from "@/lib/api"
-import { FAILURE_VECTORS } from "@/lib/constants"
 import { ScoreBadge } from "@/components/ScoreBadge"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
 
 /**
  * A small image that, on hover, opens a card with everything known about the sample:
- * the full picture, the human verdict, its failure tag, and every candidate's
+ * the full picture, the human verdict, and every candidate's
  * automated score.
  *
  * There is no thumbnail pipeline — the local server sends the original — so a 44px cell
@@ -16,8 +15,6 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/h
  * is the whole story — the score and the verdict sitting side by side is exactly the
  * comparison a reader is here to make.
  */
-
-const TAG_LABEL = new Map(FAILURE_VECTORS.map((v) => [v.value, v.label.split(" — ")[0]]))
 
 export function Thumb({
   sampleId,
@@ -77,7 +74,7 @@ function Framed({ src, alt, label }: { src: string; alt: string; label: string }
 }
 
 function Details({ details }: { details: SampleDetails }) {
-  const { prompt, split, verdict, failureTag, scores, metadata } = details
+  const { prompt, split, verdict, scores, metadata } = details
   const provenance = Object.entries(metadata)
   return (
     <div className="space-y-2.5 text-xs">
@@ -85,11 +82,6 @@ function Details({ details }: { details: SampleDetails }) {
 
       <div className="flex flex-wrap items-center gap-1.5">
         <Verdict verdict={verdict} />
-        {verdict === "REJECT" && failureTag && (
-          <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-[11px] text-destructive">
-            {TAG_LABEL.get(failureTag) ?? failureTag}
-          </span>
-        )}
         <span className="ml-auto text-[11px] text-muted-foreground">
           {split === "heldout" ? "held-out" : "calibration"}
         </span>

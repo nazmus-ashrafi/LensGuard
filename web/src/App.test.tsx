@@ -16,7 +16,6 @@ function openStudio(mode: "label" | "report", path = "/", reportStatus = 404) {
       return Response.json({
         queue: [{ sample_id: "a", prompt: "A duck on snow", has_reference: false }],
         counts: { samples: 1, labelled: 0, verdicts: {} },
-        failure_tags: [],
       })
     }
     if (url === "/api/report") {

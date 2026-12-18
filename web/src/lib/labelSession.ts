@@ -17,34 +17,23 @@
  *    last one" quietly destructive.
  */
 
-import type { FailureTagOption, LabelCounts, QueuedSample } from "@/lib/api"
+import type { LabelCounts, QueuedSample } from "@/lib/api"
 
 export type Verdict = "accept" | "reject"
 
 /** What the human asked for. Deliberately not "what happened" — the commit may fail. */
 export type Intent =
   | { kind: "accept" }
-  | { kind: "openTags" }
-  | { kind: "reject"; tag: string | null }
-  | { kind: "cancelTags" }
+  | { kind: "reject" }
   | { kind: "back" }
   | { kind: "undo" }
-
-export type Panel = "deciding" | "tagging"
-
-/** A verdict given in this session, kept so back-navigation can show what was decided. */
-export interface GivenVerdict {
-  verdict: Verdict
-  failureTag: string | null
-}
 
 export interface SessionState {
   /** Fetched once and then fixed. The server's queue shifts as verdicts land; this must
    *  not, or `←` would have nothing to go back to. */
   queue: QueuedSample[]
   index: number
-  panel: Panel
-  given: Record<string, GivenVerdict>
+  given: Record<string, Verdict>
   /** Sample ids in commit order. `U` retracts the most recent — this session's only. */
   undoStack: string[]
   counts: LabelCounts
@@ -59,7 +48,6 @@ export function initialState(
   return {
     queue,
     index: 0,
-    panel: "deciding",
     given: {},
     undoStack: [],
     counts,
@@ -68,40 +56,12 @@ export function initialState(
   }
 }
 
-/**
- * The keymap. **The whole keyboard contract is this function.**
- *
- * `A` accepts · `R` opens the reasons · `1`–`9` pick one · `0` rejects without one ·
- * `Esc` backs out · `←` goes back · `U` undoes. Everything else returns null, including
- * every arrow but `←`, `Enter` and `Space` — keys a hand lands on by accident.
- *
- * Tags past the ninth have no key. That is honest rather than clever: `10` cannot be
- * distinguished from `1` followed by `0` without a timer, and a timer here would mean a
- * verdict whose meaning depends on typing speed.
- */
-export function intentForKey(
-  key: string,
-  panel: Panel,
-  tags: FailureTagOption[],
-): Intent | null {
-  if (key === "Escape") return panel === "tagging" ? { kind: "cancelTags" } : null
-
-  if (panel === "tagging") {
-    if (key === "0") return { kind: "reject", tag: null }
-    const n = Number(key)
-    if (Number.isInteger(n) && n >= 1 && n <= Math.min(tags.length, 9)) {
-      return { kind: "reject", tag: tags[n - 1].value }
-    }
-    // While the reasons are open, nothing else acts — not even `a`. The human has
-    // already said "reject"; the only open question is why.
-    return null
-  }
-
+export function intentForKey(key: string): Intent | null {
   switch (key.toLowerCase()) {
     case "a":
       return { kind: "accept" }
     case "r":
-      return { kind: "openTags" }
+      return { kind: "reject" }
     case "u":
       return { kind: "undo" }
     case "arrowleft":
@@ -112,26 +72,18 @@ export function intentForKey(
 }
 
 export type Action =
-  | { type: "openTags" }
-  | { type: "cancelTags" }
   | { type: "back" }
   | { type: "busy" }
   | { type: "failed"; error: string }
-  | { type: "committed"; sampleId: string; given: GivenVerdict; counts: LabelCounts }
+  | { type: "committed"; sampleId: string; given: Verdict; counts: LabelCounts }
   | { type: "undone"; sampleId: string; counts: LabelCounts }
 
 export function reduce(state: SessionState, action: Action): SessionState {
   switch (action.type) {
-    case "openTags":
-      return { ...state, panel: "tagging", error: null }
-
-    case "cancelTags":
-      return { ...state, panel: "deciding" }
-
     case "back":
       return state.index === 0
         ? state
-        : { ...state, index: state.index - 1, panel: "deciding", error: null }
+        : { ...state, index: state.index - 1, error: null }
 
     case "busy":
       return { ...state, busy: true, error: null }
@@ -146,7 +98,6 @@ export function reduce(state: SessionState, action: Action): SessionState {
         ...state,
         busy: false,
         error: null,
-        panel: "deciding",
         given: { ...state.given, [action.sampleId]: action.given },
         undoStack: [...state.undoStack, action.sampleId],
         index: state.index + 1,
@@ -161,7 +112,6 @@ export function reduce(state: SessionState, action: Action): SessionState {
         ...state,
         busy: false,
         error: null,
-        panel: "deciding",
         given,
         undoStack: state.undoStack.filter((id) => id !== action.sampleId),
         // Land on the sample that was just retracted: an undo is nearly always the first
@@ -178,7 +128,7 @@ export const currentSample = (state: SessionState): QueuedSample | undefined =>
   state.queue[state.index]
 
 /** The verdict already given to the sample on screen, if we are looking back at one. */
-export const currentVerdict = (state: SessionState): GivenVerdict | null => {
+export const currentVerdict = (state: SessionState): Verdict | null => {
   const sample = currentSample(state)
   return sample ? (state.given[sample.sample_id] ?? null) : null
 }

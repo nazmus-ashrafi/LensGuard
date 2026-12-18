@@ -11,7 +11,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { Label } from "@/pages/Label"
 
@@ -20,10 +20,6 @@ const QUEUE = {
     { sample_id: "a", prompt: "a rubber duck on snow", has_reference: true },
     { sample_id: "b", prompt: "a rubber duck at dusk", has_reference: false },
     { sample_id: "c", prompt: "a rubber duck underwater", has_reference: false },
-  ],
-  failure_tags: [
-    { value: "GEOMETRY_DISTORTION", label: "Geometry distortion", hint: "shape is wrong" },
-    { value: "TEXTURE_ARTIFACT", label: "Texture artifact", hint: "surface looks fake" },
   ],
   counts: { samples: 3, labelled: 0, verdicts: {} },
   label_type: "verdict" as const,
@@ -83,7 +79,7 @@ describe("the keyboard, as wired", () => {
     await waitFor(() => expect(writes).toHaveLength(1))
     expect(writes[0]).toEqual({
       url: "/api/labels/a",
-      body: { verdict: "accept", failure_tag: null },
+      body: { verdict: "accept" },
     })
   })
 
@@ -95,25 +91,21 @@ describe("the keyboard, as wired", () => {
     expect(writes).toHaveLength(1)
   })
 
-  it("R opens the reasons and writes nothing yet", async () => {
+  it("R commits one rejection immediately and advances", async () => {
     render(<Label />)
     await onFirstImage()
     await userEvent.keyboard("r")
-    await screen.findByText("What was wrong?")
-    expect(writes).toEqual([])
+    expect(writes).toEqual([{ url: "/api/labels/a", body: { verdict: "reject" } }])
+    await screen.findByText("a rubber duck at dusk")
+    fireEvent.keyDown(window, { key: "r", repeat: true })
+    expect(writes).toHaveLength(1)
   })
 
-  it("a numbered reason commits the rejection with its tag", async () => {
+  it("the Reject button commits one rejection", async () => {
     render(<Label />)
     await onFirstImage()
-    await userEvent.keyboard("r")
-    await screen.findByText("What was wrong?")
-    await userEvent.keyboard("2")
-    await waitFor(() => expect(writes).toHaveLength(1))
-    expect(writes[0].body).toMatchObject({
-      verdict: "reject",
-      failure_tag: "TEXTURE_ARTIFACT",
-    })
+    await userEvent.click(screen.getByRole("button", { name: /Reject/ }))
+    expect(writes).toEqual([{ url: "/api/labels/a", body: { verdict: "reject" } }])
   })
 
   it("🔴 no arrow key writes a label", async () => {
@@ -130,21 +122,10 @@ describe("the keyboard, as wired", () => {
     expect(writes).toEqual([])
   })
 
-  it("Esc leaves the reasons without writing", async () => {
-    render(<Label />)
-    await onFirstImage()
-    await userEvent.keyboard("r")
-    await screen.findByText("What was wrong?")
-    await userEvent.keyboard("{Escape}")
-    await waitFor(() => expect(screen.queryByText("What was wrong?")).toBeNull())
-    expect(writes).toEqual([])
-  })
-
   it("ignores a modified key, so ⌘R is a reload and not a rejection", async () => {
     render(<Label />)
     await onFirstImage()
     await userEvent.keyboard("{Meta>}r{/Meta}")
-    expect(screen.queryByText("What was wrong?")).toBeNull()
     expect(writes).toEqual([])
   })
 })
@@ -158,7 +139,7 @@ describe("back and undo", () => {
     await userEvent.keyboard("{ArrowLeft}")
     await onFirstImage()
     expect(writes).toHaveLength(1)
-    expect(screen.getByText(/You marked this/)).toBeDefined()
+    expect(screen.getByText(/Previous verdict/)).toBeDefined()
   })
 
   it("U retracts the last verdict through the undo route", async () => {
@@ -213,27 +194,6 @@ describe("failure and completion", () => {
     await userEvent.keyboard("a")
     expect(await screen.findByText("Labelling complete")).toBeDefined()
     expect(screen.getByText("lensguard bake-off")).toBeDefined()
-  })
-})
-
-describe("a project that declares no reject reasons", () => {
-  it("says so instead of asking a question with no answers", async () => {
-    mockServer({ ...QUEUE, failure_tags: [] })
-    render(<Label />)
-    await onFirstImage()
-    await userEvent.keyboard("r")
-    expect(await screen.findByText("Reject this image?")).toBeDefined()
-    expect(screen.getByText(/declares no reject reasons/)).toBeDefined()
-  })
-
-  it("still commits the rejection, untagged", async () => {
-    mockServer({ ...QUEUE, failure_tags: [] })
-    render(<Label />)
-    await onFirstImage()
-    await userEvent.keyboard("r")
-    await userEvent.keyboard("0")
-    await waitFor(() => expect(writes).toHaveLength(1))
-    expect(writes[0].body).toMatchObject({ verdict: "reject", failure_tag: null })
   })
 })
 

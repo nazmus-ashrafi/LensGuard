@@ -25,9 +25,8 @@ screens, so the minimal file has to stay minimal:
 
     candidates: [clip, dino]
 
-Everything below `dataset` exists so a richer experiment — a third-party benchmark with
-ordinal ratings, its own reject vocabulary, its own candidate explanations — is expressible
-*in the same schema*, without inflating the file a first-time user meets. Defaults are
+Optional fields let a third-party benchmark declare ordinal ratings and candidate
+explanations without complicating the minimal configuration. Defaults are
 chosen to match the minimal config exactly, because a default nobody sees is a decision made on
 their behalf.
 """
@@ -82,11 +81,11 @@ class Binarise(BaseModel):
 
 
 class Labels(BaseModel):
-    """What a verdict is, where it came from, and what a rejection may say."""
+    """The label format and its provenance."""
 
     model_config = ConfigDict(extra="forbid")
 
-    # 'verdict' — a native accept/reject given blind in the Studio, optionally tagged.
+    # 'verdict' records a blind accept or reject decision in the Studio.
     # 'rating' — an ordinal judgement from elsewhere, cut into accept/reject by `binarise`.
     type: Literal["verdict", "rating"] = "verdict"
     # Whether LensGuard collected these labels itself. It is recorded per row in the
@@ -95,12 +94,6 @@ class Labels(BaseModel):
     dimension: str = ""
     scale: tuple[int, int] | None = None
     binarise: Binarise | None = None
-    # 🔴 None and [] are different answers and the distinction is load-bearing. Absent
-    # means "no opinion, offer the built-in suggestions". An explicit `failure_tags: []`
-    # means "this project's rejections carry no reason" — the honest state for a corpus
-    # binarised from ratings, and the difference between a Failure pool that is empty
-    # because nobody tagged anything and one that is empty by declaration.
-    failure_tags: list[str] | None = None
 
     @model_validator(mode="after")
     def _check_shape(self) -> Labels:

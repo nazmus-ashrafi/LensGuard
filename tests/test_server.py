@@ -12,7 +12,7 @@ from unittest.mock import Mock
 import pytest
 from fastapi.testclient import TestClient
 
-from lensguard import demo, labelmodel
+from lensguard import demo
 from lensguard.project import ConfigError
 from lensguard.cli import bakeoff, importer
 from lensguard.ledger import db, store
@@ -339,24 +339,12 @@ class TestTheLabelQueue:
         assert body["queue"] == []
         assert body["counts"]["labelled"] == 12
 
-    def test_the_vocabulary_travels_with_the_queue(self, labelling):
-        tags = labelling.get("/api/label/queue").json()["failure_tags"]
-        assert [t["value"] for t in tags] == [
-            t["value"] for t in labelmodel.DEFAULT_FAILURE_TAGS
-        ]
+    def test_queue_omits_rejection_reasons(self, labelling):
+        assert "failure_tags" not in labelling.get("/api/label/queue").json()
 
-    def test_a_projects_own_tags_lead_the_vocabulary(self, unlabelled):
-        with db.open_ledger(unlabelled / db.DB_FILENAME) as conn:
-            store.add_label(
-                conn, "u3", "reject", provenance=store.IMPORTED,
-                scores_were_blind=False, failure_tag="OVERSATURATED",
-            )
-            conn.commit()
-        client = TestClient(create_app(unlabelled))
-        tags = client.get("/api/label/queue").json()["failure_tags"]
-        assert tags[0] == {
-            "value": "OVERSATURATED", "label": "Oversaturated", "hint": "",
-        }, "a corpus judged in its own vocabulary must be labelled in that vocabulary"
+
+def test_failure_summary_endpoint_is_removed(client):
+    assert client.get("/api/failures").status_code == 404
 
 
 class TestTheQueueCannotLeakAScore:
@@ -407,13 +395,12 @@ class TestCommittingAVerdict:
     def test_it_records_the_studio_as_the_source_and_checks_blindness(
         self, labelling, unlabelled
     ):
-        labelling.post("/api/labels/u1", json={"verdict": "reject",
-                                               "failure_tag": "PROMPT_DRIFT"})
+        labelling.post("/api/labels/u1", json={"verdict": "reject"})
         with db.open_ledger(unlabelled / db.DB_FILENAME) as conn:
             row = store.latest_labels(conn)["u1"]
         assert row["provenance"] == "studio"
         assert row["scores_were_blind"] == 1
-        assert row["failure_tag"] == "PROMPT_DRIFT"
+        assert row["verdict"] == "reject"
 
     def test_blindness_is_measured_not_taken_from_the_client(self, labelling, unlabelled):
         """The claim has to survive the day something scores before labelling finishes."""
@@ -426,15 +413,6 @@ class TestCommittingAVerdict:
                 "a score existed for this sample, so the verdict cannot be claimed blind"
             )
             assert store.counts(conn)["all_labels_blind"] is False
-
-    def test_a_tag_on_an_accept_is_dropped(self, labelling, unlabelled):
-        labelling.post("/api/labels/u0", json={"verdict": "accept",
-                                               "failure_tag": "PROMPT_DRIFT"})
-        with db.open_ledger(unlabelled / db.DB_FILENAME) as conn:
-            assert store.latest_labels(conn)["u0"]["failure_tag"] is None, (
-                "the failure pool groups rejections; a tag on an accept would be stored "
-                "and never read"
-            )
 
     def test_it_returns_ledger_counts_rather_than_letting_the_screen_tally(self, labelling):
         first = labelling.post("/api/labels/u0", json={"verdict": "accept"}).json()
@@ -485,9 +463,6 @@ description: Which identity metric predicts human judgement?
 
 images: ./images
 
-labels:
-  failure_tags: [BLURRY, WRONG_COLOUR]
-
 candidates:
   - name: good
     measures: Does it keep the subject's identity?
@@ -502,16 +477,8 @@ def configured(unlabelled):
 
 
 class TestTheConfigReachesTheScreens:
-    def test_the_declared_vocabulary_is_what_the_label_screen_offers(self, configured):
-        tags = configured.get("/api/label/queue").json()["failure_tags"]
-        assert [t["value"] for t in tags] == ["BLURRY", "WRONG_COLOUR"]
-
     def test_a_project_without_a_config_still_works_on_the_defaults(self, labelling):
         # An `import`-created project has no YAML, and must not need one.
-        tags = labelling.get("/api/label/queue").json()["failure_tags"]
-        assert [t["value"] for t in tags] == [
-            t["value"] for t in labelmodel.DEFAULT_FAILURE_TAGS
-        ]
         assert labelling.get("/api/project").json()["explanations"] == []
 
     def test_candidate_explanations_travel_to_the_report(self, configured):
@@ -526,18 +493,16 @@ class TestTheConfigReachesTheScreens:
     def test_the_label_type_is_declared_rather_than_inferred(self, configured):
         assert configured.get("/api/label/queue").json()["label_type"] == "verdict"
 
-    def test_a_rating_project_says_so_and_offers_no_tags(self, unlabelled):
+    def test_a_rating_project_declares_its_type(self, unlabelled):
         (unlabelled / "lensguard.yaml").write_text(
             "images: ./images\n"
             "labels:\n"
             "  type: rating\n"
             "  binarise:\n"
             "    accept_when: 'rating >= 3'\n"
-            "  failure_tags: []\n"
         )
         body = TestClient(create_app(unlabelled)).get("/api/label/queue").json()
         assert body["label_type"] == "rating"
-        assert body["failure_tags"] == []
 
     def test_a_broken_config_stops_the_server_rather_than_half_configuring_it(
         self, unlabelled

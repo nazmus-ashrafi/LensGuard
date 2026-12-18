@@ -28,10 +28,10 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from lensguard import demo, labelmodel, project
+from lensguard import demo, project
 from lensguard.core import leaderboard
 from lensguard.ledger import db, store
 
@@ -47,7 +47,6 @@ class LabelBody(BaseModel):
     """
 
     verdict: Literal["accept", "reject"]
-    failure_tag: str | None = Field(default=None, max_length=120)
 
 
 def create_app(project_root: Path, *, screen: Literal["label", "report"] = "report") -> FastAPI:
@@ -169,19 +168,6 @@ def create_app(project_root: Path, *, screen: Literal["label", "report"] = "repo
         finally:
             conn.close()
 
-    @app.get("/api/failures")
-    def get_failures() -> dict:
-        """What the rejections say the dataset is missing.
-
-        Also independent of a bake-off — the failure pool is human judgement, and it is
-        readable the moment labelling starts rather than after a derivation validates.
-        """
-        conn = ledger()
-        try:
-            return store.failure_summary(conn)
-        finally:
-            conn.close()
-
     def _label_state(conn) -> dict:  # noqa: ANN001 - sqlite3.Connection, kept local
         """Counts straight from the ledger, so the screen never tallies its own progress.
 
@@ -213,13 +199,6 @@ def create_app(project_root: Path, *, screen: Literal["label", "report"] = "repo
         try:
             return {
                 "queue": store.unlabelled_samples(conn),
-                "failure_tags": labelmodel.vocabulary(
-                    store.failure_tags_used(conn),
-                    declared=config.labels.failure_tags if config else None,
-                ),
-                # A rating-derived corpus has no reject vocabulary because a rating
-                # carries no reason. The screen says that plainly instead of offering
-                # tags that would mean nothing in this project's failure pool.
                 "label_type": config.labels.type if config else "verdict",
                 "counts": _label_state(conn),
             }
@@ -246,10 +225,6 @@ def create_app(project_root: Path, *, screen: Literal["label", "report"] = "repo
                 body.verdict,
                 provenance=store.STUDIO,
                 scores_were_blind=not store.has_score(conn, sample_id),
-                # A tag on an accept would be recorded and then never read: the failure
-                # pool groups rejections. Dropping it keeps the ledger honest about what a
-                # verdict meant.
-                failure_tag=(body.failure_tag or None) if body.verdict == "reject" else None,
             )
             conn.commit()
             return _label_state(conn)

@@ -225,7 +225,6 @@ def build_report(
                 "metadata": r["metadata"],
                 "prompt": r["prompt"],
                 "verdict": r["verdict"],
-                "failure_tag": r["failure_tag"],
                 # What each candidate's frozen threshold would have decided, computed here
                 # rather than in the browser. A page that re-derives what it displays can
                 # drift from the statistics printed beside it, and a confusion matrix that

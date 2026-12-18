@@ -196,11 +196,12 @@ class TestTheCachedRunGuard:
 
 
 class TestTheReport:
-    def test_frozen_samples_omit_notes(self, project):
+    @pytest.mark.parametrize("field", ["note", "failure_tag"])
+    def test_frozen_samples_omit_annotations(self, project, field):
         conn, tmp = project
         report, _ = bakeoff.run(conn, tmp / "lensguard.json")
         assert report["samples"]
-        assert all("note" not in row for row in report["samples"])
+        assert all(field not in row for row in report["samples"])
 
     def test_it_ranks_the_separating_candidate_first(self, project):
         conn, tmp = project

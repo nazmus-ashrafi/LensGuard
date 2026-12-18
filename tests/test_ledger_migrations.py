@@ -195,7 +195,7 @@ class TestUpgradingAnExistingLedger:
             }
 
 
-def test_v8_drops_only_notes_from_label_history(tmp_path, monkeypatch):
+def test_each_annotation_migration_preserves_the_rest_of_label_history(tmp_path, monkeypatch):
     path = tmp_path / "lensguard.db"
     with monkeypatch.context() as old:
         old.setattr(db, "MIGRATIONS", [m for m in db.MIGRATIONS if m[0] <= 7])
@@ -213,12 +213,15 @@ def test_v8_drops_only_notes_from_label_history(tmp_path, monkeypatch):
             conn.commit()
             before = [dict(r) for r in conn.execute("SELECT * FROM labels ORDER BY label_id")]
 
-    monkeypatch.setattr(db, "MIGRATIONS", [m for m in db.MIGRATIONS if m[0] <= 8])
-    with db.open_ledger(path) as conn:
-        assert db.user_version(conn) == 8
-        for row in before:
-            del row["note"]
-        assert [dict(r) for r in conn.execute("SELECT * FROM labels ORDER BY label_id")] == before
+    for version, column in [(8, "note"), (9, "failure_tag")]:
+        with monkeypatch.context() as step:
+            step.setattr(db, "MIGRATIONS", [m for m in db.MIGRATIONS if m[0] <= version])
+            with db.open_ledger(path) as conn:
+                assert db.user_version(conn) == version
+                for row in before:
+                    del row[column]
+                rows = conn.execute("SELECT * FROM labels ORDER BY label_id")
+                assert [dict(r) for r in rows] == before
 
 
 class TestTheSchemaEnforcesWhatItClaims:

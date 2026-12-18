@@ -17,13 +17,7 @@ import {
   undoTarget,
   type SessionState,
 } from "@/lib/labelSession"
-import type { FailureTagOption, LabelCounts, QueuedSample } from "@/lib/api"
-
-const TAGS: FailureTagOption[] = [
-  { value: "GEOMETRY", label: "Geometry", hint: "" },
-  { value: "IDENTITY", label: "Identity", hint: "" },
-  { value: "TEXTURE", label: "Texture", hint: "" },
-]
+import type { LabelCounts, QueuedSample } from "@/lib/api"
 
 const QUEUE: QueuedSample[] = [
   { sample_id: "a", prompt: "one", has_reference: false },
@@ -43,113 +37,59 @@ const commit = (
   state: SessionState,
   sampleId: string,
   verdict: "accept" | "reject",
-  failureTag: string | null = null,
 ) =>
   reduce(state, {
     type: "committed",
     sampleId,
-    given: { verdict, failureTag },
+    given: verdict,
     counts: counts(),
   })
 
 describe("the keyboard contract", () => {
-  it("binds A to accept and R to the reject panel", () => {
-    expect(intentForKey("a", "deciding", TAGS)).toEqual({ kind: "accept" })
-    expect(intentForKey("r", "deciding", TAGS)).toEqual({ kind: "openTags" })
+  it("binds A to accept and R to reject", () => {
+    expect(intentForKey("a")).toEqual({ kind: "accept" })
+    expect(intentForKey("r")).toEqual({ kind: "reject" })
   })
 
   it("is case-insensitive, because caps lock is not a verdict", () => {
-    expect(intentForKey("A", "deciding", TAGS)).toEqual({ kind: "accept" })
-    expect(intentForKey("R", "deciding", TAGS)).toEqual({ kind: "openTags" })
+    expect(intentForKey("A")).toEqual({ kind: "accept" })
+    expect(intentForKey("R")).toEqual({ kind: "reject" })
   })
 
   it("🔴 binds no arrow key to a verdict", () => {
     // A design invariant of the Label screen. `←` universally means "back", and a
     // mis-tap that silently writes a false label is the one error this product cannot
     // tolerate. In a 150-sample corpus one wrong label is real poison.
-    for (const panel of ["deciding", "tagging"] as const) {
-      for (const key of ["ArrowRight", "ArrowUp", "ArrowDown"]) {
-        expect(intentForKey(key, panel, TAGS)).toBeNull()
-      }
-      const left = intentForKey("ArrowLeft", panel, TAGS)
-      expect(left === null || left.kind === "back").toBe(true)
+    for (const key of ["ArrowRight", "ArrowUp", "ArrowDown"]) {
+      expect(intentForKey(key)).toBeNull()
     }
-    expect(intentForKey("ArrowLeft", "deciding", TAGS)).toEqual({ kind: "back" })
+    expect(intentForKey("ArrowLeft")).toEqual({ kind: "back" })
   })
 
   it("🔴 ignores every key it does not explicitly recognise", () => {
-    const stray = ["Enter", " ", "Tab", "Backspace", "Delete", "z", "q", "PageDown", "Home"]
+    const stray = ["Enter", " ", "Tab", "Backspace", "Delete", "z", "q", "0", "1", "Escape", "PageDown", "Home"]
     for (const key of stray) {
-      expect(intentForKey(key, "deciding", TAGS)).toBeNull()
-      expect(intentForKey(key, "tagging", TAGS)).toBeNull()
+      expect(intentForKey(key)).toBeNull()
     }
   })
 
-  it("numbers the reasons 1..n while the panel is open", () => {
-    expect(intentForKey("1", "tagging", TAGS)).toEqual({ kind: "reject", tag: "GEOMETRY" })
-    expect(intentForKey("3", "tagging", TAGS)).toEqual({ kind: "reject", tag: "TEXTURE" })
-  })
-
-  it("does not accept a number past the end of the vocabulary", () => {
-    expect(intentForKey("4", "tagging", TAGS)).toBeNull()
-    expect(intentForKey("9", "tagging", TAGS)).toBeNull()
-  })
-
-  it("caps the numbered reasons at nine, since 10 cannot be typed unambiguously", () => {
-    const many = Array.from({ length: 12 }, (_, i) => ({
-      value: `T${i}`,
-      label: `t${i}`,
-      hint: "",
-    }))
-    expect(intentForKey("9", "tagging", many)).toEqual({ kind: "reject", tag: "T8" })
-    // A tenth reason has no key rather than a key that depends on typing speed.
-    expect(intentForKey("1", "tagging", many)).toEqual({ kind: "reject", tag: "T0" })
-  })
-
-  it("offers 0 as reject-without-a-reason", () => {
-    expect(intentForKey("0", "tagging", TAGS)).toEqual({ kind: "reject", tag: null })
-    // But only where it means something — 0 while deciding is a stray key.
-    expect(intentForKey("0", "deciding", TAGS)).toBeNull()
-  })
-
-  it("does not act on the numbers while deciding", () => {
-    expect(intentForKey("1", "deciding", TAGS)).toBeNull()
-  })
-
-  it("does not let A accept out from under an open reject panel", () => {
-    // The human has already said reject; the only open question is why.
-    expect(intentForKey("a", "tagging", TAGS)).toBeNull()
-    expect(intentForKey("r", "tagging", TAGS)).toBeNull()
-  })
-
-  it("binds Esc to cancelling the panel, and to nothing else", () => {
-    expect(intentForKey("Escape", "tagging", TAGS)).toEqual({ kind: "cancelTags" })
-    expect(intentForKey("Escape", "deciding", TAGS)).toBeNull()
-  })
-
   it("binds U to undo", () => {
-    expect(intentForKey("u", "deciding", TAGS)).toEqual({ kind: "undo" })
+    expect(intentForKey("u")).toEqual({ kind: "undo" })
   })
 })
 
 describe("committing a verdict", () => {
   it("advances exactly one image and records what was decided", () => {
-    const state = commit(fresh(), "a", "reject", "TEXTURE")
+    const state = commit(fresh(), "a", "reject")
     expect(state.index).toBe(1)
-    expect(state.given.a).toEqual({ verdict: "reject", failureTag: "TEXTURE" })
-  })
-
-  it("closes the panel after a verdict", () => {
-    let state = reduce(fresh(), { type: "openTags" })
-    state = commit(state, "a", "reject", "TEXTURE")
-    expect(state.panel).toBe("deciding")
+    expect(state.given.a).toEqual("reject")
   })
 
   it("takes its counts from the server rather than tallying its own", () => {
     const state = reduce(fresh(), {
       type: "committed",
       sampleId: "a",
-      given: { verdict: "accept", failureTag: null },
+      given: "accept",
       counts: counts(7, 33),
     })
     expect(state.counts.labelled).toBe(40)
@@ -168,23 +108,13 @@ describe("a failed commit", () => {
   })
 })
 
-describe("cancelling the reject panel", () => {
-  it("writes nothing and keeps the current image", () => {
-    let state = reduce(fresh(), { type: "openTags" })
-    state = reduce(state, { type: "cancelTags" })
-    expect(state.panel).toBe("deciding")
-    expect(state.index).toBe(0)
-    expect(state.given).toEqual({})
-  })
-})
-
 describe("back", () => {
   it("moves one image back without touching any verdict", () => {
     let state = commit(fresh(), "a", "accept")
     state = reduce(state, { type: "back" })
     expect(state.index).toBe(0)
-    expect(state.given.a).toEqual({ verdict: "accept", failureTag: null })
-    expect(currentVerdict(state)).toEqual({ verdict: "accept", failureTag: null })
+    expect(state.given.a).toEqual("accept")
+    expect(currentVerdict(state)).toEqual("accept")
   })
 
   it("stops at the first image rather than going negative", () => {
@@ -202,7 +132,7 @@ describe("back", () => {
 describe("undo", () => {
   it("targets the most recently committed verdict", () => {
     let state = commit(fresh(), "a", "accept")
-    state = commit(state, "b", "reject", "GEOMETRY")
+    state = commit(state, "b", "reject")
     expect(undoTarget(state)).toBe("b")
   })
 
@@ -212,7 +142,7 @@ describe("undo", () => {
 
   it("returns to the retracted image and forgets its verdict", () => {
     let state = commit(fresh(), "a", "accept")
-    state = commit(state, "b", "reject", "GEOMETRY")
+    state = commit(state, "b", "reject")
     state = reduce(state, { type: "undone", sampleId: "b", counts: counts(1, 0) })
     expect(state.index).toBe(1)
     expect(state.given.b).toBeUndefined()
@@ -223,12 +153,12 @@ describe("undo", () => {
     // The bug this guards: undo after navigating back would otherwise retract the sample
     // being *looked at* rather than the one most recently *decided*.
     let state = commit(fresh(), "a", "accept")
-    state = commit(state, "b", "reject", "GEOMETRY")
+    state = commit(state, "b", "reject")
     state = reduce(state, { type: "back" })
     expect(state.index).toBe(1)
     expect(undoTarget(state)).toBe("b")
     state = reduce(state, { type: "undone", sampleId: "b", counts: counts(1, 0) })
-    expect(state.given.a).toEqual({ verdict: "accept", failureTag: null })
+    expect(state.given.a).toEqual("accept")
     expect(state.given.b).toBeUndefined()
   })
 

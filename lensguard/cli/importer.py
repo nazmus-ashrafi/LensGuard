@@ -8,7 +8,7 @@ Verdicts and scores have separate provenance. The importer records declared scor
 sources and cannot verify the conditions under which human ratings were collected.
 
 Required fields are `sample_id`, `split`, `image` and `verdict`. Optional fields include
-`prompt`, `reference` and `failure_tag`. Each `<name>_score` column defines a candidate.
+`prompt` and `reference`. Each `<name>_score` column defines a candidate.
 An empty score cell means the candidate did not score that sample.
 """
 
@@ -27,7 +27,7 @@ SCORE_SUFFIX = "_score"
 # `<name>_score` column is swept into the sample's `metadata` provenance blob, so a corpus
 # can carry the generation model, seed, source, or a raw rating without a schema change.
 RESERVED = frozenset(
-    {"sample_id", "split", "image", "reference", "prompt", "verdict", "failure_tag"}
+    {"sample_id", "split", "image", "reference", "prompt", "verdict"}
 )
 
 
@@ -188,7 +188,6 @@ def load(
                 # `label_provenance` is what the report reads to say so honestly.
                 provenance=store.IMPORTED,
                 scores_were_blind=False,
-                failure_tag=(row.get("failure_tag") or "").strip() or None,
             )
             labelled += 1
 

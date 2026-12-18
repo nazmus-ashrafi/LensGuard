@@ -164,7 +164,6 @@ def add_label(
     *,
     provenance: str,
     scores_were_blind: bool,
-    failure_tag: str | None = None,
 ) -> None:
     """Append a verdict. `verdict=None` is an undo: it supersedes without erasing.
 
@@ -175,9 +174,9 @@ def add_label(
     if provenance not in PROVENANCES:
         raise ValueError(f"unknown provenance {provenance!r}; expected one of {PROVENANCES}")
     conn.execute(
-        "INSERT INTO labels (sample_id, verdict, failure_tag, scores_were_blind, "
-        "provenance, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-        (sample_id, verdict, failure_tag, int(scores_were_blind), provenance, _now()),
+        "INSERT INTO labels (sample_id, verdict, scores_were_blind, "
+        "provenance, created_at) VALUES (?, ?, ?, ?, ?)",
+        (sample_id, verdict, int(scores_were_blind), provenance, _now()),
     )
 
 
@@ -341,21 +340,6 @@ def score_snapshots(conn: sqlite3.Connection) -> dict[str, str | None]:
     return snapshots
 
 
-def failure_tags_used(conn: sqlite3.Connection) -> list[str]:
-    """Every failure tag this project's rejections already carry, alphabetically.
-
-    A corpus imported with its own vocabulary should offer that vocabulary rather than
-    ours: the tags belong to whoever is doing the judging.
-    """
-    return [
-        r["failure_tag"]
-        for r in conn.execute(
-            "SELECT DISTINCT failure_tag FROM labels "
-            "WHERE failure_tag IS NOT NULL AND failure_tag != '' ORDER BY failure_tag"
-        )
-    ]
-
-
 def rows_for_split(conn: sqlite3.Connection, split: str) -> list[dict[str, Any]]:
     """Labelled samples in one split, shaped for `core.derivation`.
 
@@ -386,7 +370,6 @@ def rows_for_split(conn: sqlite3.Connection, split: str) -> list[dict[str, Any]]
             # derivation compares against uppercase ACCEPT / REJECT; the ledger stores
             # lowercase. One translation, at one boundary.
             "verdict": label["verdict"].upper(),
-            "failure_tag": label["failure_tag"],
         }
         for candidate, value in scores.get(s["sample_id"], {}).items():
             row[f"{candidate}_score"] = value
@@ -492,39 +475,6 @@ def record_holdout_query(
         "queried_at) VALUES (?, ?, ?, ?, ?)",
         (run_id, inputs_hash, n_candidates, n_heldout, _now()),
     )
-
-
-def failure_summary(conn: sqlite3.Connection) -> dict[str, Any]:
-    """What the rejections say the dataset is missing.
-
-    Aggregated over the *latest* label per sample, so a verdict that was changed counts
-    once, under whatever the human last decided.
-    """
-    labels = latest_labels(conn)
-    rejected = [r for r in labels.values() if r["verdict"] == "reject"]
-
-    tags: dict[str, dict[str, Any]] = {}
-    untagged = 0
-    for row in rejected:
-        tag = row["failure_tag"]
-        if not tag:
-            untagged += 1
-            continue
-        entry = tags.setdefault(tag, {"tag": tag, "count": 0})
-        entry["count"] += 1
-
-    total = len(rejected)
-    ranked = sorted(tags.values(), key=lambda t: (-t["count"], t["tag"]))
-    for entry in ranked:
-        entry["share"] = entry["count"] / total if total else None
-
-    return {
-        "labelled": sum(1 for r in labels.values() if r["verdict"]),
-        "rejected": total,
-        "accepted": sum(1 for r in labels.values() if r["verdict"] == "accept"),
-        "untagged": untagged,
-        "tags": ranked,
-    }
 
 
 def latest_run(conn: sqlite3.Connection, kind: str = "bake-off") -> sqlite3.Row | None:

@@ -47,7 +47,6 @@ labels:
   scale: [0, 4]
   binarise:
     accept_when: "rating >= 3"
-  failure_tags: []
 
 split:
   group_by: reference
@@ -88,10 +87,6 @@ class TestTheNineLineFile:
         p = cfg.load(write(tmp_path, STORY_CONFIG))
         assert p.labels.type == "verdict"
         assert p.labels.provenance == "studio"
-        assert p.labels.failure_tags is None, (
-            "absent is not the same as declared-empty: None means offer the built-in "
-            "suggestions, [] means this project's rejections carry no reason"
-        )
         assert p.split_config.seed == 42
         assert p.split_config.group_by is None
 
@@ -121,11 +116,10 @@ class TestTheDreamBenchFile:
         assert p.labels.scale == (0, 4)
         assert p.labels.binarise.accept_when == "rating >= 3"
 
-    def test_an_empty_tag_list_is_a_declaration_not_an_omission(self, tmp_path):
-        # A rating carries no reason, so the Failure pool has nothing to group. Saying so
-        # in the config is what makes the empty pool principled rather than broken.
-        p = cfg.load(write(tmp_path, DREAMBENCH_CONFIG))
-        assert p.labels.failure_tags == []
+    def test_failure_tags_are_refused(self, tmp_path):
+        path = write(tmp_path, "images: ./images\nlabels:\n  failure_tags: [BLUR]\n")
+        with pytest.raises(cfg.ConfigError, match="failure_tags"):
+            cfg.load(path)
 
     def test_the_grouping_column_survives(self, tmp_path):
         p = cfg.load(write(tmp_path, DREAMBENCH_CONFIG))

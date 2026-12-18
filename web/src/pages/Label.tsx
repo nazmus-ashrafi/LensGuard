@@ -5,7 +5,6 @@ import {
   referenceUrl,
   submitLabel,
   undoLabel,
-  type FailureTagOption,
   type LabelQueue,
 } from "@/lib/api"
 import {
@@ -55,30 +54,22 @@ function Session({ data }: { data: LabelQueue }) {
     async (intent: Intent) => {
       const sample = currentSample(state)
       switch (intent.kind) {
-        case "openTags":
-          return dispatch({ type: "openTags" })
-        case "cancelTags":
-          return dispatch({ type: "cancelTags" })
         case "back":
           return dispatch({ type: "back" })
         case "accept":
         case "reject": {
           if (!sample || committing) return
           const verdict = intent.kind
-          const failureTag = intent.kind === "reject" ? intent.tag : null
           setCommitting(true)
           dispatch({ type: "busy" })
           try {
             // Awaited before the next image renders: the verdict is on disk by the time
             // the human sees anything new. No batching, no save button, nothing to lose.
-            const counts = await submitLabel(sample.sample_id, {
-              verdict,
-              failure_tag: failureTag,
-            })
+            const counts = await submitLabel(sample.sample_id, { verdict })
             dispatch({
               type: "committed",
               sampleId: sample.sample_id,
-              given: { verdict, failureTag },
+              given: verdict,
               counts,
             })
           } catch (err) {
@@ -115,14 +106,16 @@ function Session({ data }: { data: LabelQueue }) {
       if (e.metaKey || e.ctrlKey || e.altKey) return
       if (committing) return
 
-      const intent = intentForKey(e.key, state.panel, data.failure_tags)
+      const intent = intentForKey(e.key)
       if (!intent) return
+      // A held key must never judge the next image after the first write completes.
+      if (e.repeat && (intent.kind === "accept" || intent.kind === "reject")) return
       e.preventDefault()
       void run(intent)
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [run, state.panel, data.failure_tags, committing])
+  }, [run, committing])
 
   const sample = currentSample(state)
   const already = currentVerdict(state)
@@ -175,21 +168,12 @@ function Session({ data }: { data: LabelQueue }) {
 
       {already && (
         <p className="rounded-md border border-border bg-muted/40 p-3 text-sm">
-          You marked this <span className="font-semibold">{already.verdict}</span>
-          {already.failureTag && <> · {already.failureTag}</>}. Judging it again replaces that
-          verdict; the ledger keeps both.
+          Previous verdict <span className="font-semibold">{already}</span>.
+          A new verdict supersedes the previous one. The ledger keeps both.
         </p>
       )}
 
-      {state.panel === "deciding" ? (
-        <Deciding state={state} run={run} busy={committing} />
-      ) : (
-        <Tagging
-          tags={data.failure_tags}
-          run={run}
-          busy={committing}
-        />
-      )}
+      <Deciding state={state} run={run} busy={committing} />
 
       {state.error && (
         <ErrorNote
@@ -233,7 +217,7 @@ function Deciding({
       <Button onClick={() => run({ kind: "accept" })} disabled={busy}>
         Accept <Key>A</Key>
       </Button>
-      <Button variant="destructive" onClick={() => run({ kind: "openTags" })} disabled={busy}>
+      <Button variant="destructive" onClick={() => run({ kind: "reject" })} disabled={busy}>
         Reject <Key>R</Key>
       </Button>
       <span className="mx-1 h-5 w-px bg-border" />
@@ -252,67 +236,6 @@ function Deciding({
         disabled={busy || undoTarget(state) === null}
       >
         Undo last <Key>U</Key>
-      </Button>
-    </div>
-  )
-}
-
-function Tagging({
-  tags,
-  run,
-  busy,
-}: {
-  tags: FailureTagOption[]
-  run: (intent: Intent) => void
-  busy: boolean
-}) {
-  return (
-    <div className="space-y-3">
-      <p className="text-sm font-medium">
-        {tags.length ? "What was wrong?" : "Reject this image?"}
-      </p>
-      {/* A project may declare no reject vocabulary — `failure_tags: []` in the config,
-          which is the honest shape for a corpus whose verdicts come from ratings. Say so
-          rather than showing a "what was wrong?" prompt with nothing under it. */}
-      {tags.length === 0 && (
-        <p className="max-w-prose text-xs text-muted-foreground">
-          This project declares no reject reasons, so a rejection records the verdict
-          alone. Add <span className="font-mono">labels.failure_tags</span> to{" "}
-          <span className="font-mono">lensguard.yaml</span> to group rejections in the
-          failure pool.
-        </p>
-      )}
-      <div className="flex flex-col gap-2">
-        {tags.map((tag, i) => (
-          <Button
-            key={tag.value}
-            variant="outline"
-            className="justify-start"
-            disabled={busy}
-            onClick={() => run({ kind: "reject", tag: tag.value })}
-          >
-            {/* Past the ninth there is no key — see intentForKey. The button still works. */}
-            {i < 9 ? <Key>{i + 1}</Key> : <span className="mr-2 w-6" />}
-            {tag.label}
-            {tag.hint && <span className="ml-2 text-muted-foreground">— {tag.hint}</span>}
-          </Button>
-        ))}
-        {/* A labeller whose reason is not on the list must not be pushed into the nearest
-            bucket: a wrong tag is worse than no tag, because the failure pool is read as
-            evidence of what the dataset is missing. */}
-        <Button
-          variant="outline"
-          className="justify-start text-muted-foreground"
-          disabled={busy}
-          onClick={() => run({ kind: "reject", tag: null })}
-        >
-          <Key>0</Key>
-          Reject without a reason
-        </Button>
-      </div>
-
-      <Button variant="ghost" size="sm" onClick={() => run({ kind: "cancelTags" })} disabled={busy}>
-        Cancel <Key>Esc</Key>
       </Button>
     </div>
   )

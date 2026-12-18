@@ -82,7 +82,6 @@ export interface Sample {
   metadata: Record<string, string>
   prompt: string | null
   verdict: "ACCEPT" | "REJECT"
-  failure_tag: string | null
   /** What each candidate's frozen threshold decided. null = it never scored this sample. */
   gate: Record<string, boolean | null>
   /** `<candidate>_score` keys, absent when that candidate did not score this sample. */
@@ -235,20 +234,6 @@ async function get<T>(path: string): Promise<T> {
   return response.json() as Promise<T>
 }
 
-export interface FailureTag {
-  tag: string
-  count: number
-  share: number | null
-}
-
-export interface FailureSummary {
-  labelled: number
-  rejected: number
-  accepted: number
-  untagged: number
-  tags: FailureTag[]
-}
-
 /**
  * One sample awaiting a verdict.
  *
@@ -263,13 +248,6 @@ export interface QueuedSample {
   has_reference: boolean
 }
 
-/** A reject reason. Author-declared per project in `lensguard.yaml`. */
-export interface FailureTagOption {
-  value: string
-  label: string
-  hint: string
-}
-
 /** Progress as the ledger sees it — never as this tab remembers it. */
 export interface LabelCounts {
   samples: number
@@ -279,9 +257,7 @@ export interface LabelCounts {
 
 export interface LabelQueue {
   queue: QueuedSample[]
-  /** 'rating' projects carry no reject vocabulary — a rating states no reason. */
   label_type: "verdict" | "rating"
-  failure_tags: FailureTagOption[]
   counts: LabelCounts
 }
 
@@ -316,7 +292,7 @@ async function post<T>(path: string, body?: unknown): Promise<T> {
  */
 export const submitLabel = (
   sampleId: string,
-  body: { verdict: "accept" | "reject"; failure_tag?: string | null },
+  body: { verdict: "accept" | "reject" },
 ) => post<LabelCounts>(`/api/labels/${encodeURIComponent(sampleId)}`, body)
 
 /** Retract a verdict. Appends; the ledger keeps what was decided and then undone. */
@@ -335,8 +311,6 @@ export async function getReport(): Promise<Report | null> {
 
 export const getProject = () => get<Project>("/api/project")
 
-export const getFailures = () => get<FailureSummary>("/api/failures")
-
 /** Images are addressed by sample id — the client never names a path. */
 export const imageUrl = (sampleId: string) => `/api/images/${encodeURIComponent(sampleId)}`
 export const referenceUrl = (sampleId: string) =>
@@ -347,7 +321,6 @@ export interface SampleDetails {
   prompt: string | null
   split: "calibration" | "heldout"
   verdict: "ACCEPT" | "REJECT" | null
-  failureTag: string | null
   /** True when an img2img origin image exists to show beside the generated one. */
   hasReference: boolean
   /** Provenance the corpus carried — generation model, seed, source, raw rating. */
@@ -372,7 +345,6 @@ export function reportSampleDetails(s: Sample): SampleDetails {
     prompt: s.prompt,
     split: s.split,
     verdict: s.verdict,
-    failureTag: s.failure_tag,
     hasReference: Boolean(s.reference),
     metadata: s.metadata,
     scores,
