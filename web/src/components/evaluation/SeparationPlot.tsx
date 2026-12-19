@@ -57,7 +57,8 @@ export function SeparationPlot({
     <div className="space-y-2">
       <div className="h-[220px] w-full">
         <ResponsiveContainer width="100%" height="100%">
-          <ScatterChart margin={{ top: 8, right: 16, bottom: 24, left: 8 }}>
+          {/* The top margin holds the threshold label, which sits above the plotting area. */}
+          <ScatterChart margin={{ top: 20, right: 16, bottom: 24, left: 8 }}>
             <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
             <XAxis
               type="number"
@@ -97,7 +98,9 @@ export function SeparationPlot({
               stroke="currentColor"
               strokeDasharray="4 4"
               className="text-amber-500"
-              label={{ value: "threshold", position: "top", fontSize: 11 }}
+              // Recharts draws labels in a separate layer, so the class above does not reach
+              // them, and its default text colour is grey: name the line's amber explicitly.
+              label={{ value: "threshold", position: "top", fontSize: 11, fill: "var(--color-amber-500)" }}
             />
             <Scatter data={rejects} fill="var(--destructive)" fillOpacity={0.75} />
             <Scatter data={accepts} fill="var(--primary)" fillOpacity={0.85} />

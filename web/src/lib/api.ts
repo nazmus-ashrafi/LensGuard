@@ -119,6 +119,8 @@ export type ScoreProvenance = Record<string, {
 export interface Report {
   score_provenance?: ScoreProvenance
   artifact_version: number
+  /** How the J intervals were computed. Absent from reports frozen before it was recorded. */
+  interval_method?: string
   derived_at: string
   project: string | null
   /** True only for the curated project assembled by `lensguard demo`. */

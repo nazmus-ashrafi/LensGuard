@@ -1,7 +1,6 @@
 import {
   getReport,
   type LeaderboardEntry,
-  type Performance,
   type Project,
   type Report as FrozenReport,
 } from "@/lib/api"
@@ -12,6 +11,9 @@ import { LoadingState, EmptyState } from "@/components/PageState"
 import { SeparationPlot } from "@/components/evaluation/SeparationPlot"
 import { ConfusionMatrix } from "@/components/evaluation/ConfusionMatrix"
 import { RocCurve } from "@/components/evaluation/RocCurve"
+import { HeldOutMeter, MeterScale, NotMeasured } from "@/components/evaluation/HeldOutMeter"
+import { ReadingGuide } from "@/components/evaluation/ReadingGuide"
+import { count, pct, signed } from "@/lib/format"
 
 /**
  * How well each candidate agrees with the human verdicts, and whether any beats chance.
@@ -25,49 +27,36 @@ import { RocCurve } from "@/components/evaluation/RocCurve"
  * candidates, or none, because the leaderboard alone invites a ranking the evidence may not.
  */
 
-function signed(value: number | null | undefined) {
-  return value === null || value === undefined ? "—" : `${value >= 0 ? "+" : ""}${value.toFixed(2)}`
-}
-
-function pct(value: number | null | undefined) {
-  return value === null || value === undefined ? "—" : `${(value * 100).toFixed(0)}%`
-}
-
-/** The interval drawn, so its width is obvious rather than something to compute. */
-function IntervalBar({ p }: { p: Performance }) {
-  if (p.j_low === null || p.j_high === null) return null
-  // J runs -1..1; map to 0..100%.
-  const toPct = (j: number) => ((Math.max(-1, Math.min(1, j)) + 1) / 2) * 100
-  const left = toPct(p.j_low)
-  const width = Math.max(1.5, toPct(p.j_high) - left)
-  return (
-    <div className="relative mt-1 h-1.5 w-full max-w-[180px] rounded bg-muted">
-      {/* Zero is the line that matters: an interval crossing it has shown nothing. */}
-      <div className="absolute left-1/2 h-1.5 w-px bg-foreground/40" />
-      <div
-        className={`absolute h-1.5 rounded ${p.beats_chance ? "bg-emerald-500" : "bg-foreground/45"}`}
-        style={{ left: `${left}%`, width: `${width}%` }}
-      />
-    </div>
-  )
-}
-
 function Verdict({ entry }: { entry: LeaderboardEntry }) {
   if (!entry.applicable) {
-    return <span className="text-xs text-muted-foreground">{entry.skipped_reason}</span>
+    return (
+      <span className="block max-w-64 text-xs leading-snug text-muted-foreground">
+        {entry.skipped_reason}
+      </span>
+    )
   }
   if (entry.heldout.beats_chance) {
-    return <span className="text-sm font-medium text-emerald-600 dark:text-emerald-400">beats chance</span>
+    return <span className="whitespace-nowrap text-sm font-bold text-emerald-600 dark:text-emerald-400">beats chance</span>
   }
   if (entry.ties_with.length > 0) {
     return (
-      <span className="text-sm text-amber-600 dark:text-amber-400">
+      <span className="text-sm font-bold text-amber-600 dark:text-amber-400">
         ties {entry.ties_with.join(", ")}
       </span>
     )
   }
   return (
-    <span className="text-sm font-medium text-destructive">no better than chance</span>
+    <span className="whitespace-nowrap text-sm font-bold text-destructive">no better than chance</span>
+  )
+}
+
+/** One held-out rate with the images behind it; a class with no images has no rate. */
+function RateLine({ label, rate, n, noun }: { label: string; rate: number | null; n: number; noun: string }) {
+  return (
+    <div className="whitespace-nowrap">
+      {label}{" "}
+      {rate === null ? `undefined (no ${noun} images)` : `${pct(rate)} (${count(rate, n)}/${n})`}
+    </div>
   )
 }
 
@@ -121,12 +110,18 @@ export function Report({ project }: { project: Project }) {
 
 function ReportContent({ report: r, project }: { report: FrozenReport; project: Project }) {
   const usable = r.leaderboard.filter((e) => e.applicable)
-  const tiedLeaders = usable.filter(
-    (e) => e.heldout.beats_chance && e.ties_with.length > 0,
-  )
-  const tiedLeaderNames = new Intl.ListFormat("en", { type: "conjunction" }).format(
-    tiedLeaders.map((e) => e.candidate),
-  )
+  // Something beat chance, yet no gate was frozen: the leader's interval overlaps another
+  // candidate's. Same reasoning and wording as the terminal report.
+  const winners = usable.filter((e) => e.heldout.beats_chance)
+  const leader = winners[0]
+  const unseparated = !r.honesty.no_candidate_beat_chance && !r.chosen && leader !== undefined
+  const tiedWinners = leader
+    ? leader.ties_with.filter((name) => winners.some((w) => w.candidate === name))
+    : []
+  // The reading guide is taught on the first row that has a held-out result.
+  const guideRow = usable.find((e) => e.heldout.youden_j !== null)
+  const listNames = (names: string[]) =>
+    new Intl.ListFormat("en", { type: "conjunction" }).format(names)
 
   return (
     <section className="space-y-8">
@@ -140,6 +135,11 @@ function ReportContent({ report: r, project }: { report: FrozenReport; project: 
           <span className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground">
             frozen {r.derived_at.slice(0, 10)}
           </span>
+          {guideRow && (
+            <span className="ml-auto">
+              <ReadingGuide entry={guideRow} verdict={<Verdict entry={guideRow} />} />
+            </span>
+          )}
         </div>
         <p className="max-w-prose text-sm text-muted-foreground">
           Each candidate's threshold was fitted on the calibration split alone, then read{" "}
@@ -185,20 +185,22 @@ function ReportContent({ report: r, project }: { report: FrozenReport; project: 
 
       {/* The leaderboard. */}
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[620px] text-left">
+        <table className="min-w-[620px] text-left">
           <thead>
             <tr className="text-xs uppercase tracking-wide text-muted-foreground">
-              <th className="pb-2 pr-4 font-medium">Candidate</th>
-              <th className="pb-2 pr-4 font-medium">Held-out J</th>
-              <th className="pb-2 pr-4 font-medium">95% CI</th>
-              <th className="pb-2 pr-4 font-medium">Sens / Spec</th>
-              <th className="pb-2 font-medium">Verdict</th>
+              <th className="pb-2 pr-4 align-bottom font-medium">Candidate</th>
+              <th className="w-[420px] min-w-[320px] pb-2 pr-8 align-bottom font-medium">
+                Held-out J · 95% CI
+                <MeterScale />
+              </th>
+              <th className="pb-2 pr-6 align-bottom font-medium">Sensitivity / Specificity</th>
+              <th className="pb-2 align-bottom font-medium">Verdict</th>
             </tr>
           </thead>
           <tbody>
             {r.leaderboard.map((e) => (
-              <tr key={e.candidate} className="border-t border-border align-top">
-                <td className="py-3 pr-4">
+              <tr key={e.candidate} className="border-t border-border align-middle">
+                <td className="whitespace-nowrap py-3 pr-4">
                   <span className="font-mono text-sm font-semibold">{e.candidate}</span>
                   {e.coverage > 0 && <ScoreBadge candidate={e.candidate} />}
                   {e.applicable && e.threshold !== null && (
@@ -207,19 +209,22 @@ function ReportContent({ report: r, project }: { report: FrozenReport; project: 
                     </div>
                   )}
                 </td>
-                <td className="py-3 pr-4">
-                  <span className="font-mono text-sm font-semibold tabular-nums">
-                    {e.applicable ? signed(e.heldout.youden_j) : "—"}
-                  </span>
-                  {e.applicable && <IntervalBar p={e.heldout} />}
+                <td className="py-3 pr-8">
+                  {e.applicable ? (
+                    <HeldOutMeter p={e.heldout} />
+                  ) : (
+                    <NotMeasured>
+                      not measured · {e.coverage}/{e.total} scored
+                    </NotMeasured>
+                  )}
                 </td>
-                <td className="py-3 pr-4 font-mono text-xs tabular-nums text-muted-foreground">
-                  {e.applicable ? `${signed(e.heldout.j_low)} – ${signed(e.heldout.j_high)}` : "—"}
-                </td>
-                <td className="py-3 pr-4 font-mono text-xs tabular-nums text-muted-foreground">
-                  {e.applicable
-                    ? `${pct(e.heldout.sensitivity)} / ${pct(e.heldout.specificity)}`
-                    : `${e.coverage}/${e.total} scored`}
+                <td className="py-3 pr-6">
+                  {e.applicable && (
+                    <div className="text-xs tabular-nums text-muted-foreground">
+                      <RateLine label="sensitivity" rate={e.heldout.sensitivity} n={e.heldout.accepts} noun="accepted" />
+                      <RateLine label="specificity" rate={e.heldout.specificity} n={e.heldout.rejects} noun="rejected" />
+                    </div>
+                  )}
                 </td>
                 <td className="py-3">
                   <Verdict entry={e} />
@@ -228,6 +233,9 @@ function ReportContent({ report: r, project }: { report: FrozenReport; project: 
             ))}
           </tbody>
         </table>
+        {r.interval_method && (
+          <p className="pt-2 text-xs text-muted-foreground">95% CI: {r.interval_method}.</p>
+        )}
       </div>
 
       {/* The decision, stated plainly. */}
@@ -240,21 +248,33 @@ function ReportContent({ report: r, project }: { report: FrozenReport; project: 
             evaluation requires a new project with fresh held-out images.
           </p>
         </div>
-      ) : tiedLeaders.length > 1 ? (
+      ) : unseparated && leader ? (
         <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/5 p-4">
           <h3 className="text-base font-semibold">
-            Several candidates beat chance, but there is no clear winner
+            No gate was frozen: the leading candidates cannot be separated
           </h3>
-          <p className="text-sm">
-            <span className="font-mono">{tiedLeaderNames}</span> beat chance, but their
-            uncertainty ranges overlap. LensGuard therefore treats them as equally supported
-            rather than ranking them.
-          </p>
+          {tiedWinners.length > 0 ? (
+            <p className="text-sm">
+              <span className="font-mono">{listNames([leader.candidate, ...tiedWinners])}</span>{" "}
+              beat chance, but their intervals overlap, so this evidence cannot separate them
+              and no gate was frozen.
+            </p>
+          ) : (
+            <p className="text-sm">
+              <span className="font-mono">{leader.candidate}</span> beats chance, but its
+              interval overlaps{" "}
+              <span className="font-mono">{listNames(leader.ties_with)}</span>, which{" "}
+              {leader.ties_with.length === 1 ? "does" : "do"} not, so this evidence cannot
+              separate them and no gate was frozen.
+            </p>
+          )}
           {r.honesty.labels_to_separate && (
             <p className="text-sm">
-              A rough estimate suggests that{" "}
+              If the gap observed here reflects a real difference, separating them would take
+              on the order of{" "}
               <span className="font-medium">{r.honesty.labels_to_separate} more labels</span>{" "}
-              would be needed to separate them.
+              in a new project; a smaller real difference would take more, and there may be
+              none.
             </p>
           )}
           {r.honesty.selection_effect && (
@@ -318,15 +338,25 @@ function ReportContent({ report: r, project }: { report: FrozenReport; project: 
                 </span>
               </div>
               {/* The held-out numbers surfaced on the card itself, so it reads on its own
-                  without scrolling back to the leaderboard. Same values, same frozen artifact. */}
-              <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs tabular-nums text-muted-foreground">
-                <span>
-                  95% CI ({signed(e.heldout.j_low)} – {signed(e.heldout.j_high)})
-                </span>
-                <span>
+                  without scrolling back to the leaderboard: the same meter and scale as the
+                  leaderboard, from the same frozen artifact. */}
+              <div className="flex flex-wrap items-end gap-x-8 gap-y-2 pt-1">
+                <div className="w-[420px] max-w-full">
+                  <div className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                    Held-out J · 95% CI
+                    <MeterScale />
+                  </div>
+                  <HeldOutMeter p={e.heldout} />
+                </div>
+                <div className="pb-3 font-mono text-xs tabular-nums text-muted-foreground">
                   sens/spec {pct(e.heldout.sensitivity)} / {pct(e.heldout.specificity)}
-                </span>
-                {e.threshold !== null && <span>threshold {e.threshold.toFixed(4)}</span>}
+                  {e.threshold !== null && (
+                    <>
+                      <br />
+                      threshold {e.threshold.toFixed(4)}
+                    </>
+                  )}
+                </div>
               </div>
               {/* What this candidate measures and — the half that matters — what it is
                   blind to. Declared per project in lensguard.yaml, so the Report can

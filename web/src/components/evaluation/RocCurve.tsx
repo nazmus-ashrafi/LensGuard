@@ -105,7 +105,8 @@ export function RocCurve({
     <div className="space-y-2">
       <div className="h-[300px] w-full">
         <ResponsiveContainer width="100%" height="100%">
-          <ComposedChart margin={{ top: 12, right: 20, bottom: 28, left: 8 }}>
+          {/* The left margin holds the y-axis title, outside the tick numbers. */}
+          <ComposedChart margin={{ top: 12, right: 20, bottom: 28, left: 20 }}>
             <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
             <XAxis
               type="number"
@@ -132,7 +133,9 @@ export function RocCurve({
               label={{
                 value: "accepts kept →",
                 angle: -90,
-                position: "insideLeft",
+                position: "left",
+                offset: 2,
+                style: { textAnchor: "middle" },
                 fontSize: 11,
               }}
             />
