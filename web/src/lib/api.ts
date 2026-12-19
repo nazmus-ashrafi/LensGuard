@@ -126,7 +126,14 @@ export type ScoreProvenance = Record<string, {
   source: string | null
 }>
 
+export interface Deployment {
+  directions: Record<string, boolean>
+  selected: string | null
+  error: string | null
+}
+
 export interface Report {
+  deployment?: Deployment
   score_provenance?: ScoreProvenance
   artifact_version: number
   /** How the J intervals were computed. Absent from reports frozen before it was recorded. */
@@ -300,6 +307,9 @@ export const submitLabel = (
   sampleId: string,
   body: { verdict: Verdict },
 ) => post<LabelQueue>(`/api/labels/${encodeURIComponent(sampleId)}`, body)
+
+export const exportGate = (runId: string, candidate: string, acknowledged: boolean) =>
+  post<Deployment>("/api/gate", { run_id: runId, candidate, acknowledged })
 
 export async function getReport(): Promise<Report | null> {
   try {

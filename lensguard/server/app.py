@@ -35,10 +35,16 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from lensguard import demo, project
 from lensguard.config import settings
-from lensguard.core import artifact, leaderboard
+from lensguard.core import artifact, deployment, leaderboard
 from lensguard.ledger import db, store
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+
+
+class GateSelection(BaseModel, extra="forbid", strict=True):
+    run_id: str
+    candidate: str
+    acknowledged: bool
 
 
 class LabelBody(BaseModel):
@@ -145,6 +151,7 @@ def create_app(project_root: Path, *, screen: Literal["label", "report"] = "repo
                     detail="No bake-off has been run yet. Run `lensguard bake-off`.",
                 )
             report = json.loads(run["metrics"])
+            report["deployment"] = deployment.status(project_root, report)
             report["leaderboard"] = artifact.candidate_rows(report)
             legacy_estimate = report["honesty"].get("labels_to_separate")
             if type(legacy_estimate) in (int, float):
@@ -170,6 +177,21 @@ def create_app(project_root: Path, *, screen: Literal["label", "report"] = "repo
             # The contamination counter, surfaced where the numbers it qualifies are read.
             report["holdout_queries"] = [dict(q) for q in store.holdout_queries(conn)]
             return report
+        finally:
+            conn.close()
+
+    @app.post("/api/gate")
+    def export_gate(body: GateSelection) -> dict:
+        conn = ledger()
+        try:
+            run = store.latest_run(conn)
+            if not run or run["run_id"] != body.run_id:
+                raise HTTPException(409, "The saved run changed. Refresh the report.")
+            if not body.acknowledged:
+                raise HTTPException(422, "Confirm that this is your own selection.")
+            return deployment.export(project_root, json.loads(run["metrics"]), body.candidate)
+        except (artifact.ArtifactError, OSError) as exc:
+            raise HTTPException(409, str(exc)) from exc
         finally:
             conn.close()
 

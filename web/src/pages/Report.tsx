@@ -12,6 +12,7 @@ import { SeparationPlot } from "@/components/evaluation/SeparationPlot"
 import { ConfusionMatrix } from "@/components/evaluation/ConfusionMatrix"
 import { RocCurve } from "@/components/evaluation/RocCurve"
 import { HeldOutMeter, MeterScale, NotMeasured } from "@/components/evaluation/HeldOutMeter"
+import { GateActions } from "@/components/evaluation/GateActions"
 import { ReadingGuide } from "@/components/evaluation/ReadingGuide"
 import { count, pct, signed } from "@/lib/format"
 
@@ -261,6 +262,7 @@ function ReportContent({ report: r, project }: { report: FrozenReport; project: 
               in a new project for non-overlapping intervals. The gap may change or disappear.
             </p>
           )}
+          <GateActions report={r} root={project.root} />
         </div>
       ) : (
         r.chosen && (
@@ -269,6 +271,7 @@ function ReportContent({ report: r, project }: { report: FrozenReport; project: 
               {r.chosen.candidate} at {r.chosen.threshold.toFixed(4)}
             </h3>
             <ScoreBadge candidate={r.chosen.candidate} />
+            <GateActions report={r} root={project.root} />
           </div>
         )
       )}

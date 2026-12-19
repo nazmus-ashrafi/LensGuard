@@ -795,6 +795,8 @@ def _print_report(report: dict, *, status: bakeoff.ExportStatus, out: Path, conn
             _tie_ending(rows), width=78, initial_indent="  ⚠ ", subsequent_indent="    "
         )
         typer.secho(ending, fg=typer.colors.YELLOW)
+        if report.get("artifact_version") == artifact.ARTIFACT_VERSION:
+            typer.echo("  Open Studio to review your manual gate options.")
     else:
         c = report["chosen"]
         typer.secho(
