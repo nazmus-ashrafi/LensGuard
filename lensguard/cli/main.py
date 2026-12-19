@@ -7,6 +7,7 @@ report is unpleasant reading, that is the report being right.
 
 from __future__ import annotations
 
+import shlex
 import sys
 import textwrap
 import time
@@ -466,7 +467,7 @@ def _score_corpus(conn, project_root: Path) -> bool:  # noqa: ANN001 - sqlite3.C
 
 
 def _interactive() -> bool:
-    return sys.stdin is not None and sys.stdin.isatty()
+    return all(stream is not None and stream.isatty() for stream in (sys.stdin, sys.stdout))
 
 
 def _confirm_evaluation(conn, yes: bool) -> None:
@@ -494,7 +495,9 @@ def _confirm_evaluation(conn, yes: bool) -> None:
 @app.command("bake-off")
 def bake_off(
     directory: Annotated[Path, typer.Argument(help="Project directory.")] = Path("."),
-    yes: Annotated[bool, typer.Option("--yes", help="Confirm one held-out evaluation.")] = False,
+    yes: Annotated[
+        bool, typer.Option("--yes", help="Confirm one evaluation and skip the Studio prompt.")
+    ] = False,
 ) -> None:
     """Fit thresholds, validate once and freeze the result.
 
@@ -521,6 +524,23 @@ def bake_off(
             raise typer.Exit(1) from None
 
         _print_report(report, status=status, out=out, conn=conn)
+
+    if not yes and _interactive():
+        typer.echo("  Explore the saved report, score plots and thresholds in Studio.")
+        if typer.confirm("  Open Studio now?", default=True):
+            studio(directory)
+            return
+
+    command = "lensguard studio"
+    if directory != Path("."):
+        path = str(directory)
+        if path.startswith("-"):
+            command += " --"
+        if sys.platform == "win32" and shlex.quote(path) != path:
+            command += " '" + path.replace("'", "''") + "'"
+        else:
+            command += " " + shlex.quote(path)
+    typer.echo(f"  View the saved report later with `{command}`.")
 
 
 @app.command("label")

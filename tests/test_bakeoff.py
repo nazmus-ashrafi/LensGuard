@@ -226,6 +226,7 @@ class TestConfirmation:
         result = CliRunner().invoke(app, ["bake-off", str(root)], input=answer)
         assert "Proceed? [y/N]" in result.output
         assert result.exit_code != 0
+        assert "Studio" not in result.output
         assert not store.holdout_queries(conn)
         assert not (root / "lensguard.json").exists()
 
@@ -240,8 +241,62 @@ class TestConfirmation:
         result = CliRunner().invoke(app, ["bake-off", str(root), "--yes"])
         assert result.exit_code == 0
         assert "Proceed?" not in result.output
+        assert "Open Studio" not in result.output
+        assert "lensguard studio" in result.output
         assert "once" in result.output and "lock" in result.output
         assert len(store.holdout_queries(conn)) == 1
+
+
+class TestStudioOffer:
+    @pytest.mark.parametrize("answer", ["y", ""])
+    def test_open_saved_report_after_confirmation(self, project, monkeypatch, answer):
+        conn, root = project
+        opened = []
+        monkeypatch.setattr(main, "_interactive", lambda: True)
+        monkeypatch.setattr("lensguard.server.run.serve", lambda path, **kw: opened.append(path))
+        result = CliRunner().invoke(app, ["bake-off", str(root)], input=f"y\n{answer}\n")
+        assert result.exit_code == 0, result.output
+        assert result.output.index("Frozen →") < result.output.index("Open Studio now? [Y/n]")
+        assert opened == [root]
+        assert len(store.holdout_queries(conn)) == 1
+
+    @pytest.mark.parametrize("restore", [False, True])
+    def test_decline_on_cached_report(self, project, monkeypatch, restore):
+        conn, root = project
+        bakeoff.run(conn, root)
+        if restore:
+            (root / "lensguard.json").unlink()
+        monkeypatch.setattr(main, "_interactive", lambda: True)
+        monkeypatch.setattr("lensguard.server.run.serve", lambda *a, **kw: pytest.fail("opened"))
+        monkeypatch.chdir(root)
+        result = CliRunner().invoke(app, ["bake-off"], input="n\n")
+        assert result.exit_code == 0, result.output
+        assert "Open Studio now?" in result.output
+        assert "lensguard studio" in result.output
+        assert len(store.holdout_queries(conn)) == 1
+
+    @pytest.mark.parametrize("interactive", [True, False])
+    def test_unattended_run_only_prints_command(self, project, monkeypatch, interactive):
+        conn, root = project
+        bakeoff.run(conn, root)
+        monkeypatch.setattr(main, "_interactive", lambda: interactive)
+        monkeypatch.chdir(root.parent)
+        args = ["bake-off", root.name] + (["--yes"] if interactive else [])
+        result = CliRunner().invoke(app, args)
+        assert result.exit_code == 0, result.output
+        assert "Open Studio" not in result.output
+        assert f"lensguard studio {root.name}" in result.output
+
+    def test_command_quotes_project_paths_with_spaces(self, project, monkeypatch):
+        conn, root = project
+        monkeypatch.chdir(root)
+        folder = root / "my experiment"
+        folder.mkdir()
+        with db.open_ledger(folder / db.DB_FILENAME) as target:
+            conn.backup(target)
+        result = CliRunner().invoke(app, ["bake-off", folder.name, "--yes"])
+        assert result.exit_code == 0, result.output
+        assert "lensguard studio 'my experiment'" in result.output
 
 
 class TestFrozenFile:
