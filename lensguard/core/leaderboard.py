@@ -304,8 +304,8 @@ def selection_effect(entries: list[Entry], n_heldout: int) -> str | None:
     return (
         f"{len(usable)} candidates were scored on the same {n_heldout} held-out images and "
         f"the highest observed result was {leader.candidate} at "
-        f"J = {leader.heldout.youden_j:+.2f}. That number is optimistic: it was chosen as the "
-        f"highest of {len(usable)} results on these images, so it is biased upwards."
+        f"J = {leader.heldout.youden_j:+.2f}. This estimate may be optimistic because it was the "
+        f"highest of {len(usable)} results on these images."
     )
 
 

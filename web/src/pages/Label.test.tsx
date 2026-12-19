@@ -71,7 +71,7 @@ function mockServer(queue = QUEUE, result = NEXT_IMAGE) {
 
 async function onFirstImage() {
   await screen.findByText("a rubber duck on snow")
-  fireEvent.load(screen.getByAltText("Image for review"))
+  fireEvent.load(screen.getByAltText("Output"))
   fireEvent.load(screen.getByAltText("Reference"))
 }
 
@@ -128,7 +128,7 @@ describe("the keyboard, as wired", () => {
     await userEvent.keyboard("r")
     expect(writes).toEqual([{ url: "/api/labels/a", body: { verdict: "reject" } }])
     await screen.findByText("a rubber duck at dusk")
-    fireEvent.load(screen.getByAltText("Image for review"))
+    fireEvent.load(screen.getByAltText("Output"))
     fireEvent.keyDown(window, { key: "r", repeat: true })
     expect(writes).toHaveLength(1)
   })
@@ -178,7 +178,7 @@ describe("image navigation", () => {
     await screen.findByText("a rubber duck on snow")
     await userEvent.keyboard("a")
     expect(writes).toEqual([])
-    fireEvent.load(screen.getByAltText("Image for review"))
+    fireEvent.load(screen.getByAltText("Output"))
     await userEvent.keyboard("r")
     expect(writes).toEqual([])
     fireEvent.error(screen.getByAltText("Reference"))
@@ -193,7 +193,7 @@ describe("image navigation", () => {
     await screen.findByText("a rubber duck at dusk")
     await userEvent.keyboard("r")
     expect(writes).toEqual([])
-    fireEvent.load(screen.getByAltText("Image for review"))
+    fireEvent.load(screen.getByAltText("Output"))
     await userEvent.keyboard("a")
     expect(writes).toEqual([{ url: "/api/labels/b", body: { verdict: "accept" } }])
   })

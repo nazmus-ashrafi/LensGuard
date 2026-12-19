@@ -35,19 +35,26 @@ function Verdict({ entry }: { entry: LeaderboardEntry }) {
       </span>
     )
   }
-  if (entry.heldout.beats_chance) {
-    return <span className="whitespace-nowrap text-sm font-bold text-emerald-600 dark:text-emerald-400">beats chance</span>
-  }
-  if (entry.ties_with.length > 0) {
-    return (
-      <span className="text-sm font-bold text-amber-600 dark:text-amber-400">
-        ties {entry.ties_with.join(", ")}
-      </span>
-    )
-  }
+  const h = entry.heldout
+  const label = h.j_low === null || h.j_high === null ? "CI unavailable"
+    : h.beats_chance ? "CI above 0" : h.j_high < 0 ? "CI below 0" : "CI includes 0"
   return (
-    <span className="whitespace-nowrap text-sm font-bold text-destructive">no better than chance</span>
+    <div className="text-sm">
+      <span className={h.beats_chance ? "font-bold text-emerald-600 dark:text-emerald-400" : "font-bold"}>
+        {label}
+      </span>
+      {entry.ties_with.length > 0 && (
+        <div className="text-xs text-muted-foreground">Overlaps {entry.ties_with.join(", ")}</div>
+      )}
+    </div>
   )
+}
+
+function calibrationNote({ sensitivity, specificity, youden_j }: LeaderboardEntry["calibration"]) {
+  if (sensitivity === 0 && specificity === 1) return "The fitted rule rejected every calibration image."
+  if (sensitivity === 1 && specificity === 0) return "The fitted rule accepted every calibration image."
+  if (youden_j === 0) return "The fitted rule had J = 0 on the calibration images."
+  return null
 }
 
 /** One held-out rate with the images behind it; a class with no images has no rate. */
@@ -110,14 +117,7 @@ export function Report({ project }: { project: Project }) {
 
 function ReportContent({ report: r, project }: { report: FrozenReport; project: Project }) {
   const usable = r.leaderboard.filter((e) => e.applicable)
-  // Something beat chance, yet no gate was frozen: the leader's interval overlaps another
-  // candidate's. Same reasoning and wording as the terminal report.
-  const winners = usable.filter((e) => e.heldout.beats_chance)
-  const leader = winners[0]
-  const unseparated = !r.honesty.no_candidate_beat_chance && !r.chosen && leader !== undefined
-  const tiedWinners = leader
-    ? leader.ties_with.filter((name) => winners.some((w) => w.candidate === name))
-    : []
+  const leader = usable.find((e) => e.heldout.beats_chance)
   // The reading guide is taught on the first row that has a held-out result.
   const guideRow = usable.find((e) => e.heldout.youden_j !== null)
   const listNames = (names: string[]) =>
@@ -142,20 +142,16 @@ function ReportContent({ report: r, project }: { report: FrozenReport; project: 
           )}
         </div>
         <p className="max-w-prose text-sm text-muted-foreground">
-          Each candidate's threshold was fitted on the calibration split alone, then read{" "}
-          <span className="font-medium text-foreground">once</span> on held-out data it had
-          never seen. Youden's J is sensitivity + specificity − 1, so{" "}
-          <span className="font-medium text-foreground">zero means no discrimination</span>.
+          LensGuard fits each threshold on calibration images and measures agreement on held-out
+          images. Youden's J is sensitivity + specificity − 1. The chance benchmark is J = 0.
         </p>
       </header>
 
       {!r.demo &&
         (r.corpus.label_provenance === "imported" || r.corpus.label_provenance === "mixed") && (
         <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-4 text-sm">
-          <span className="font-semibold">These verdicts were imported.</span> LensGuard did
-          not run the labelling session, so it cannot verify that the labeller was unable to
-          see a score. Blindness here is the source's claim, not a fact this tool checked —
-          everything below inherits that assumption.
+          <span className="font-semibold">This project includes imported verdicts.</span> LensGuard cannot verify
+          whether those labellers saw candidate scores.
         </div>
       )}
 
@@ -166,20 +162,17 @@ function ReportContent({ report: r, project }: { report: FrozenReport; project: 
           </span>{" "}
           {r.corpus.split_freeze.units} images fall into{" "}
           {r.corpus.split_freeze.groups} groups, and images sharing a group stayed on the
-          same side — so no group was fitted and validated at once. But the effective
-          sample size is {r.corpus.split_freeze.groups}, while every interval below is
-          computed on {r.corpus.split_freeze.units}.{" "}
+          same side. The intervals count images individually.{" "}
           <span className="font-medium text-foreground">
-            The intervals are therefore narrower than the evidence supports.
+            They may be too narrow if results within a group are correlated.
           </span>
         </div>
       )}
 
       {!r.corpus.all_labels_blind && (
         <div className="rounded-md border border-destructive/50 bg-destructive/5 p-4 text-sm">
-          <span className="font-semibold">Some labels were given with a score visible.</span> A
-          threshold fitted to verdicts anchored on a score is circular, so these results are
-          not valid.
+          <span className="font-semibold">Some labels were given with a score visible.</span> This
+          may have influenced the verdicts.
         </div>
       )}
 
@@ -205,7 +198,8 @@ function ReportContent({ report: r, project }: { report: FrozenReport; project: 
                   {e.coverage > 0 && <ScoreBadge candidate={e.candidate} />}
                   {e.applicable && e.threshold !== null && (
                     <div className="text-xs text-muted-foreground">
-                      threshold {e.threshold.toFixed(4)}
+                      threshold {e.rating_rule ? e.threshold : e.threshold.toFixed(4)}
+                      {e.rating_rule && <span className="block">{e.rating_rule}</span>}
                     </div>
                   )}
                 </td>
@@ -228,6 +222,11 @@ function ReportContent({ report: r, project }: { report: FrozenReport; project: 
                 </td>
                 <td className="py-3">
                   <Verdict entry={e} />
+                  {e.applicable && (
+                    <div className="text-xs text-amber-700 dark:text-amber-400">
+                      {calibrationNote(e.calibration)}
+                    </div>
+                  )}
                 </td>
               </tr>
             ))}
@@ -241,44 +240,26 @@ function ReportContent({ report: r, project }: { report: FrozenReport; project: 
       {/* The decision, stated plainly. */}
       {r.honesty.no_candidate_beat_chance ? (
         <div className="space-y-2 rounded-md border border-destructive/50 bg-destructive/5 p-4">
-          <h3 className="text-base font-semibold">No candidate beat chance on held-out data</h3>
+          <h3 className="text-base font-semibold">No held-out J interval lies entirely above 0</h3>
           <p className="text-sm">
-            On {r.corpus.heldout} held-out images, no candidate agreed with the human verdicts
-            better than chance; this evidence supports none of them as a gate. Further
-            evaluation requires a new project with fresh held-out images.
+            LensGuard froze no gate. Further evaluation requires a new project with fresh held-out images.
           </p>
         </div>
-      ) : unseparated && leader ? (
+      ) : !r.chosen && leader ? (
         <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/5 p-4">
-          <h3 className="text-base font-semibold">
-            No gate was frozen: the leading candidates cannot be separated
-          </h3>
-          {tiedWinners.length > 0 ? (
-            <p className="text-sm">
-              <span className="font-mono">{listNames([leader.candidate, ...tiedWinners])}</span>{" "}
-              beat chance, but their intervals overlap, so this evidence cannot separate them
-              and no gate was frozen.
-            </p>
-          ) : (
-            <p className="text-sm">
-              <span className="font-mono">{leader.candidate}</span> beats chance, but its
-              interval overlaps{" "}
-              <span className="font-mono">{listNames(leader.ties_with)}</span>, which{" "}
-              {leader.ties_with.length === 1 ? "does" : "do"} not, so this evidence cannot
-              separate them and no gate was frozen.
-            </p>
-          )}
+          <h3 className="text-base font-semibold">Overlapping intervals · No automatic selection</h3>
+          <p className="text-sm">
+            The interval for <span className="font-mono">{leader.candidate}</span> overlaps the{" "}
+            {leader.ties_with.length === 1 ? "interval" : "intervals"} for{" "}
+            <span className="font-mono">{listNames(leader.ties_with)}</span>.
+            LensGuard leaves these candidates unranked under its overlap rule.
+          </p>
           {r.honesty.labels_to_separate && (
             <p className="text-sm">
-              If the gap observed here reflects a real difference, separating them would take
-              on the order of{" "}
+              If the observed gap persists, a rough estimate is{" "}
               <span className="font-medium">{r.honesty.labels_to_separate} more labels</span>{" "}
-              in a new project; a smaller real difference would take more, and there may be
-              none.
+              in a new project for non-overlapping intervals. The gap may change or disappear.
             </p>
-          )}
-          {r.honesty.selection_effect && (
-            <p className="text-xs text-muted-foreground">{r.honesty.selection_effect}</p>
           )}
         </div>
       ) : (
@@ -288,19 +269,19 @@ function ReportContent({ report: r, project }: { report: FrozenReport; project: 
               {r.chosen.candidate} at {r.chosen.threshold.toFixed(4)}
             </h3>
             <ScoreBadge candidate={r.chosen.candidate} />
-            {r.honesty.selection_effect && (
-              <p className="text-xs text-muted-foreground">{r.honesty.selection_effect}</p>
-            )}
           </div>
         )
       )}
 
       <div className="space-y-3">
+        {r.honesty.selection_effect && (
+          <p className="text-sm text-muted-foreground">{r.honesty.selection_effect}</p>
+        )}
         {r.holdout_queries.length > 1 && (
           <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-4 text-sm">
             <span className="font-semibold">⚠ The held-out split has been read</span>{" "}
-            {r.holdout_queries.length} times under different inputs. Only the first reading
-            was unbiased; each later one was taken after seeing the previous result.
+            {r.holdout_queries.length} times under different inputs. Later readings may
+            reflect earlier results.
           </div>
         )}
         {r.honesty.majority_baseline !== null && (
@@ -353,7 +334,8 @@ function ReportContent({ report: r, project }: { report: FrozenReport; project: 
                   {e.threshold !== null && (
                     <>
                       <br />
-                      threshold {e.threshold.toFixed(4)}
+                      threshold {e.rating_rule ? e.threshold : e.threshold.toFixed(4)}
+                      {e.rating_rule && <span className="block">{e.rating_rule}</span>}
                     </>
                   )}
                 </div>
@@ -364,6 +346,16 @@ function ReportContent({ report: r, project }: { report: FrozenReport; project: 
                   happened to use. A score shown without its blind spot invites more trust
                   than it has earned. */}
               <Explanation project={project} candidate={e.candidate} />
+              {e.judge && (
+                <details className="mt-2 text-sm">
+                  <summary className="cursor-pointer">Judge prompt and settings</summary>
+                  <p className="my-2 whitespace-pre-wrap break-words">{e.judge.judge_prompt}</p>
+                  <p>Image order · {e.judge.images.join(" → ")}</p>
+                  <p>Ollama {e.judge.ollama_version} · temperature {e.judge.options.temperature}</p>
+                  <p className="break-all font-mono text-xs">Model digest · {e.judge.digest}</p>
+                  <p>Score = (rating − 1) / 4. LensGuard fits the threshold on calibration data.</p>
+                </details>
+              )}
             </div>
 
             {/* The scatter takes the full width — its job is the horizontal spread of scores,
@@ -395,8 +387,7 @@ function ReportContent({ report: r, project }: { report: FrozenReport; project: 
             assigned the calibration and held-out sets.</>
         ) : r.corpus.split_freeze ? (
           <>
-            The split was assigned before any labelling and stored, so it could not be
-            reshaped once the outcomes were visible.
+            LensGuard froze the split before recording verdicts in this project.
           </>
         ) : (
           <>The split arrived with the imported corpus; LensGuard did not assign it.</>

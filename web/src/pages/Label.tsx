@@ -140,12 +140,12 @@ function Session({ data }: { data: LabelQueue }) {
             <figure className="space-y-2">
               <img
                 src={imageUrl(sample.sample_id)}
-                alt="Image for review"
+                alt="Output"
                 onLoad={() => setImageReady(true)}
-                onError={() => setLoadError("Image could not be loaded.")}
+                onError={() => setLoadError("Output image could not be loaded.")}
                 className="max-h-[46svh] w-full rounded-md border border-border bg-card object-contain"
               />
-              {sample.prompt && <figcaption className="text-sm">{sample.prompt}</figcaption>}
+              <figcaption className="text-xs text-muted-foreground">Output</figcaption>
             </figure>
 
             {sample.has_reference && (
@@ -157,15 +157,16 @@ function Session({ data }: { data: LabelQueue }) {
                   onError={() => setLoadError("Reference image could not be loaded.")}
                   className="max-h-[32svh] w-full rounded-md border border-border bg-card object-contain"
                 />
-                <figcaption className="text-xs text-muted-foreground">Reference image</figcaption>
+                <figcaption className="text-xs text-muted-foreground">Reference</figcaption>
               </figure>
             )}
           </div>
 
+          {sample.prompt && <p className="text-sm">{sample.prompt}</p>}
           {loadError ? (
             <p role="alert">{loadError} Check the project files and reload.</p>
           ) : !ready && (
-            <p role="status">{imageReady ? "Loading the reference image…" : "Loading the image…"}</p>
+            <p role="status">{imageReady ? "Loading the reference image…" : "Loading the output image…"}</p>
           )}
           {!state.locked && <Deciding run={run} busy={busy || !ready} />}
           <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">

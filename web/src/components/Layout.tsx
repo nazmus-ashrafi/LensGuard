@@ -15,7 +15,7 @@ export function Layout({ project }: { project: Project | null }) {
               <h1 className="text-xl font-semibold text-foreground">LensGuard</h1>
             </div>
             <p className="text-sm text-muted-foreground">
-              How well each metric agrees with blind human judgements, and which ones beat chance.
+              Agreement with human judgements and uncertainty on held-out images.
             </p>
             {project && (
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pt-0.5 text-xs">

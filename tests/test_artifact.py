@@ -98,7 +98,7 @@ class TestLoad:
         path = tmp_path / "nothing.json"
         honesty = {"no_candidate_beat_chance": True}
         path.write_text(json.dumps(payload(chosen=None, honesty=honesty)), encoding="utf-8")
-        with pytest.raises(ArtifactError, match="no candidate beat chance on held-out data"):
+        with pytest.raises(ArtifactError, match="no held-out J interval lies entirely above 0"):
             Gate.load(path)
 
     def test_tied_winners_refuse_to_load_and_say_why(self, tmp_path):
@@ -110,7 +110,7 @@ class TestLoad:
         with pytest.raises(ArtifactError) as raised:
             Gate.load(path)
         message = str(raised.value)
-        assert "the leading candidate beat chance, but its interval overlaps" in message
+        assert "the leading candidate’s interval overlaps" in message
         assert "failed validation" not in message
 
     def test_an_older_artifact_without_a_snapshot_still_loads(self, tmp_path):

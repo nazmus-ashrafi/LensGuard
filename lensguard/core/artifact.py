@@ -29,11 +29,11 @@ def _why_no_gate(data: dict) -> str:
     """The reason the report gives for freezing no gate, so the error does not guess one."""
     beat_chance_none = (data.get("honesty") or {}).get("no_candidate_beat_chance")
     if beat_chance_none is True:
-        return "no candidate beat chance on held-out data, so there is no gate to enforce."
+        return "no held-out J interval lies entirely above 0, so there is no gate to enforce."
     if beat_chance_none is False:
         return (
-            "the leading candidate beat chance, but its interval overlaps another "
-            "candidate's, so this evidence cannot separate them and there is no gate to enforce."
+            "the leading candidate’s interval overlaps another "
+            "candidate’s interval. LensGuard froze no gate under its overlap rule."
         )
     return "the file names no chosen candidate, so there is no gate to enforce."
 

@@ -90,10 +90,12 @@ def test_a_winner_that_cannot_be_separated_is_reported_not_crashed_on(project, c
     assert report["chosen"] is None and not report["honesty"]["no_candidate_beat_chance"]
     main._print_report(report, status="frozen", out=root / "lensguard.json", conn=conn)
     out = " ".join(capsys.readouterr().out.split())
-    assert "good beats chance, but its interval overlaps noise, which does not" in out
+    assert "The interval for good overlaps the interval for noise." in out
+    assert "CI above 0" in out and "CI includes 0" in out
+    assert "ties " not in out and "no better than chance" not in out
     assert "no gate was frozen" in out
     assert "✓" not in out
-    assert "there may be none" in out
+    assert "rough estimate" in out
 
 
 def test_tied_winners_are_named_together():
@@ -106,7 +108,17 @@ def test_tied_winners_are_named_together():
     rows = [row("clip", True, ["dino", "lpips"]), row("dino", True, ["clip"]),
             row("lpips", False, ["clip"])]
     ending = " ".join(main._tie_ending(rows).split())
-    assert ending.startswith("clip and dino beat chance, but their intervals overlap")
+    assert ending.startswith("The interval for clip overlaps the intervals for dino and lpips.")
+
+
+def test_no_gate_describes_observed_intervals(project, capsys):
+    conn, root = project
+    report = bakeoff.build_report(conn)
+    main._print_report(report, status="frozen", out=root / "lensguard.json", conn=conn)
+    text = " ".join(capsys.readouterr().out.split())
+    assert "No held-out J interval lies entirely above 0" in text
+    assert "no better than chance" not in text
+    assert "rejected every calibration image" in text
 
 
 def rows_of(conn):

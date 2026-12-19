@@ -648,28 +648,33 @@ def _names(names: list[str]) -> str:
 
 
 def _tie_ending(rows: list[dict]) -> str:
-    """Why no gate was frozen although at least one candidate beat chance.
-
-    The leader overlaps another candidate's interval. When that candidate also beat chance
-    the two are equally supported; when it did not, this evidence still cannot rule out that
-    it is as good as the leader, so ranking either one would rank inside the noise.
-    """
-    usable = [row for row in rows if row["applicable"] and row["heldout"]["youden_j"] is not None]
-    winners = [row["candidate"] for row in usable if row["heldout"]["beats_chance"]]
-    leader = next(row for row in usable if row["heldout"]["beats_chance"])
-    tied_winners = [name for name in leader["ties_with"] if name in winners]
-    if tied_winners:
-        names = _names([leader["candidate"], *tied_winners])
-        return (
-            f"{names} beat chance, but their intervals overlap, so this evidence "
-            "cannot separate them and no gate was frozen."
-        )
+    """Describe the overlap used by the gate selection rule."""
+    leader = next(r for r in rows if r["applicable"] and r["heldout"]["beats_chance"])
     others = leader["ties_with"]
-    verb = "does" if len(others) == 1 else "do"
+    noun = "interval" if len(others) == 1 else "intervals"
     return (
-        f"{leader['candidate']} beats chance, but its interval overlaps {_names(others)}, "
-        f"which {verb} not, so this evidence cannot separate them and no gate was frozen."
+        f"The interval for {leader['candidate']} overlaps the {noun} for {_names(others)}. "
+        "Under LensGuard's overlap rule, no gate was frozen automatically."
     )
+
+
+def _interval_label(h: dict) -> str:
+    if h["j_low"] is None or h["j_high"] is None:
+        return "CI unavailable"
+    if h["beats_chance"]:
+        return "CI above 0"
+    return "CI below 0" if h["j_high"] < 0 else "CI includes 0"
+
+
+def _calibration_note(cal: dict) -> str | None:
+    rates = cal["sensitivity"], cal["specificity"]
+    if rates == (0, 1):
+        return "The fitted rule rejected every calibration image."
+    if rates == (1, 0):
+        return "The fitted rule accepted every calibration image."
+    if cal["youden_j"] == 0:
+        return "The fitted rule had J = 0 on the calibration images."
+    return None
 
 
 def _print_report(report: dict, *, status: bakeoff.ExportStatus, out: Path, conn) -> None:
@@ -690,14 +695,13 @@ def _print_report(report: dict, *, status: bakeoff.ExportStatus, out: Path, conn
     )
     if corpus.get("label_provenance") in ("imported", "mixed"):
         typer.secho(
-            "  ⓘ These verdicts were imported, not collected by LensGuard. Whether the\n"
-            "    labeller could see a score is the source's claim, not something this\n"
-            "    tool verified.",
+            "  ⓘ These verdicts were imported, not collected by LensGuard. LensGuard\n"
+            "    could not verify whether the labellers saw candidate scores.",
             fg=typer.colors.YELLOW,
         )
     if not corpus["all_labels_blind"]:
         typer.secho(
-            "  ⚠ Some labels were made with a score visible. The derivation is circular.",
+            "  ⚠ Some labels were made with a score visible. This may have influenced the verdicts.",
             fg=typer.colors.RED,
         )
     frozen = corpus.get("split_freeze")
@@ -706,10 +710,9 @@ def _print_report(report: dict, *, status: bakeoff.ExportStatus, out: Path, conn
         # so leaving this unsaid would let them overstate their own precision.
         typer.secho(
             f"  ⓘ Split grouped by {frozen['group_by']}: {frozen['units']} images in "
-            f"{frozen['groups']} groups. No group is fitted and validated at once, but\n"
-            f"    the effective sample size is {frozen['groups']}, and the intervals below "
-            f"are computed on {frozen['units']}.\n"
-            "    Read them as narrower than the evidence supports.",
+            f"{frozen['groups']} groups. Each group stayed in one split.\n"
+            "    Intervals count individual images and may be too narrow if images\n"
+            "    within a group are correlated.",
             fg=typer.colors.YELLOW,
         )
     typer.echo("")
@@ -730,12 +733,10 @@ def _print_report(report: dict, *, status: bakeoff.ExportStatus, out: Path, conn
             continue
         h = row["heldout"]
         ci = f"({_signed(h['j_low'])} – {_signed(h['j_high'])})"
-        if h["beats_chance"]:
-            verdict, colour = "beats chance", typer.colors.GREEN
-        elif row["ties_with"]:
-            verdict, colour = f"ties {', '.join(row['ties_with'])}", typer.colors.YELLOW
-        else:
-            verdict, colour = "no better than chance", typer.colors.RED
+        verdict = _interval_label(h)
+        colour = typer.colors.GREEN if h["beats_chance"] else typer.colors.YELLOW
+        if row["ties_with"]:
+            verdict += f" · overlaps {', '.join(row['ties_with'])}"
         typer.secho(
             f"  {row['candidate']:<{width}}{_signed(h['youden_j']):>12}   {ci:<18}{verdict}",
             fg=colour,
@@ -743,6 +744,8 @@ def _print_report(report: dict, *, status: bakeoff.ExportStatus, out: Path, conn
         typer.echo(f"    {credit}")
         if row.get("rating_rule"):
             typer.echo(f"    Calibration threshold {row['threshold']} · {row['rating_rule']}")
+        if note := _calibration_note(row["calibration"]):
+            typer.secho(f"    ⚠ {note}", fg=typer.colors.YELLOW)
 
     honesty = report["honesty"]
     typer.echo("")
@@ -757,10 +760,9 @@ def _print_report(report: dict, *, status: bakeoff.ExportStatus, out: Path, conn
         if type(label_estimate) in (int, float):
             label_estimate = leaderboard.rough_label_scale(label_estimate)
         note = textwrap.fill(
-            "Cannot separate the leaders at this sample size. If the gap observed here "
-            "reflects a real difference, separating them would take on the order of "
-            f"{label_estimate} more labels in a new project; a smaller real difference "
-            "would take more, and there may be none.",
+            f"If the observed gap persists, a rough estimate is {label_estimate} more "
+            "labels in a new project for non-overlapping intervals. The gap may change "
+            "or disappear.",
             width=78, initial_indent="  ⚠ ", subsequent_indent="    ",
         )
         typer.secho(note, fg=typer.colors.YELLOW)
@@ -777,18 +779,16 @@ def _print_report(report: dict, *, status: bakeoff.ExportStatus, out: Path, conn
     if len(queries) > 1:
         typer.secho(
             f"  ⚠ The held-out split has now been read {len(queries)} times under different "
-            "inputs. Only the first reading was unbiased.",
+            "inputs. Later readings may reflect earlier results.",
             fg=typer.colors.YELLOW,
         )
 
     typer.echo("")
     if honesty["no_candidate_beat_chance"]:
         typer.secho(
-            "  ✗ No candidate beat chance on held-out data.\n"
-            f"    On {corpus['heldout']} held-out images, no candidate agreed with the human verdicts better\n"
-            "    than chance; this evidence supports none of them as a gate. Further\n"
-            "    evaluation requires a new project with fresh held-out images.",
-            fg=typer.colors.RED,
+            "  No held-out J interval lies entirely above 0. No gate was frozen.\n"
+            "  Further evaluation requires a new project with fresh held-out images.",
+            fg=typer.colors.YELLOW,
         )
     elif report["chosen"] is None:
         ending = textwrap.fill(

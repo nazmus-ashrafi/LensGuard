@@ -53,6 +53,15 @@ export interface Roc {
 }
 
 export interface LeaderboardEntry {
+  model_snapshot?: string | null
+  rating_rule?: string
+  judge?: {
+    judge_prompt: string
+    images: string[]
+    digest: string
+    ollama_version: string
+    options: { temperature: number }
+  }
   candidate: string
   threshold: number | null
   applicable: boolean
@@ -64,7 +73,7 @@ export interface LeaderboardEntry {
   heldout: Performance
   /** null for a skipped candidate. */
   roc: Roc | null
-  /** Candidates whose intervals overlap this one's — they cannot be ordered. */
+  /** Candidates whose intervals overlap this one's. */
   ties_with: string[]
 }
 
@@ -80,6 +89,7 @@ export interface Sample {
   verdict: "ACCEPT" | "REJECT"
   /** What each candidate's frozen threshold decided. null = it never scored this sample. */
   gate: Record<string, boolean | null>
+  ratings?: Record<string, number>
   /** `<candidate>_score` keys, absent when that candidate did not score this sample. */
   [key: string]: unknown
 }
@@ -140,6 +150,7 @@ export interface Report {
   }
   leaderboard: LeaderboardEntry[]
   chosen: {
+    higher_is_better: boolean
     candidate: string
     threshold: number
     youden_j: number | null
@@ -312,12 +323,12 @@ export interface SampleDetails {
   prompt: string | null
   split: "calibration" | "heldout"
   verdict: "ACCEPT" | "REJECT" | null
-  /** True when an img2img origin image exists to show beside the generated one. */
+  /** True when an img2img origin image exists to show beside the output. */
   hasReference: boolean
   /** Provenance the corpus carried — generation model, seed, source, raw rating. */
   metadata: Record<string, string>
   /** One per candidate that scored it. `passed` is null unless a bake-off has run. */
-  scores: { candidate: string; value: number; passed: boolean | null }[]
+  scores: { candidate: string; value: number; rating?: number; passed: boolean | null }[]
 }
 
 /** From the report-shaped sample, which carries per-candidate gate decisions too. */
@@ -327,6 +338,7 @@ export function reportSampleDetails(s: Sample): SampleDetails {
     .map((k) => ({
       candidate: k.slice(0, -"_score".length),
       value: s[k] as number,
+      rating: s.ratings?.[k.slice(0, -"_score".length)],
       // The frozen gate's decision, computed server-side. null = never scored it.
       passed: s.gate?.[k.slice(0, -"_score".length)] ?? null,
     }))

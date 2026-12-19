@@ -47,11 +47,11 @@ export function Thumb({
         className={`space-y-3 p-3 ${withReference ? "w-[26rem]" : "w-80"}`}
       >
         {withReference ? (
-          // Reference beside generated: for an img2img metric the score *is* a statement
+          // Reference beside output: for an img2img metric the score *is* a statement
           // about this pair, so showing only the output would hide what it measured.
           <div className="grid grid-cols-2 gap-2">
             <Framed src={referenceUrl(sampleId)} alt={`reference for ${alt}`} label="reference" />
-            <Framed src={src} alt={alt} label="generated" />
+            <Framed src={src} alt={alt} label="output" />
           </div>
         ) : (
           <img src={src} alt={alt} className="max-h-56 w-full rounded object-contain" />
@@ -98,7 +98,7 @@ function Details({ details }: { details: SampleDetails }) {
                 <span className="font-mono text-[11px] text-muted-foreground">{s.candidate}</span>
                 <ScoreBadge candidate={s.candidate} />
               </div>
-              <span className="font-mono tabular-nums text-foreground">{s.value.toFixed(4)}</span>
+              <span className="font-mono tabular-nums text-foreground">{s.rating !== undefined && `${s.rating}/5 · `}{s.value.toFixed(4)}</span>
               {s.passed !== null && (
                 <span
                   className={`ml-auto text-[11px] ${
