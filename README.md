@@ -330,12 +330,14 @@ When no candidate beats chance, the report states this and no threshold is chose
   repeated examples from leaking across calibration and held-out data.
 - **Held-out data is used once.** Thresholds are fitted only on calibration data; LensGuard
   does not re-fit them to rescue a disappointing result.
-- **Uncertainty is reported.** Candidates with overlapping intervals are treated as
-  indistinguishable instead of being given a false ranking.
+- **Uncertainty is reported.** Each held-out J carries a 95% interval, the continuity-corrected
+  Wilson score square-and-add interval (Newcombe 1998, method 11), and candidates with overlapping intervals are
+  treated as indistinguishable instead of being given a false ranking.
 - **Youden's J is reported instead of accuracy.** Accuracy is inflated when one verdict is much
   more common than the other.
-- **Negative results are reported.** Skipped candidates keep their reason, and if no candidate
-  beats chance, the report says so instead of naming a winner.
+- **Negative results are reported.** If no candidate beats chance, the report says so instead
+  of naming a winner. A candidate that could not score every image, or a split without both
+  verdicts, stops the bake-off before held-out data is read.
 
 ### Local by default
 

@@ -64,14 +64,17 @@ numbers that look better and mean less.**
 - **Never re-fit to rescue a bad number.** A candidate that fails validation is a
   finding, and reporting it is the product. A legitimate v2 is a *new derivation on
   more data* — the evidence changing, not the outcome.
-- **Refuse to rank inside the noise band.** If two candidates' Wilson intervals
-  overlap, the report says they are indistinguishable and says how many more labels
-  would separate them. It does not pick one.
+- **Refuse to rank inside the noise band.** If two candidates' J intervals overlap,
+  the report says this evidence cannot separate them and gives a rough order of
+  magnitude of the further labels that might. It does not pick one.
 - **Disclose the selection effect.** Choosing the winner by its held-out result
-  makes that winner's score an upper bound. Say so, every time, unprompted.
+  makes that winner's score optimistic: biased upwards, though not a bound. Say so,
+  every time, unprompted.
 - **Report `J`, not accuracy.** Real corpora are heavily imbalanced (ours ran 84%
   rejects), and accuracy flatters any gate on an imbalanced set.
-- **A skipped candidate is reported with its reason**, never silently dropped.
+- **Every candidate scores every image, or the run stops.** A candidate that failed to
+  score an image is named with its reason before held-out is read; nothing is ranked on a
+  subset, and nothing is silently dropped. The same holds for a split without both verdicts.
 
 ---
 
