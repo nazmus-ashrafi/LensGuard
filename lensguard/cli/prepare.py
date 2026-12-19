@@ -1,4 +1,4 @@
-"""Validate all generated and reference images before freezing a project split."""
+"""Validate all output and reference images before freezing a project split."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import csv
 from dataclasses import dataclass
 from pathlib import Path, PurePath
 
-from lensguard.candidates import registry
+from lensguard.candidates import judges, registry
 from lensguard.cli import inputs
 from lensguard.core import split as splitter
 from lensguard.ledger import store
@@ -126,6 +126,32 @@ def link(
     return rows
 
 
+def _read_verdicts(path: Path, images: list[Path]) -> dict[str, str]:
+    remaining = {image.name for image in images}
+    labels = {}
+    try:
+        with path.open(newline="", encoding="utf-8-sig") as source:
+            reader = csv.reader(source, strict=True)
+            if next(reader, []) != ["filename", "verdict"]:
+                raise PrepareError(f"{path.name} needs exactly filename,verdict with no scores or split.")
+            for row in reader:
+                where = f"{path.name} line {reader.line_num}"
+                if len(row) != 2:
+                    raise PrepareError(f"{where} needs two fields.")
+                name, verdict = row[0].strip(), row[1].strip().lower()
+                if name not in remaining:
+                    raise PrepareError(f"{where} has an unknown or repeated filename {name!r}.")
+                if verdict not in ("accept", "reject"):
+                    raise PrepareError(f"{where} needs accept or reject.")
+                remaining.remove(name)
+                labels[Path(name).stem] = verdict
+    except (OSError, UnicodeError, csv.Error) as exc:
+        raise PrepareError(f"Cannot read {path.name}: {exc}") from exc
+    if remaining:
+        raise PrepareError(f"{path.name} lacks {len(remaining)} verdicts, including {min(remaining)}.")
+    return labels
+
+
 def _validate_images(root: Path, images: list[Path], metadata: dict, problems: list[str]) -> None:
     from PIL import Image
 
@@ -142,7 +168,7 @@ def _validate_images(root: Path, images: list[Path], metadata: dict, problems: l
             problems.append(f"{image.name} has no usable reference or metadata row.")
     for name, row in metadata.items():
         if name not in names:
-            problems.append(f"Generated image {name} is missing.")
+            problems.append(f"Output image {name} is missing.")
         if row.get("reference"):
             paths.add(row["reference"])
         else:
@@ -187,7 +213,7 @@ def _default_group_key(row: Row) -> str | None:
     return row.prompt
 
 
-def _check_candidate_inputs(config: Project, rows: list[Row]) -> None:
+def _check_candidate_inputs(config: Project, rows: list[Row], specs: dict) -> None:
     """Refuse now if a declared candidate could not score every image.
 
     A metric that scores only part of the corpus cannot be compared with the others, so
@@ -195,7 +221,7 @@ def _check_candidate_inputs(config: Project, rows: list[Row]) -> None:
     """
     problems = []
     for name in (c.name for c in config.candidate_list):
-        candidate = registry.get(name)
+        candidate = registry.configured(name, specs)
         if candidate is None:
             continue
         lacking = [
@@ -226,6 +252,7 @@ def prepare(
     config: Project,
     *,
     project_root: Path,
+    specs: dict | None = None,
 ) -> dict:
     """Link the corpus, sample it, and freeze the split. Returns a summary of what was done.
 
@@ -275,7 +302,12 @@ def prepare(
     seed = config.split_config.seed
     if config.sample is not None:
         keys = splitter.sample(keys, n=config.sample, seed=seed)
-    _check_candidate_inputs(config, [by_id[sample_id] for sample_id, _ in keys])
+    if specs is None:
+        try:
+            specs = judges.describe(config.candidate_list)
+        except judges.JudgeError as exc:
+            raise PrepareError(str(exc)) from exc
+    _check_candidate_inputs(config, [by_id[sample_id] for sample_id, _ in keys], specs)
 
     assignment = splitter.assign(
         keys,
@@ -288,8 +320,20 @@ def prepare(
     if config.metadata:
         files.append(config.metadata.as_posix())
     names = [c.name for c in config.candidate_list]
+    if config.verdicts is not None:
+        if not names:
+            raise PrepareError("Specify candidates in lensguard.yaml to score imported verdicts.")
+        if any(key.strip().lower() == "split" for entry in metadata.values() for key in entry):
+            raise PrepareError("The metadata supplies a split. This workflow creates a new split.")
+        files.append(config.verdicts.as_posix())
+    labels = {}
     try:
         manifest = inputs.capture(project_root, files, names, workflow="prepared", config=config)
+        if config.verdicts is not None:
+            labels = _read_verdicts(project_root / config.verdicts, images)
+            name = config.verdicts.as_posix()
+            if inputs.digest(project_root, name) != manifest["files"][name]:
+                raise PrepareError(f"{name} changed during preparation.")
     except inputs.InputError as exc:
         raise PrepareError(str(exc)) from exc
 
@@ -303,9 +347,11 @@ def prepare(
             group_key=assignment.group_of.get(sample_id),
         )
     store.set_project(conn, config.project)
+    if specs:
+        manifest["judges"] = specs
     store.record_inputs(conn, manifest)
     for name in names:
-        candidate = registry.get(name)
+        candidate = registry.configured(name, specs)
         if candidate is not None:
             store.record_prepared(conn, name, candidate.model_snapshot or "")
     store.record_split_freeze(
@@ -316,9 +362,14 @@ def prepare(
         groups=assignment.groups,
         units=len(assignment.split_of),
     )
+    if labels:
+        for sample_id in assignment.split_of:
+            store.add_label(conn, sample_id, labels[sample_id], provenance=store.IMPORTED,
+                            scores_were_blind=False)
     conn.commit()
 
     return {
+        "imported_verdicts": bool(labels),
         "found": len(images),
         "matched": len(images),
         "sampled": len(assignment.split_of),

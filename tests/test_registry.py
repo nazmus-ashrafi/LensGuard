@@ -252,7 +252,7 @@ class TestScoringDispatch:
         image.write_bytes(b"image")
         received = {}
 
-        def score(name, actual_image, *, prompt, reference):  # noqa: ANN001
+        def score(name, actual_image, *, prompt, reference, spec):  # noqa: ANN001
             received.update(
                 name=name, image=actual_image, prompt=prompt, reference=reference
             )

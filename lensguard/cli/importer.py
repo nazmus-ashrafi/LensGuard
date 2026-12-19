@@ -155,9 +155,15 @@ def _manifest(path: Path, rows: list[dict], candidates: dict[str, str]) -> dict:
     root = path.parent.resolve()
     found = config_file.find(root)
     try:
+        config = config_file.load(found) if found else None
+        if config and config.verdicts is not None:
+            raise CorpusError(
+                "lensguard.yaml specifies verdicts. Use lensguard prepare for native scoring "
+                "or import the pre-scored CSV in a separate project."
+            )
         manifest = inputs.capture(
             root, [path.name], list(candidates), workflow="imported",
-            config=config_file.load(found) if found else None,
+            config=config,
         )
     except (inputs.InputError, config_file.ConfigError) as exc:
         raise CorpusError(str(exc)) from exc

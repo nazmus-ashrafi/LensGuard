@@ -65,6 +65,7 @@ class Settings(BaseSettings):
     resolution: int = 512                                  # square side images are scored at
 
     ollama_base_url: str = "http://localhost:11434"
+    ollama_temperature: float = Field(default=0.0, ge=0)
     ollama_timeout_seconds: float = Field(default=300.0, gt=0)
 
     label_page_size: int = Field(default=12, gt=0)

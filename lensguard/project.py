@@ -33,6 +33,8 @@ class Candidate(BaseModel):
 
     name: str
     higher_is_better: bool = True
+    judge_prompt: str | None = None
+    images: list[str] | None = None
     measures: str = ""
     misses: str = ""
 
@@ -58,6 +60,7 @@ class Project(BaseModel):
     project: str = "corpus"
     images: Path
     metadata: Path | None = None
+    verdicts: Path | None = None
 
     sample: int | None = Field(default=None, gt=0)
     # The minimal config writes `split: 0.7` — the calibration share, which reads more naturally

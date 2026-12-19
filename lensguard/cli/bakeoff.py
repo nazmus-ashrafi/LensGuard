@@ -22,7 +22,7 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Literal
 
-from lensguard.candidates import registry
+from lensguard.candidates import judges, registry
 from lensguard.cli import inputs
 from lensguard.core import artifact, leaderboard
 from lensguard.ledger import store
@@ -124,6 +124,17 @@ def majority_baseline(heldout: list[dict]) -> float | None:
     return max(counts.values()) / len(heldout) if heldout else None
 
 
+def rating_rule(threshold: float) -> str:
+    accepted = [n for n in judges.RATINGS if leaderboard.passes(judges.normalized(n), threshold, True)]
+    if not accepted:
+        return "Reject all ratings"
+    if len(accepted) == len(judges.RATINGS):
+        return "Accept all ratings"
+    if len(accepted) == 1:
+        return "Accept only 5/5"
+    return f"Accept {accepted[0]}/5 or higher"
+
+
 def build_report(
     conn: sqlite3.Connection,
     candidates: list[str] | None = None,
@@ -138,6 +149,7 @@ def build_report(
     they point.
     """
     provenance = store.score_provenance(conn)
+    specs = (store.input_manifest(conn) or {}).get("judges", {})
     score_snapshots = store.score_snapshots(conn)
     calibration = store.rows_for_split(conn, "calibration")
     heldout = store.rows_for_split(conn, "heldout")
@@ -179,7 +191,10 @@ def build_report(
             {
                 "candidate": e.candidate,
                 "model_snapshot": score_snapshots.get(e.candidate),
+                "higher_is_better": directions[e.candidate],
                 "threshold": e.threshold if e.applicable else None,
+                **({"judge": specs[e.candidate], "rating_rule": rating_rule(e.threshold)}
+                   if e.candidate in specs and e.applicable else {}),
                 "applicable": e.applicable,
                 "skipped_reason": e.skipped_reason,
                 "coverage": e.coverage,
@@ -226,6 +241,8 @@ def build_report(
                 # drift from the statistics printed beside it, and a confusion matrix that
                 # contradicts the sensitivity above it discredits both.
                 "gate": _gate_decisions(r, entries, directions),
+                **({"ratings": {name: int(4 * r[f"{name}_score"] + 1) for name in specs}}
+                   if specs else {}),
                 **{k: v for k, v in r.items() if k.endswith("_score")},
             }
             for split, rows in (("calibration", calibration), ("heldout", heldout))
@@ -299,9 +316,8 @@ def check_verdicts(calibration: list[dict], heldout: list[dict]) -> None:
             raise RuntimeError(
                 f"{split} has {accepted} accepted and {rejected} rejected images. Youden's J "
                 "compares how a metric treats accepted and rejected images, so each split "
-                "needs at least one of each. Nothing was frozen and held-out data was not "
-                "read. This project cannot be evaluated; a new project with more images is "
-                "needed."
+                "needs at least one of each. The split remains frozen. No performance was "
+                "evaluated. Use a new project with more images."
             )
 
 

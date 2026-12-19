@@ -66,6 +66,7 @@ class Candidate:
     model_revision: str = ""
     # Availability must be checkable without importing the optional scoring stack.
     implemented: bool = True
+    judge: dict | None = None
 
     @property
     def needs_prompt(self) -> bool:
@@ -112,7 +113,7 @@ class Candidate:
             from lensguard.candidates import judges  # noqa: PLC0415 — base-install path
 
             return judges.score(
-                self.name, image, prompt=prompt, reference=reference
+                self.name, image, prompt=prompt, reference=reference, spec=self.judge
             )
 
         # Reject an unknown descriptor before importing the optional metrics stack. On a
@@ -280,7 +281,7 @@ def get(name: str) -> Candidate | None:
     return Candidate(
         name=name,
         implemented=provider in IMPLEMENTED_JUDGE_PROVIDERS,
-        measures=f"Asks {model} how well the image matches its prompt.",
+        measures=f"Asks {model} to rate the configured image criteria.",
         misses="A judge is another opinion, not ground truth — it is on this leaderboard "
                "to be measured against human labels, not trusted ahead of them.",
         higher_is_better=True,
@@ -290,6 +291,20 @@ def get(name: str) -> Candidate | None:
         cost=cost,
         speed="slow",
     )
+
+
+def configured(name: str, specs: dict[str, dict]) -> Candidate | None:
+    candidate = get(name)
+    spec = specs.get(name)
+    if candidate is None or not spec:
+        return candidate
+    needs = []
+    if "reference" in spec["images"]:
+        needs.append(NEEDS_REFERENCE)
+    if "{{prompt}}" in spec["judge_prompt"]:
+        needs.append(NEEDS_PROMPT)
+    return replace(candidate, judge=spec, needs=tuple(needs),
+                   model_id=spec["model"], model_revision=spec["digest"])
 
 
 def names() -> list[str]:

@@ -85,9 +85,10 @@ def score_corpus(
     """
     check_sources(conn, candidates)
     results: list[CandidateResult] = []
+    specs = (store.input_manifest(conn) or {}).get("judges", {})
 
     for name in candidates:
-        candidate = registry.get(name)
+        candidate = registry.configured(name, specs)
         if candidate is None:
             raise ScoringError(
                 f"{name!r} is not a candidate this version knows how to run. "
@@ -130,7 +131,10 @@ def score_corpus(
             image = image_path if ":" in candidate.name else _open(image_path)
             reference = None
             if candidate.needs_reference and sample["reference"]:
-                reference = _open((project_root / sample["reference"]).resolve())
+                path = (project_root / sample["reference"]).resolve()
+                if not path.is_relative_to(project_root.resolve()):
+                    raise ScoringError("Reference image lies outside the project directory.")
+                reference = path if candidate.judge else _open(path)
             try:
                 value = candidate.score(
                     image, prompt=sample["prompt"], reference=reference

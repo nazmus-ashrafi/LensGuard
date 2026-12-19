@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from lensguard import project
-from lensguard.candidates import registry
+from lensguard.candidates import judges, registry
 from lensguard.ledger import store
 
 
@@ -32,12 +32,15 @@ def configuration(config: project.Project | None, workflow: str) -> dict:
         return {}
     # Explanations and the display name do not affect the experiment.
     result = {"candidates": [
-        c.model_dump(include={"name", "higher_is_better"}, exclude_unset=True)
+        c.model_dump(include={"name", "higher_is_better", "judge_prompt", "images"},
+                     exclude_unset=True)
         for c in config.candidate_list
     ]}
     if workflow == "prepared":
         result.update(config.model_dump(mode="json", include={"images", "metadata", "sample"}))
         result["split"] = config.split_config.model_dump()
+    if config.verdicts is not None:
+        result["verdicts"] = config.verdicts.as_posix()
     return result
 
 
@@ -80,13 +83,24 @@ def check(conn: sqlite3.Connection, root: Path) -> None:
         if before != after:
             old = [c["name"] for c in before]
             new = [c["name"] for c in after]
-            problems.append(f"lensguard.yaml candidates or directions changed ({old} to {new})")
+            if old == new:
+                problems.append("lensguard.yaml candidates or directions changed (including judge settings)")
+            else:
+                problems.append(f"lensguard.yaml candidates or directions changed ({old} to {new})")
         else:
             problems.append("lensguard.yaml preparation settings changed")
     if manifest["workflow"] == "prepared" and not store.holdout_queries(conn):
+        specs = manifest.get("judges", {})
+        if config and not problems:
+            try:
+                current_specs = judges.describe(config.candidate_list)
+            except judges.JudgeError as exc:
+                raise InputError(str(exc)) from exc
+            if current_specs != specs:
+                problems.append("Ollama model digest, runtime version or judge protocol changed")
         prepared = store.prepared_snapshots(conn)
         for name in manifest["candidates"]:
-            candidate = registry.get(name)
+            candidate = registry.configured(name, specs)
             if candidate is None or prepared.get(name) != (candidate.model_snapshot or ""):
                 problems.append(f"{name} model snapshot changed")
     if problems:

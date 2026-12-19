@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from fastapi.testclient import TestClient
 from PIL import Image
 from typer.testing import CliRunner
 
@@ -23,6 +24,7 @@ from lensguard.cli import main, prepare
 from lensguard.config import settings
 from lensguard.ledger import db, store
 from lensguard.project import parse
+from lensguard.server.app import create_app
 
 
 @pytest.fixture
@@ -409,12 +411,15 @@ class TestItWorksFromInsideTheProject:
     (urllib.error.URLError("connection refused"), "ollama serve"),
     ({"models": [{"name": "qwen3.5:8b"}]}, "ollama pull qwen3.5:4b"),
     ({"models": None}, "invalid"),
-    ({"models": [{"name": "qwen3.5:4b"}, {"name": "llava:latest"}]}, None),
+    ({"models": [{"name": "qwen3.5:4b", "digest": "digest"}],
+      "capabilities": ["vision"], "version": "test"}, None),
 ])
 def test_prepare_checks_local_judges_before_freezing(tmp_path, monkeypatch, reply, error):
     duck_corpus(tmp_path, prompts=4, per_prompt=1)
     (tmp_path / "lensguard.yaml").write_text(
-        "images: images\nmetadata: metadata.csv\ncandidates: [ollama:qwen3.5:4b, ollama:llava]\n", encoding="utf-8"
+        "images: images\nmetadata: metadata.csv\ncandidates:\n"
+        "  - name: ollama:qwen3.5:4b\n    images: [reference, output]\n"
+        "    judge_prompt: Compare the pair.\n", encoding="utf-8"
     )
     monkeypatch.setattr(settings, "ollama_base_url", "http://localhost:11435/")
     request = MagicMock()
@@ -430,9 +435,9 @@ def test_prepare_checks_local_judges_before_freezing(tmp_path, monkeypatch, repl
         assert not (tmp_path / db.DB_FILENAME).exists()
     else:
         assert result.exit_code == 0, result.output
-        assert "Candidates available: ollama:qwen3.5:4b, ollama:llava" in result.output
+        assert "Candidates available: ollama:qwen3.5:4b" in result.output
         assert (tmp_path / db.DB_FILENAME).exists()
-    request.assert_called_once_with(
+    request.assert_any_call(
         "http://localhost:11435/api/tags", timeout=settings.ollama_timeout_seconds
     )
 
@@ -460,3 +465,174 @@ class TestEveryCandidateCanScoreEveryImage:
         build(tmp_path, {"a.png": "a duck", "b.png": "a cup", "c.png": "a mug"})
         prepare.prepare(conn, config(candidates=["clip"]), project_root=tmp_path)
         assert store.counts(conn)["samples"] == 3
+
+
+def verdict_project(root, extra=""):
+    build(root, {f"{i}.png": str(i) for i in range(40)})
+    (root / "lensguard.yaml").write_text(
+        "images: images\nmetadata: metadata.csv\nverdicts: verdicts.csv\n"
+        "candidates: [lpips]\n" + extra
+    )
+    path = root / "verdicts.csv"
+    path.write_text("filename,verdict\n" + "".join(
+        f"{i}.png,{'accept' if i % 2 else 'reject'}\n" for i in reversed(range(40))
+    ))
+    return path
+
+
+def test_imported_verdicts_are_frozen_without_scores(tmp_path, conn, monkeypatch):
+    path = verdict_project(tmp_path)
+    monkeypatch.setattr(main, "_report_availability", lambda _: True)
+    result = CliRunner().invoke(main.app, ["prepare", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    assert "lensguard bake-off" in result.output and "lensguard label" not in result.output
+    assert store.workflow(conn) == "prepared"
+    assert store.counts(conn)["label_provenance"] == "imported"
+    assert store.label_lock_reason(conn)
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+        assert client.get("/api/label/queue").json()["locked"]
+        assert client.post("/api/labels/1", json={"verdict": "reject"}).status_code == 409
+    assert store.coverage(conn) == {}
+    assert store.holdout_queries(conn) == []
+    labels = store.latest_labels(conn)
+    assert len(labels) == 40 and labels["1"]["verdict"] == "accept"
+    assert not labels["1"]["scores_were_blind"]
+    prepare.inputs.check(conn, tmp_path)
+    path.write_text(path.read_text().replace("accept", "reject"))
+    with pytest.raises(prepare.inputs.InputError, match="verdicts.csv changed"):
+        prepare.inputs.check(conn, tmp_path)
+
+
+@pytest.mark.parametrize("change", [
+    ("filename,verdict", "filename,verdict,split"),
+    ("filename,verdict", "filename,verdict,dino_score"),
+    ("1.png,accept\n", ""), ("39.png", "37.png"), ("39.png", "other.png"),
+    ("accept", "maybe"), ("reject", "reject,extra"),
+])
+def test_verdict_errors_leave_no_split(tmp_path, conn, change):
+    path = verdict_project(tmp_path)
+    path.write_text(path.read_text().replace(*change))
+    with pytest.raises(prepare.PrepareError, match="verdicts.csv"):
+        prepare.prepare(conn, main.config_file.load(tmp_path / "lensguard.yaml"),
+                        project_root=tmp_path)
+    assert store.workflow(conn) is None
+
+
+def test_one_class_import_stays_frozen_without_scoring(tmp_path, conn, monkeypatch):
+    path = verdict_project(tmp_path)
+    path.write_text(path.read_text().replace("accept", "reject"))
+    monkeypatch.setattr(main, "_report_availability", lambda _: True)
+    result = CliRunner().invoke(main.app, ["prepare", str(tmp_path)])
+    assert result.exit_code == 1 and "each split needs" in result.output
+    assert store.split_freeze(conn) and store.label_lock_reason(conn)
+    assert not store.coverage(conn) and not store.holdout_queries(conn)
+
+
+@pytest.mark.integration
+def test_local_lpips_with_imported_verdicts(tmp_path):
+    verdict_project(tmp_path)
+    for i in range(40):
+        Image.new("RGB", (64, 64), (i, 50, 100)).save(tmp_path / "refs" / f"{i}.png")
+        Image.new("RGB", (64, 64), (i, i * 4, 100)).save(tmp_path / "images" / f"{i}.png")
+    runner = CliRunner()
+    result = runner.invoke(main.app, ["prepare", str(tmp_path)])
+    assert result.exit_code == 0, (result.output, result.exception)
+    result = runner.invoke(main.app, ["bake-off", str(tmp_path), "--yes"])
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert "Computed by LensGuard" in result.output
+    report = json.loads((tmp_path / "lensguard.json").read_text())
+    assert report["corpus"]["label_provenance"] == "imported"
+    assert report["score_provenance"]["lpips"]["origin"] == "lensguard"
+
+
+def test_verdict_sampling_matches_unlabelled_split(tmp_path, conn):
+    verdict_project(tmp_path, "sample: 20\n")
+    config = main.config_file.load(tmp_path / "lensguard.yaml")
+    with db.open_ledger(tmp_path / "comparison.db") as other:
+        prepare.prepare(other, config.model_copy(update={"verdicts": None}), project_root=tmp_path)
+        prepare.prepare(conn, config, project_root=tmp_path)
+        query = "SELECT sample_id, split FROM samples ORDER BY sample_id"
+        assert conn.execute(query).fetchall() == other.execute(query).fetchall()
+    assert len(store.latest_labels(conn)) == 20
+    yaml = tmp_path / "lensguard.yaml"
+    yaml.write_text(yaml.read_text().replace("verdicts: verdicts.csv\n", ""))
+    with pytest.raises(prepare.inputs.InputError, match="settings changed"):
+        prepare.inputs.check(conn, tmp_path)
+
+
+def test_import_cannot_replace_an_existing_metadata_split(tmp_path, conn):
+    verdict_project(tmp_path)
+    metadata = tmp_path / "metadata.csv"
+    metadata.write_text(metadata.read_text().replace("prompt", "split"))
+    with pytest.raises(prepare.PrepareError, match="metadata supplies a split"):
+        prepare.prepare(conn, main.config_file.load(tmp_path / "lensguard.yaml"),
+                        project_root=tmp_path)
+    assert store.workflow(conn) is None
+
+
+@pytest.mark.parametrize("change", ["digest", "version", "prompt", "vision", "missing", "reply", None])
+def test_ollama_project_freezes_the_rubric_and_model(tmp_path, conn, monkeypatch, change):
+    import base64
+
+    from lensguard.candidates import judges
+
+    verdict_project(tmp_path)
+    yaml = tmp_path / "lensguard.yaml"
+    yaml.write_text(yaml.read_text().replace(
+        "candidates: [lpips]", "candidates:\n  - name: ollama:test:local\n"
+        "    images: [reference, output]\n    judge_prompt: Compare both images."
+    ))
+    for path in (tmp_path / "refs").glob("*.png"):
+        Image.new("RGB", (4, 4), "green").save(path)
+    (tmp_path / "metadata.csv").write_text("filename,reference\n" + "".join(
+        f"{i}.png,refs/{i}.png\n" for i in range(40)
+    ))
+    model = {"name": "test:local", "digest": "original"}
+    replies = {"tags": {"models": [model]}, "show": {"capabilities": ["vision"]},
+               "version": {"version": "test"}}
+    messages = []
+
+    def respond(endpoint, payload=None):
+        if endpoint != "chat":
+            return replies[endpoint]
+        message = payload["messages"][0]
+        messages.append(message)
+        assert [base64.b64decode(x) for x in message["images"]] == [
+            (tmp_path / folder / "0.png").read_bytes() for folder in ("refs", "images")
+        ]
+        return {"model": "test:local", "done": True, "done_reason": "stop",
+                "message": {"content": "1 or 2" if change == "reply" else "3"}}
+
+    monkeypatch.setattr(judges, "_request", respond)
+    runner = CliRunner()
+    prepared = runner.invoke(main.app, ["prepare", str(tmp_path)])
+    assert prepared.exit_code == 0, prepared.output
+    assert not messages
+    if change == "digest":
+        model["digest"] = "replaced"
+    elif change == "version":
+        replies["version"]["version"] = "changed"
+    elif change == "prompt":
+        yaml.write_text(yaml.read_text().replace("Compare both images.", "Rate similarity."))
+    elif change == "vision":
+        replies["show"]["capabilities"] = ["completion"]
+    elif change == "missing":
+        replies["tags"]["models"] = []
+    args = ["bake-off", str(tmp_path), "--yes"]
+    result = runner.invoke(main.app, args)
+    if change:
+        assert result.exit_code == 1, result.output
+        assert len(messages) == (1 if change == "reply" else 0)
+        assert not store.coverage(conn) and not store.holdout_queries(conn)
+        return
+    assert result.exit_code == 0, (result.output, result.exception)
+    report = json.loads((tmp_path / "lensguard.json").read_text())
+    entry = report["leaderboard"][0]
+    assert entry["judge"]["judge_prompt"] == "Compare both images."
+    assert entry["model_snapshot"] == "test:local@original"
+    assert entry["rating_rule"] in result.output
+    assert report["samples"][0]["ratings"]["ollama:test:local"] == 3
+    assert len(messages) == 40
+    monkeypatch.setattr(judges, "_request", lambda *_: pytest.fail("historical model call"))
+    assert runner.invoke(main.app, args).exit_code == 0
+    assert len(store.holdout_queries(conn)) == 1

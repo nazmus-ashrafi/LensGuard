@@ -209,6 +209,8 @@ def label_lock_reason(conn: sqlite3.Connection) -> str | None:
         return "Verdicts are locked because held-out data has been evaluated."
     if conn.execute("SELECT 1 FROM scores LIMIT 1").fetchone():
         return "Verdicts are locked because scoring has started or results were imported."
+    if conn.execute("SELECT 1 FROM labels WHERE provenance = ? LIMIT 1", (IMPORTED,)).fetchone():
+        return "Imported verdicts are locked. Run lensguard bake-off to compute scores."
     return None
 
 

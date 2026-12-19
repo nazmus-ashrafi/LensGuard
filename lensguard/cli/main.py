@@ -25,8 +25,8 @@ from lensguard.ledger import db, store
 
 app = typer.Typer(
     name="lensguard",
-    help="Measure how well each image-quality metric agrees with blind human judgements "
-    "on images it has not seen, and screen out the ones that do not beat chance.",
+    help="Compare image-quality metrics with human verdicts on held-out images "
+    "and report uncertainty.",
     no_args_is_help=True,
     add_completion=False,
 )
@@ -72,19 +72,26 @@ EXAMPLE_CONFIG = """\
 # `init` writes this config only; it never copies or generates your data.
 # Recommended layout: ./images, ./references, and ./metadata.csv.
 #
-# LensGuard v1 evaluates image-to-image generation, so every row needs a `reference`:
-# the source image its generation started from. `filename,prompt,reference`.
+# Each row pairs an output image with its reference image.
+# Use the prompt column for candidates that evaluate a description.
 
-images:   ./images            # ← your generated images
-metadata: ./metadata.csv      # ← CSV: filename, prompt, reference
+images:   ./images            # ← your output images
+metadata: ./metadata.csv      # ← CSV: filename,prompt,reference
+# verdicts: ./verdicts.csv    # Optional CSV: filename,verdict (accept or reject). Skips label.
 
-sample: 150        # about 150 for a first test, about 250 to compare close candidates
+sample: 150        # Maximum number of pairs for this example.
 split:  0.7        # calibration / held-out. Frozen at prepare time, never recomputed.
 
 candidates:
   - clip
   - dino
   - siglip
+  # Optional local judge. Use an exact vision model tag from ollama list.
+  # - name: ollama:qwen3.5:4b
+  #   images: [reference, output]
+  #   judge_prompt: |
+  #     Rate how well the output preserves the subject in the reference.
+  #     1 means a different subject and 5 means the same subject.
 """
 
 
@@ -195,17 +202,35 @@ def prepare_project(
         typer.secho(f"✗ {exc}", fg=typer.colors.RED)
         raise typer.Exit(1) from None
 
+    from lensguard.candidates import judges  # noqa: PLC0415
+
     names = [c.name for c in config.candidate_list]
+    if any(name.startswith("ollama:") for name in names):
+        typer.echo("  Checking local Ollama model names, versions and vision support")
+    try:
+        specs = judges.describe(config.candidate_list)
+    except judges.JudgeError as exc:
+        typer.secho(f"✗ {exc}", fg=typer.colors.RED)
+        raise typer.Exit(1) from None
     if names and not _report_availability(names):
         raise typer.Exit(1)
 
     with db.open_ledger(ledger_path) as conn:
         try:
-            summary = prepare.prepare(conn, config, project_root=directory)
+            summary = prepare.prepare(conn, config, project_root=directory, specs=specs)
         except (prepare.PrepareError, splitter.SplitError) as exc:
             typer.secho(f"✗ {exc}", fg=typer.colors.RED)
             raise typer.Exit(1) from None
-    _print_prepare(summary, ledger_path)
+        _print_prepare(summary, ledger_path)
+        if summary["imported_verdicts"]:
+            try:
+                bakeoff.check_verdicts(
+                    store.rows_for_split(conn, "calibration"), store.rows_for_split(conn, "heldout")
+                )
+            except RuntimeError as exc:
+                typer.secho(f"✗ {exc}", fg=typer.colors.RED)
+                raise typer.Exit(1) from None
+            typer.echo("  Next: lensguard bake-off to compute scores locally.\n")
 
 
 def _report_availability(names: list[str]) -> bool:
@@ -245,17 +270,6 @@ def _report_availability(names: list[str]) -> bool:
         typer.secho(f"✗ {missing} need a dependency you don't have.\n    {hint}",
                     fg=typer.colors.RED)
         return False
-
-    models = [name.removeprefix("ollama:") for name in names if name.startswith("ollama:")]
-    if models:
-        from lensguard.candidates import judges  # noqa: PLC0415
-
-        typer.echo("  Checking the local Ollama server and installed models")
-        try:
-            judges.check_ollama(models)
-        except judges.JudgeError as exc:
-            typer.secho(f"✗ {exc}", fg=typer.colors.RED)
-            return False
 
     typer.echo(f"\n  Candidates available: {', '.join(r.candidate for r in results)}")
     return _fetch_weights(names)
@@ -297,7 +311,11 @@ def _print_prepare(summary: dict, ledger_path: Path) -> None:
         f"\n  🔒 Split frozen: {counts['calibration']} calibration / "
         f"{counts['heldout']} held-out  (seed {summary['seed']})"
     )
-    typer.echo("     Locked in the ledger before labelling — it cannot be reshaped later.")
+    if summary["imported_verdicts"]:
+        typer.echo(f"  Imported and locked {summary['sampled']} verdicts after freezing the split.")
+        typer.echo("  LensGuard cannot verify whether the original labellers saw scores.")
+    else:
+        typer.echo("     Locked in the ledger before labelling — it cannot be reshaped later.")
 
     if summary["grouped"]:
         # The honest disclosure the grouping buys. The interval maths still uses the image
@@ -305,15 +323,14 @@ def _print_prepare(summary: dict, ledger_path: Path) -> None:
         typer.secho(
             f"\n  ⓘ Grouped by {summary['group_by']}: {summary['sampled']} images in "
             f"{summary['groups']} groups.\n"
-            "    Images sharing a group stay on the same side, so no group is fitted and\n"
-            "    validated at once. But the effective sample size is the group count, and\n"
-            f"    confidence intervals are computed on {summary['sampled']} — they will be\n"
-            "    narrower than the evidence supports. Read them with that in mind.",
+            "    Each group stays on one side of the split. Intervals count images and\n"
+            "    may be too narrow if images within a group are correlated.",
             fg=typer.colors.BRIGHT_BLACK,
         )
 
-    typer.echo(f"\n  Ready → {ledger_path}")
-    typer.echo("  Next: lensguard label\n")
+    typer.echo(f"\n  Ledger → {ledger_path}")
+    if not summary["imported_verdicts"]:
+        typer.echo("  Next: lensguard label\n")
 
 
 @app.command("import")
@@ -482,7 +499,12 @@ def _confirm_evaluation(conn, yes: bool) -> None:
         store.rows_for_split(conn, "calibration"), store.rows_for_split(conn, "heldout")
     )
 
-    typer.echo("Scoring locks verdicts. Held-out data can be evaluated only once.")
+    manifest = store.input_manifest(conn)
+    if manifest and manifest["config"].get("verdicts"):
+        typer.echo("Imported verdicts are locked. LensGuard will compute the scores locally.")
+    else:
+        typer.echo("Scoring locks verdicts.")
+    typer.echo("Held-out data can be evaluated only once.")
     if yes:
         return
     if not _interactive():
@@ -719,6 +741,8 @@ def _print_report(report: dict, *, status: bakeoff.ExportStatus, out: Path, conn
             fg=colour,
         )
         typer.echo(f"    {credit}")
+        if row.get("rating_rule"):
+            typer.echo(f"    Calibration threshold {row['threshold']} · {row['rating_rule']}")
 
     honesty = report["honesty"]
     typer.echo("")
