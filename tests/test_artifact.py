@@ -96,9 +96,22 @@ class TestLoad:
         flip into somebody's pipeline wearing this product's authority.
         """
         path = tmp_path / "nothing.json"
-        path.write_text(json.dumps(payload(chosen=None)), encoding="utf-8")
-        with pytest.raises(ArtifactError, match="finding, not a file to load"):
+        honesty = {"no_candidate_beat_chance": True}
+        path.write_text(json.dumps(payload(chosen=None, honesty=honesty)), encoding="utf-8")
+        with pytest.raises(ArtifactError, match="no candidate beat chance on held-out data"):
             Gate.load(path)
+
+    def test_tied_winners_refuse_to_load_and_say_why(self, tmp_path):
+        # 🔴 The old message said every candidate failed validation, which is false after a
+        # tie. The new one must also hold when a single winner overlaps a non-winner.
+        path = tmp_path / "tied.json"
+        honesty = {"no_candidate_beat_chance": False}
+        path.write_text(json.dumps(payload(chosen=None, honesty=honesty)), encoding="utf-8")
+        with pytest.raises(ArtifactError) as raised:
+            Gate.load(path)
+        message = str(raised.value)
+        assert "the leading candidate beat chance, but its interval overlaps" in message
+        assert "failed validation" not in message
 
     def test_an_older_artifact_without_a_snapshot_still_loads(self, tmp_path):
         chosen = dict(payload()["chosen"])

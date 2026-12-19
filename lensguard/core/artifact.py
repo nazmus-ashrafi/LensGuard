@@ -25,6 +25,19 @@ def candidate_rows(report: dict) -> list[dict]:
     return [row for row in report["leaderboard"] if not row.get("composite")]
 
 
+def _why_no_gate(data: dict) -> str:
+    """The reason the report gives for freezing no gate, so the error does not guess one."""
+    beat_chance_none = (data.get("honesty") or {}).get("no_candidate_beat_chance")
+    if beat_chance_none is True:
+        return "no candidate beat chance on held-out data, so there is no gate to enforce."
+    if beat_chance_none is False:
+        return (
+            "the leading candidate beat chance, but its interval overlaps another "
+            "candidate's, so this evidence cannot separate them and there is no gate to enforce."
+        )
+    return "the file names no chosen candidate, so there is no gate to enforce."
+
+
 class ArtifactError(Exception):
     """The artifact is missing, unreadable, or from an incompatible version."""
 
@@ -77,10 +90,7 @@ class Gate:
 
         chosen = data.get("chosen")
         if not chosen:
-            raise ArtifactError(
-                f"{path} records no usable candidate — every one failed validation. "
-                "That is a finding, not a file to load: there is no gate to enforce."
-            )
+            raise ArtifactError(f"{path} records no gate: {_why_no_gate(data)}")
         if not isinstance(chosen.get("higher_is_better"), bool):
             raise ArtifactError(f"{path} must record higher_is_better as true or false.")
         return cls(
