@@ -32,6 +32,16 @@ def _write(tmp_path, header: str, *rows: str):
         other = data[0].copy()
         other[:2] = ["b", "heldout"]
         data.append(other)
+    # Each split needs both verdicts; pad with rows the tests do not look at.
+    sid, split, verdict = (fields.index(k) for k in ("sample_id", "split", "verdict"))
+    for side in ("calibration", "heldout"):
+        for wanted in ("accept", "reject"):
+            if not any(r[split] == side and r[verdict] == wanted for r in data):
+                pad = data[0].copy()
+                pad[sid], pad[split], pad[verdict] = f"pad-{side}-{wanted}", side, wanted
+                for column in importer.candidate_columns(fields).values():
+                    pad[fields.index(column)] = pad[fields.index(column)] or "0.5"
+                data.append(pad)
     for column in importer.candidate_columns(fields).values():
         for suffix, default in (("source", "self"), ("snapshot", "v1")):
             key = f"{column}_{suffix}"
@@ -61,7 +71,7 @@ def test_each_metric_can_have_its_own_source(tmp_path, ledger):
         tmp_path,
         "sample_id,split,image,verdict,dino_score,dino_score_source,clipi_score,clipi_score_source",
         "a,calibration,a.png,accept,0.8,Lab A,0.7,Lab B",
-        "b,heldout,b.png,reject,0.2,Lab A,,",
+        "b,heldout,b.png,reject,0.2,Lab A,0.3,Lab B",
     )
     importer.load(ledger, csv_path, project="p")
     origins = store.score_provenance(ledger)
@@ -172,4 +182,35 @@ def test_import_refuses_a_second_experiment_without_altering_the_first(tmp_path,
     with pytest.raises(importer.CorpusError, match="already imported"):
         importer.load(ledger, csv, project="second")
     assert store.project_name(ledger) == "original"
-    assert len(store.latest_labels(ledger)) == 2
+    assert len(store.latest_labels(ledger)) == 4  # two rows plus the two padding rows
+
+
+class TestEveryImportedRowIsComplete:
+    """Refused at import, so the gap never reaches `bake-off` or the Studio."""
+
+    def test_an_empty_score_cell_is_refused_with_its_row(self, tmp_path, ledger):
+        csv_path = _write(
+            tmp_path,
+            "sample_id,split,image,verdict,dino_score",
+            "a,calibration,a.png,accept,0.9",
+            "b,heldout,b.png,reject,",
+        )
+        with pytest.raises(importer.CorpusError, match="Row 3 has no value in `dino_score`"):
+            importer.load(ledger, csv_path, project="p")
+        assert store.counts(ledger)["samples"] == 0
+
+    def test_a_split_with_one_verdict_is_refused(self, tmp_path, ledger):
+        rows = [
+            "a,calibration,a.png,accept,0.9", "b,calibration,b.png,reject,0.1",
+            "c,heldout,a.png,accept,0.8", "d,heldout,b.png,accept,0.7",
+        ]
+        csv_path = tmp_path / "corpus.csv"
+        for name in ("a.png", "b.png"):
+            (tmp_path / name).write_bytes(b"image")
+        csv_path.write_text(
+            "sample_id,split,image,verdict,dino_score,dino_score_source,dino_score_snapshot\n"
+            + "".join(f"{r},self,v1\n" for r in rows), encoding="utf-8",
+        )
+        with pytest.raises(importer.CorpusError, match="heldout rows need both"):
+            importer.load(ledger, csv_path, project="p")
+        assert store.counts(ledger)["samples"] == 0

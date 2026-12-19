@@ -107,10 +107,10 @@ def score_corpus(
         scored = skipped = 0
         for completed, sample in enumerate(pending, start=1):
             if not candidate.can_score(sample):
-                # Not a failure: a text metric cannot judge an image with no prompt. It is
-                # reported as coverage, and the leaderboard skips a candidate whose
-                # coverage is too thin *with its reason* rather than ranking it on whatever
-                # subset it happened to manage.
+                # Not a scoring failure: a text metric cannot judge an image with no prompt.
+                # `prepare` refuses such corpora; for an older project, the count and its
+                # reason are printed here and `bake-off` then stops before held-out is read,
+                # rather than ranking the metric on the subset it managed.
                 skipped += 1
                 if on_progress:
                     on_progress(candidate, completed, len(pending))

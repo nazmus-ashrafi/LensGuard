@@ -187,6 +187,40 @@ def _default_group_key(row: Row) -> str | None:
     return row.prompt
 
 
+def _check_candidate_inputs(config: Project, rows: list[Row]) -> None:
+    """Refuse now if a declared candidate could not score every image.
+
+    A metric that scores only part of the corpus cannot be compared with the others, so
+    `bake-off` would have to stop after labelling. Stopping here costs no labelling time.
+    """
+    problems = []
+    for name in (c.name for c in config.candidate_list):
+        candidate = registry.get(name)
+        if candidate is None:
+            continue
+        lacking = [
+            row.sample_id for row in rows
+            if not candidate.can_score({"prompt": row.prompt, "reference": row.reference})
+        ]
+        if lacking:
+            what = " and ".join(
+                need for need, wanted in (
+                    ("prompt", candidate.needs_prompt),
+                    ("reference image", candidate.needs_reference),
+                ) if wanted
+            )
+            examples = ", ".join(sorted(lacking)[:3]) + (", …" if len(lacking) > 3 else "")
+            images = "image lacks" if len(lacking) == 1 else "images lack"
+            problems.append(
+                f"{name} needs a {what} for every image; {len(lacking)} {images} one "
+                f"({examples}). Add it to the metadata, or remove {name} from lensguard.yaml."
+            )
+    if problems:
+        raise PrepareError(
+            "Cannot prepare this project. Nothing has been frozen.\n" + "\n".join(problems)
+        )
+
+
 def prepare(
     conn,  # noqa: ANN001 - sqlite3.Connection; the ledger is opened by the caller
     config: Project,
@@ -241,6 +275,7 @@ def prepare(
     seed = config.split_config.seed
     if config.sample is not None:
         keys = splitter.sample(keys, n=config.sample, seed=seed)
+    _check_candidate_inputs(config, [by_id[sample_id] for sample_id, _ in keys])
 
     assignment = splitter.assign(
         keys,

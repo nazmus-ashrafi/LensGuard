@@ -9,7 +9,8 @@ sources and cannot verify the conditions under which human ratings were collecte
 
 Required fields are `sample_id`, `split`, `image` and `verdict`. Optional fields include
 `prompt` and `reference`. Each `<name>_score` column defines a candidate.
-An empty score cell means the candidate did not score that sample.
+Every score cell must be filled, and each split must hold both verdicts: a metric scored
+on a subset is not comparable with the others, and J is undefined without both verdicts.
 """
 
 from __future__ import annotations
@@ -76,7 +77,7 @@ def _read(path: Path) -> tuple[list[dict[str, str]], dict[str, str]]:
 def _validate_rows(rows: list[dict], candidates: dict[str, str], source: str) -> None:
     seen = {}
     splits = set()
-    scored = False
+    verdicts: dict[str, set[str]] = {split: set() for split in store.SPLITS}
     for line, row in enumerate(rows, 2):
         for key in REQUIRED:
             if not row[key]:
@@ -92,11 +93,14 @@ def _validate_rows(rows: list[dict], candidates: dict[str, str], source: str) ->
         splits.add(row["split"])
         if row["verdict"] not in ("accept", "reject"):
             raise CorpusError(f"Row {line} needs `verdict` set to accept or reject.")
+        verdicts[row["split"]].add(row["verdict"])
 
         for name, column in candidates.items():
             if not row[column]:
-                continue
-            scored = True
+                raise CorpusError(
+                    f"Row {line} has no value in `{column}`. Every metric must score every "
+                    "image, or its J would cover a different set of images from the others."
+                )
             try:
                 value = float(row[column])
             except ValueError:
@@ -116,9 +120,13 @@ def _validate_rows(rows: list[dict], candidates: dict[str, str], source: str) ->
     if len(splits) != 2:
         missing = next(split for split in store.SPLITS if split not in splits)
         raise CorpusError(f"Row {len(rows) + 1} ends the CSV without a `split` of {missing}.")
-    if not scored:
-        columns = ", ".join(candidates.values())
-        raise CorpusError(f"Rows 2 to {len(rows) + 1} need at least one score in {columns}.")
+    for split, seen_verdicts in verdicts.items():
+        if seen_verdicts != {"accept", "reject"}:
+            raise CorpusError(
+                f"The {split} rows need both accept and reject verdicts; they have only "
+                f"{', '.join(sorted(seen_verdicts))}. Youden's J compares how a metric treats "
+                "accepted and rejected images, so each split needs at least one of each."
+            )
 
 
 def _score_declarations(

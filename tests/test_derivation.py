@@ -30,6 +30,40 @@ class TestWilsonInterval:
     def test_no_samples_is_total_ignorance(self):
         assert derivation.wilson_interval(0, 0) == (0.0, 1.0)
 
+    @pytest.mark.parametrize(
+        ("successes", "n", "expected"),
+        [
+            (81, 263, (0.2553, 0.3662)),
+            (15, 148, (0.0624, 0.1605)),
+            (0, 20, (0.0000, 0.1611)),
+            (1, 29, (0.0061, 0.1718)),
+        ],
+    )
+    def test_matches_the_published_score_intervals(self, successes, n, expected):
+        # Newcombe (1998), Statistics in Medicine 17:857-872, Table I, method 3.
+        low, high = derivation.wilson_interval(successes, n)
+        assert (round(low, 4), round(high, 4)) == expected
+
+    @pytest.mark.parametrize(
+        ("successes", "n", "expected"),
+        [
+            (81, 263, (0.2535, 0.3682)),
+            (15, 148, (0.0598, 0.1644)),
+            (0, 20, (0.0000, 0.2005)),
+            (1, 29, (0.0018, 0.1963)),
+        ],
+    )
+    def test_continuity_corrected_matches_the_published_intervals(self, successes, n, expected):
+        # Newcombe (1998), Statistics in Medicine 17:857-872, Table I, method 4.
+        low, high = derivation.wilson_interval_cc(successes, n)
+        assert (round(low, 4), round(high, 4)) == expected
+
+    def test_continuity_correction_only_widens(self):
+        for successes, n in [(0, 5), (3, 7), (16, 27), (27, 27)]:
+            plain = derivation.wilson_interval(successes, n)
+            corrected = derivation.wilson_interval_cc(successes, n)
+            assert corrected[0] <= plain[0] and corrected[1] >= plain[1]
+
 
 class TestCandidateThresholds:
     def test_sits_between_observations_never_on_one(self):

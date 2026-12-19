@@ -8,6 +8,7 @@ report is unpleasant reading, that is the report being right.
 from __future__ import annotations
 
 import sys
+import textwrap
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -475,6 +476,10 @@ def _confirm_evaluation(conn, yes: bool) -> None:
         noun = "image needs" if missing == 1 else "images need"
         typer.secho(f"{missing} {noun} a verdict. Run `lensguard label` first.", fg=typer.colors.RED)
         raise typer.Exit(1)
+    # Before the prompt, the lock and any scoring: a split of one verdict cannot be evaluated.
+    bakeoff.check_verdicts(
+        store.rows_for_split(conn, "calibration"), store.rows_for_split(conn, "heldout")
+    )
 
     typer.echo("Scoring locks verdicts. Held-out data can be evaluated only once.")
     if yes:
@@ -538,9 +543,21 @@ def label(
         counts = store.label_counts(conn)
         remaining = counts["samples"] - counts["labelled"]
         reason = store.label_lock_reason(conn)
+        unbalanced = None
+        if not reason and remaining == 0:
+            try:
+                bakeoff.check_verdicts(
+                    store.rows_for_split(conn, "calibration"),
+                    store.rows_for_split(conn, "heldout"),
+                )
+            except RuntimeError as exc:
+                unbalanced = str(exc)
 
     if reason:
         typer.secho(f"  {reason}", fg=typer.colors.YELLOW)
+    elif unbalanced:
+        # Said now, while labelling, rather than after `bake-off` has been started.
+        typer.secho(f"  All images have a verdict, but {unbalanced}", fg=typer.colors.RED)
     elif remaining == 0:
         typer.echo("  All images have a verdict. Review them here or run `lensguard bake-off`.")
     else:
@@ -582,6 +599,35 @@ def _score_credit(report: dict, candidate: str) -> str:
     if info.get("origin") == store.IMPORTED:
         return f"Imported · {info['source']}" if info.get("source") else "Imported"
     return "Source unknown"
+
+
+def _names(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _tie_ending(rows: list[dict]) -> str:
+    """Why no gate was frozen although at least one candidate beat chance.
+
+    The leader overlaps another candidate's interval. When that candidate also beat chance
+    the two are equally supported; when it did not, this evidence still cannot rule out that
+    it is as good as the leader, so ranking either one would rank inside the noise.
+    """
+    usable = [row for row in rows if row["applicable"] and row["heldout"]["youden_j"] is not None]
+    winners = [row["candidate"] for row in usable if row["heldout"]["beats_chance"]]
+    leader = next(row for row in usable if row["heldout"]["beats_chance"])
+    tied_winners = [name for name in leader["ties_with"] if name in winners]
+    if tied_winners:
+        names = _names([leader["candidate"], *tied_winners])
+        return (
+            f"{names} beat chance, but their intervals overlap, so this evidence "
+            "cannot separate them and no gate was frozen."
+        )
+    others = leader["ties_with"]
+    verb = "does" if len(others) == 1 else "do"
+    return (
+        f"{leader['candidate']} beats chance, but its interval overlaps {_names(others)}, "
+        f"which {verb} not, so this evidence cannot separate them and no gate was frozen."
+    )
 
 
 def _print_report(report: dict, *, status: bakeoff.ExportStatus, out: Path, conn) -> None:
@@ -657,17 +703,23 @@ def _print_report(report: dict, *, status: bakeoff.ExportStatus, out: Path, conn
     honesty = report["honesty"]
     typer.echo("")
     if honesty["selection_effect"]:
-        typer.secho(f"  ⚠ Selection effect. {honesty['selection_effect']}", fg=typer.colors.YELLOW)
+        note = textwrap.fill(
+            f"Selection effect. {honesty['selection_effect']}",
+            width=78, initial_indent="  ⚠ ", subsequent_indent="    ",
+        )
+        typer.secho(note, fg=typer.colors.YELLOW)
     if honesty["labels_to_separate"]:
         label_estimate = honesty["labels_to_separate"]
         if type(label_estimate) in (int, float):
             label_estimate = leaderboard.rough_label_scale(label_estimate)
-        typer.secho(
-            f"  ⚠ Cannot separate the leaders at this sample size. "
-            f"A rough estimate suggests {label_estimate} more labels "
-            "would be needed.",
-            fg=typer.colors.YELLOW,
+        note = textwrap.fill(
+            "Cannot separate the leaders at this sample size. If the gap observed here "
+            "reflects a real difference, separating them would take on the order of "
+            f"{label_estimate} more labels in a new project; a smaller real difference "
+            "would take more, and there may be none.",
+            width=78, initial_indent="  ⚠ ", subsequent_indent="    ",
         )
+        typer.secho(note, fg=typer.colors.YELLOW)
     # Earlier reports stored a baseline across both splits. Leave the frozen data intact.
     baseline = bakeoff.majority_baseline([r for r in report["samples"] if r["split"] == "heldout"])
     if baseline is not None:
@@ -694,6 +746,11 @@ def _print_report(report: dict, *, status: bakeoff.ExportStatus, out: Path, conn
             "    evaluation requires a new project with fresh held-out images.",
             fg=typer.colors.RED,
         )
+    elif report["chosen"] is None:
+        ending = textwrap.fill(
+            _tie_ending(rows), width=78, initial_indent="  ⚠ ", subsequent_indent="    "
+        )
+        typer.secho(ending, fg=typer.colors.YELLOW)
     else:
         c = report["chosen"]
         typer.secho(

@@ -444,3 +444,19 @@ def test_project_paths_are_stored_with_forward_slashes():
     root = PureWindowsPath(r"C:\project")
     image = PureWindowsPath(r"C:\project\images\a.png")
     assert prepare.project_relative(image, root) == "images/a.png"
+
+
+class TestEveryCandidateCanScoreEveryImage:
+    """A metric that could score only part of the corpus would stop `bake-off` after
+    labelling; `prepare` refuses it first, so no labelling time is spent on it."""
+
+    def test_a_prompt_metric_with_prompt_less_images_is_refused(self, tmp_path, conn):
+        build(tmp_path, {"a.png": "a duck", "b.png": "", "c.png": "a mug"})
+        with pytest.raises(prepare.PrepareError, match=r"clip needs a prompt .* 1 image lacks one \(b\)"):
+            prepare.prepare(conn, config(candidates=["clip"]), project_root=tmp_path)
+        assert store.counts(conn)["samples"] == 0
+
+    def test_a_corpus_with_every_prompt_prepares(self, tmp_path, conn):
+        build(tmp_path, {"a.png": "a duck", "b.png": "a cup", "c.png": "a mug"})
+        prepare.prepare(conn, config(candidates=["clip"]), project_root=tmp_path)
+        assert store.counts(conn)["samples"] == 3

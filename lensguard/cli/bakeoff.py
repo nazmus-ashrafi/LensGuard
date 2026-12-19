@@ -158,6 +158,7 @@ def build_report(
 
     return {
         "artifact_version": artifact.ARTIFACT_VERSION,
+        "interval_method": leaderboard.INTERVAL_METHOD,
         "score_provenance": provenance,
         "derived_at": datetime.now(UTC).isoformat(),
         "project": store.project_name(conn),
@@ -284,6 +285,62 @@ def declared_directions(project_root: Path, manifest: dict | None = None) -> dic
 ExportStatus = Literal["frozen", "restored", "unchanged"]
 
 
+def check_verdicts(calibration: list[dict], heldout: list[dict]) -> None:
+    """Refuse unless each split holds both verdicts: J is undefined without them.
+
+    The split is frozen before labelling, so it cannot be balanced by verdict, and a small
+    or lopsided project can end with a split of one verdict. Relabelling to fix that would
+    reshape the evidence after the fact, so the remedy is a new project.
+    """
+    for split, rows in (("calibration", calibration), ("held-out", heldout)):
+        accepted = sum(1 for r in rows if r["verdict"] == "ACCEPT")
+        rejected = len(rows) - accepted
+        if not accepted or not rejected:
+            raise RuntimeError(
+                f"{split} has {accepted} accepted and {rejected} rejected images. Youden's J "
+                "compares how a metric treats accepted and rejected images, so each split "
+                "needs at least one of each. Nothing was frozen and held-out data was not "
+                "read. This project cannot be evaluated; a new project with more images is "
+                "needed."
+            )
+
+
+def check_coverage(rows: list[dict], names: list[str], workflow: str | None) -> None:
+    """Refuse unless every metric scored every image, naming the gaps and the fix."""
+    gaps = []
+    unscoreable = False
+    for name in names:
+        missing = [r for r in rows if r.get(f"{name}_score") is None]
+        if missing:
+            ids = sorted(r["sample_id"] for r in missing)
+            examples = ", ".join(ids[:3]) + (", …" if len(ids) > 3 else "")
+            gaps.append(f"{name} failed to score {len(ids)} of {len(rows)} images ({examples})")
+            candidate = registry.get(name)
+            if candidate is not None and not all(candidate.can_score(r) for r in missing):
+                unscoreable = True
+    if not gaps:
+        return
+    if workflow == "imported":
+        fix = "Fix the CSV and import it into a new project folder."
+    elif unscoreable:
+        # The metadata and the candidate list are fixed at `prepare`, so this cannot be
+        # repaired in place.
+        fix = (
+            "Some of these images lack the prompt or reference image the metric needs, so "
+            "running again cannot fill them. A new project with complete metadata is needed."
+        )
+    else:
+        fix = (
+            "Run `lensguard bake-off` again: scores already computed are kept and only the "
+            "missing ones are retried."
+        )
+    raise RuntimeError(
+        "; ".join(gaps) + ". Every metric must score every image, or its J would cover a "
+        "different set of images from the others. Nothing was frozen and held-out data was "
+        f"not read. {fix}"
+    )
+
+
 def run(conn: sqlite3.Connection, project_root: Path) -> tuple[dict, ExportStatus]:
     """Run once, then verify or recover the export on subsequent calls."""
     out = project_root / artifact.DEFAULT_FILENAME
@@ -301,13 +358,18 @@ def run(conn: sqlite3.Connection, project_root: Path) -> tuple[dict, ExportStatu
         raise RuntimeError("no labelled calibration samples — nothing to fit a threshold on")
     if not heldout:
         raise RuntimeError("no labelled held-out samples — nothing to validate against")
+    # A project already evaluated returns its stored result, or refuses changed inputs, below.
+    # The checks guard a new evaluation only: they must not block restoring an older export.
+    locked = bool(store.holdout_queries(conn))
+    if not locked:
+        check_verdicts(calibration, heldout)
 
     scored = store.candidates_present(conn)
     directions = declared_directions(project_root, manifest)
-    # A candidate the project declared but which scored nothing still appears on the
-    # leaderboard, skipped with its reason. Dropping it would break the rule that a skipped
-    # candidate is always reported: `dino` on a corpus with no reference images would
-    # simply vanish, and an absence reads as "we did not try it".
+    # A candidate the project declared but which scored nothing is kept in `names`, so the
+    # coverage check below stops the run and names it. Dropping it instead would let `dino`
+    # on a corpus with no reference images simply vanish, and an absence reads as "we did
+    # not try it".
     if manifest and manifest["workflow"] == "imported":
         names = sorted(set(scored) | set(manifest["candidates"]))
     else:
@@ -322,6 +384,8 @@ def run(conn: sqlite3.Connection, project_root: Path) -> tuple[dict, ExportStatu
             "no candidate has scored a single sample, so there is nothing to compare "
             "against these labels and no result can be frozen."
         )
+    if not locked:
+        check_coverage(calibration + heldout, names, store.workflow(conn))
     digest = inputs_hash(
         calibration,
         heldout,

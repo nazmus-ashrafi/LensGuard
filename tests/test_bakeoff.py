@@ -41,6 +41,13 @@ def project(tmp_path):
         yield conn, tmp_path
 
 
+def test_the_frozen_file_names_its_interval_method(project):
+    conn, root = project
+    assert bakeoff.build_report(conn)["interval_method"] == (
+        "Wilson score square-and-add with continuity correction (Newcombe 1998, method 11)"
+    )
+
+
 def test_report_uses_only_heldout_verdicts_for_the_baseline(project, capsys):
     conn, root = project
     store.add_label(conn, "s8", "reject", provenance=store.STUDIO, scores_were_blind=True)
@@ -65,6 +72,41 @@ def test_long_candidate_names_keep_the_report_aligned(project, capsys):
     for metric in (name, "noise"):
         row = next(line for line in lines if line.startswith(f"  {metric} "))
         assert row.index("(") == header.index("95% CI")
+
+
+def test_a_winner_that_cannot_be_separated_is_reported_not_crashed_on(project, capsys):
+    # 🔴 f1: a candidate beat chance but overlapped another, so `chosen` was None and the
+    # report raised a TypeError after the leaderboard had already been printed.
+    conn, root = project
+    # Twelve held-out images in all: four are too few for any candidate to beat chance.
+    for i in range(12, 20):
+        accept = i % 2 == 0
+        store.add_sample(conn, f"s{i}", "heldout", f"images/s{i}.png", prompt="p")
+        store.add_score(conn, f"s{i}", "good", 0.9 if accept else 0.1)
+        store.add_score(conn, f"s{i}", "noise", 0.5)
+        store.add_label(conn, f"s{i}", "accept" if accept else "reject",
+                        provenance=store.STUDIO, scores_were_blind=True)
+    report = bakeoff.build_report(conn)
+    assert report["chosen"] is None and not report["honesty"]["no_candidate_beat_chance"]
+    main._print_report(report, status="frozen", out=root / "lensguard.json", conn=conn)
+    out = " ".join(capsys.readouterr().out.split())
+    assert "good beats chance, but its interval overlaps noise, which does not" in out
+    assert "no gate was frozen" in out
+    assert "✓" not in out
+    assert "there may be none" in out
+
+
+def test_tied_winners_are_named_together():
+    def row(name, beats, ties):
+        return {
+            "candidate": name, "applicable": True, "ties_with": ties,
+            "heldout": {"youden_j": 0.5, "beats_chance": beats},
+        }
+
+    rows = [row("clip", True, ["dino", "lpips"]), row("dino", True, ["clip"]),
+            row("lpips", False, ["clip"])]
+    ending = " ".join(main._tie_ending(rows).split())
+    assert ending.startswith("clip and dino beat chance, but their intervals overlap")
 
 
 def rows_of(conn):
@@ -458,6 +500,120 @@ class TestRefusals:
             conn.commit()
             with pytest.raises(RuntimeError, match="held-out"):
                 bakeoff.run(conn, tmp_path)
+
+
+class TestEvidenceChecksStopBeforeHeldOut:
+    """A split without both verdicts, or a metric that missed an image, stops the run.
+
+    Both would reach the Studio as a row with no result. They stop here instead, before
+    held-out is read, so nothing is locked and a corrected run is still allowed.
+    """
+
+    @staticmethod
+    def _ledger(
+        root, *, heldout_verdicts=("accept", "reject"), missing=(), metric="other",
+        prepared=False,
+    ):
+        with db.open_ledger(root / "lensguard.db") as conn:
+            store.set_project(conn, "checks")
+            if prepared:
+                store.record_split_freeze(
+                    conn, group_by=None, seed=0, heldout_fraction=0.2, groups=10, units=10
+                )
+            verdicts = ["accept", "reject"] * 4 + list(heldout_verdicts)
+            for i, verdict in enumerate(verdicts):
+                sid = f"s{i}"
+                store.add_sample(conn, sid, "calibration" if i < 8 else "heldout", "i.png")
+                store.add_score(conn, sid, "good", 0.9 if verdict == "accept" else 0.1)
+                if sid not in missing:
+                    store.add_score(conn, sid, metric, 0.5)
+                store.add_label(conn, sid, verdict, provenance=store.STUDIO, scores_were_blind=True)
+            conn.commit()
+        return root / "lensguard.db"
+
+    @pytest.mark.parametrize("verdicts", [("accept", "accept"), ("reject", "reject")])
+    def test_a_held_out_split_without_both_verdicts_is_refused(self, tmp_path, verdicts):
+        with db.open_ledger(self._ledger(tmp_path, heldout_verdicts=verdicts)) as conn:
+            with pytest.raises(RuntimeError, match="held-out has .* each split needs"):
+                bakeoff.run(conn, tmp_path)
+            assert store.holdout_queries(conn) == []
+            assert store.latest_run(conn) is None
+
+    def test_a_calibration_split_without_both_verdicts_is_refused(self, tmp_path):
+        with db.open_ledger(self._ledger(tmp_path)) as conn:
+            for i in range(8):
+                store.add_label(conn, f"s{i}", "accept", provenance=store.STUDIO, scores_were_blind=True)
+            conn.commit()
+            with pytest.raises(RuntimeError, match="calibration has 8 accepted and 0 rejected"):
+                bakeoff.run(conn, tmp_path)
+
+    def test_one_held_out_image_of_each_verdict_is_enough(self, tmp_path):
+        with db.open_ledger(self._ledger(tmp_path)) as conn:
+            report, _ = bakeoff.run(conn, tmp_path)
+            assert len(store.holdout_queries(conn)) == 1
+            assert all(e["applicable"] for e in report["leaderboard"])
+
+    def test_a_metric_that_missed_an_image_is_named_and_nothing_is_read(self, tmp_path):
+        with db.open_ledger(self._ledger(tmp_path, missing=("s3",))) as conn:
+            with pytest.raises(RuntimeError, match=r"other failed to score 1 of 10 images \(s3\)"):
+                bakeoff.run(conn, tmp_path)
+            assert store.holdout_queries(conn) == []
+            assert not (tmp_path / "lensguard.json").exists()
+
+    def test_after_the_missing_score_is_added_the_run_completes(self, tmp_path):
+        with db.open_ledger(self._ledger(tmp_path, missing=("s3",))) as conn:
+            with pytest.raises(RuntimeError):
+                bakeoff.run(conn, tmp_path)
+            store.add_score(conn, "s3", "other", 0.5)
+            conn.commit()
+            bakeoff.run(conn, tmp_path)
+            assert len(store.holdout_queries(conn)) == 1
+
+    def test_the_cli_stops_a_one_class_split_before_confirmation_and_scoring(
+        self, tmp_path, monkeypatch
+    ):
+        self._ledger(tmp_path, heldout_verdicts=("accept", "accept"))
+        calls = []
+        monkeypatch.setattr(main, "_score_corpus", lambda *_: calls.append(True))
+        result = CliRunner().invoke(app, ["bake-off", str(tmp_path), "--yes"])
+        assert result.exit_code == 1
+        assert "each split needs" in result.output
+        assert "lock" not in result.output, "it must stop before the lock is explained"
+        assert not calls
+
+    def test_a_retryable_gap_asks_for_another_run(self, tmp_path):
+        with db.open_ledger(self._ledger(tmp_path, missing=("s3",), prepared=True)) as conn:
+            with pytest.raises(RuntimeError, match="Run `lensguard bake-off` again"):
+                bakeoff.run(conn, tmp_path)
+
+    def test_a_gap_from_a_missing_prompt_asks_for_a_new_project(self, tmp_path):
+        # These samples have no prompt, which clip needs: no rerun can fill them, and the
+        # metadata and candidate list are fixed at prepare.
+        with db.open_ledger(self._ledger(tmp_path, missing=("s3",), metric="clip", prepared=True)) as conn:
+            with pytest.raises(RuntimeError, match="A new project with complete metadata") as exc:
+                bakeoff.run(conn, tmp_path)
+            assert "Run `lensguard bake-off` again" not in str(exc.value)
+
+    def test_an_evaluated_project_is_not_blocked_by_the_checks(self, tmp_path):
+        # Changed evidence after the lock meets the lock's message, not a check's claim that
+        # held-out "was not read" (it was).
+        with db.open_ledger(self._ledger(tmp_path)) as conn:
+            bakeoff.run(conn, tmp_path)
+            conn.execute("DELETE FROM scores WHERE sample_id = 's3' AND candidate = 'other'")
+            conn.commit()
+            with pytest.raises(RuntimeError, match="already been evaluated"):
+                bakeoff.run(conn, tmp_path)
+
+    def test_label_says_so_as_soon_as_labelling_is_complete(self, tmp_path, monkeypatch):
+        from lensguard.server import run as server_run
+
+        ledger = self._ledger(tmp_path, heldout_verdicts=("accept", "accept"))
+        with db.open_ledger(ledger) as conn:
+            conn.execute("DELETE FROM scores")  # while labelling, nothing is scored yet
+            conn.commit()
+        monkeypatch.setattr(server_run, "serve", lambda *a, **k: None)
+        result = CliRunner().invoke(app, ["label", str(tmp_path), "--no-browser"])
+        assert "held-out has 2 accepted and 0 rejected" in result.output
 
 
 class TestItWillNotReportAFindingItDidNotMeasure:

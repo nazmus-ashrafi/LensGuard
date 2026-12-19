@@ -19,7 +19,9 @@ def test_file_source_reaches_the_ledger_and_conflicts_allow_retry(tmp_path):
     path.write_text(
         "sample_id,split,image,verdict,dino_score,dino_score_source,dino_score_snapshot\n"
         "a,calibration,a.png,accept,0.9,Lab A,v1\n"
-        "b,heldout,b.png,reject,0.1,,v1\n", encoding="utf-8"
+        "b,heldout,b.png,reject,0.1,,v1\n"
+        "c,calibration,b.png,reject,0.2,,v1\n"
+        "d,heldout,a.png,accept,0.8,,v1\n", encoding="utf-8"
     )
     ledger = tmp_path / "lensguard.db"
     args = ["import", str(path), "--source"]
@@ -68,7 +70,9 @@ def test_a_good_import_keeps_its_ledger(tmp_path):
     good_csv.write_text(
         "sample_id,split,image,verdict,clip_score,clip_score_snapshot,clip_score_source\n"
         "a,calibration,a.png,accept,0.9,v1,self\n"
-        "b,heldout,b.png,reject,0.1,v1,self\n",
+        "b,heldout,b.png,reject,0.1,v1,self\n"
+        "c,calibration,b.png,reject,0.2,v1,self\n"
+        "d,heldout,a.png,accept,0.8,v1,self\n",
         encoding="utf-8",
     )
     ledger = tmp_path / "lensguard.db"
@@ -111,13 +115,17 @@ def test_invalid_rows_name_the_field_and_allow_retry(tmp_path, field, value):
     header = "sample_id,image,split,verdict,dino_score,dino_score_snapshot,dino_score_source"
     first = "a,a.png,calibration,accept,0.8,v1,self"
     last = "b,a.png,heldout,reject,0.2,v1,self"
+    # After the row under test, so its row number stays 3: each split needs both verdicts.
+    balance = ["c,a.png,calibration,reject,0.3,v1,self", "d,a.png,heldout,accept,0.7,v1,self"]
     bad = last.split(",")
     bad[header.split(",").index(field)] = value
-    csv.write_text("\n".join([header, first, ",".join(bad)]), encoding="utf-8")
+    csv.write_text("\n".join([header, first, ",".join(bad), *balance]), encoding="utf-8")
     result = runner.invoke(app, ["import", str(csv)])
-    assert result.exit_code == 1 and "Row 3" in result.output and field in result.output, result.output
+    # Moving the only held-out reject to calibration leaves held-out with one verdict.
+    where = "heldout rows need both" if (field, value) == ("split", "calibration") else "Row 3"
+    assert result.exit_code == 1 and where in result.output and field in result.output, result.output
     assert not (tmp_path / db.DB_FILENAME).exists()
-    csv.write_text("\n".join([header, first, last]), encoding="utf-8")
+    csv.write_text("\n".join([header, first, last, *balance]), encoding="utf-8")
     assert runner.invoke(app, ["import", str(csv)]).exit_code == 0
 
 

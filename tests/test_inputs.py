@@ -13,7 +13,7 @@ from tests.test_prepare import duck_corpus
 
 @pytest.fixture
 def prepared(tmp_path, monkeypatch):
-    duck_corpus(tmp_path, prompts=4, per_prompt=1)
+    duck_corpus(tmp_path, prompts=8, per_prompt=1)
     (tmp_path / "lensguard.yaml").write_text(
         "images: images\nmetadata: metadata.csv\ncandidates: [clip]\n", encoding="utf-8"
     )
@@ -21,9 +21,14 @@ def prepared(tmp_path, monkeypatch):
     result = CliRunner().invoke(main.app, ["prepare", str(tmp_path)])
     assert result.exit_code == 0, result.output
     with db.open_ledger(tmp_path / db.DB_FILENAME) as conn:
-        for i in range(4):
-            store.add_label(conn, f"p0{i}_0", "accept" if i % 2 else "reject",
-                            provenance=store.STUDIO, scores_were_blind=True)
+        # Alternate within each split: `bake-off` needs both verdicts on both sides.
+        for split in store.SPLITS:
+            ids = [r["sample_id"] for r in conn.execute(
+                "SELECT sample_id FROM samples WHERE split = ? ORDER BY sample_id", (split,)
+            )]
+            for i, sid in enumerate(ids):
+                store.add_label(conn, sid, "accept" if i % 2 else "reject",
+                                provenance=store.STUDIO, scores_were_blind=True)
         conn.commit()
     return tmp_path
 
@@ -55,7 +60,7 @@ def test_all_files_are_fingerprinted(prepared):
     with db.open_ledger(prepared / db.DB_FILENAME) as conn:
         manifest = store.input_manifest(conn)
     assert manifest["candidates"] == ["clip"]
-    assert len(manifest["files"]) == 9
+    assert len(manifest["files"]) == 17  # 8 images, 8 references, the metadata
     for name, digest in manifest["files"].items():
         assert digest == hashlib.sha256((prepared / name).read_bytes()).hexdigest()
 
@@ -73,7 +78,9 @@ def test_imported_files_are_fixed(tmp_path, name, monkeypatch):
     csv.write_text(
         "sample_id,split,image,reference,verdict,x_score,x_score_snapshot,x_score_source\n"
         "a,calibration,a.png,ref.png,accept,0.8,v1,self\n"
-        "b,heldout,b.png,ref.png,reject,0.2,v1,self\n", encoding="utf-8"
+        "b,heldout,b.png,ref.png,reject,0.2,v1,self\n"
+        "c,calibration,b.png,ref.png,reject,0.3,v1,self\n"
+        "d,heldout,a.png,ref.png,accept,0.7,v1,self\n", encoding="utf-8"
     )
     for image in ("a.png", "b.png", "ref.png"):
         (tmp_path / image).write_bytes(b"original")
@@ -101,7 +108,7 @@ def test_import_cannot_replace_a_prepared_experiment(prepared):
     result = CliRunner().invoke(main.app, ["import", str(write_scores(prepared))])
     assert result.exit_code == 1 and "prepared" in result.output
     with db.open_ledger(prepared / db.DB_FILENAME) as conn:
-        assert store.label_counts(conn)["samples"] == 4
+        assert store.label_counts(conn)["samples"] == 8
         assert not store.candidates_present(conn)
 
 

@@ -7,19 +7,26 @@ Three rules here exist to stop a true number from being misleading:
    for the same purpose.
 
 2. **Nothing is ranked inside the noise band.** When two intervals overlap, the honest
-   answer is that this much data cannot separate them, and the report says how many more
-   labels would. Ordering them anyway invents a precision the corpus does not have.
+   answer is that this much data cannot separate them, and the report gives a rough order
+   of magnitude of the labels that might. Ordering them anyway invents a precision the corpus does not have.
 
-3. **The leader's number is an upper bound and says so.** Picking the winner *by* its
+3. **The leader's number is optimistic and says so.** Picking the winner *by* its
    held-out result is a selection effect; with N candidates on one split the maximum is
-   optimistic by construction.
+   biased upwards by construction, though the true value can still lie above it.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
-from lensguard.core.derivation import candidate_thresholds, wilson_interval
+from lensguard.core.derivation import candidate_thresholds, wilson_interval, wilson_interval_cc
+
+#: Recorded in every frozen report, so a file read later states how its J intervals were
+#: computed. Reports frozen before this field existed added the two Wilson ends instead.
+INTERVAL_METHOD = (
+    "Wilson score square-and-add with continuity correction (Newcombe 1998, method 11)"
+)
 
 
 @dataclass(frozen=True)
@@ -97,12 +104,20 @@ def measure(
 ) -> Performance:
     """How one candidate at one threshold agrees with the humans on these rows.
 
-    The J interval is built from the Wilson bounds of its two components rather than by a
-    normal approximation. That is deliberately **conservative** — it is at least as wide as
-    the true interval — because at these sample sizes (five accepts in our own held-out
-    split) a normal approximation on a proportion that can only take six distinct values
-    understates the uncertainty, and understating uncertainty is the one direction this
-    product must never err in.
+    The J interval is Newcombe's method 11 (1998): square-and-add on continuity-corrected
+    Wilson score intervals. Each component gets a score interval rather than a normal
+    approximation, because a proportion over a handful of images takes only a few distinct
+    values and the normal approximation understates its uncertainty there. The two
+    distances from estimate to interval end are combined as the square root of their sum
+    of squares: sensitivity and specificity are counted on disjoint images, so their errors
+    are independent, and adding the two ends would assume both sit at their worst at once
+    (about 99 % coverage under a 95 % label). The continuity correction keeps the
+    worst-case coverage near 95 %: without it (method 10, which Shan 2015 recommends for
+    the Youden index), a candidate with no skill was called "beats chance" in up to 7 % of
+    small, imbalanced held-out splits, the usual case here.
+
+    The per-component bounds kept on the result are the uncorrected Wilson intervals,
+    drawn as the ROC error bars.
     """
     column = f"{candidate}_score"
     scored = [r for r in rows if r.get(column) is not None]
@@ -120,7 +135,10 @@ def measure(
         j = sens + spec - 1
         s_lo, s_hi = wilson_interval(hits, len(accepts))
         p_lo, p_hi = wilson_interval(correct_rejects, len(rejects))
-        j_low, j_high = s_lo + p_lo - 1, s_hi + p_hi - 1
+        cs_lo, cs_hi = wilson_interval_cc(hits, len(accepts))
+        cp_lo, cp_hi = wilson_interval_cc(correct_rejects, len(rejects))
+        j_low = max(-1.0, j - math.sqrt((sens - cs_lo) ** 2 + (spec - cp_lo) ** 2))
+        j_high = min(1.0, j + math.sqrt((cs_hi - sens) ** 2 + (cp_hi - spec) ** 2))
 
     return Performance(
         n=len(scored),
@@ -207,57 +225,49 @@ def build(
     heldout: list[dict],
     candidates: list[str],
     directions: dict[str, bool],
-    *,
-    min_coverage: float = 0.5,
 ) -> list[Entry]:
     """Fit each candidate on calibration, read it once on held-out, and rank.
 
-    A candidate that could only score part of the corpus is **reported as skipped with its
-    reason**, never silently ranked on whatever subset it happened to cover — a J computed
-    over a different set of images is not comparable to the others.
+    Every candidate must have scored every image, and each split must hold both verdicts;
+    otherwise this raises `ValueError` rather than rank. A J computed over a subset is not
+    comparable to the others, and J is undefined without both verdicts. The CLI checks both
+    before scoring is read, with a message that says how to fix the project; this is the
+    invariant behind that check.
 
     `directions` is required rather than defaulted. A default would mean a caller that
     forgot it silently got higher-is-better for everything, which is exactly the bug that
     made a separable LPIPS column read as chance — and it would fail nowhere, in a number
     that looks plausible.
     """
+    for split, rows in (("calibration", calibration), ("held-out", heldout)):
+        verdicts = {r["verdict"] for r in rows}
+        if verdicts != {"ACCEPT", "REJECT"}:
+            raise ValueError(f"the {split} split needs both accepted and rejected images")
     total = len(calibration) + len(heldout)
-    entries: list[Entry] = []
-
     for candidate in candidates:
         column = f"{candidate}_score"
-        ascending = directions[candidate]
         coverage = sum(1 for r in calibration + heldout if r.get(column) is not None)
+        if coverage < total:
+            raise ValueError(f"{candidate} scored {coverage} of {total} images")
+
+    entries: list[Entry] = []
+    for candidate in candidates:
+        ascending = directions[candidate]
+        # Both verdicts are present and every row is scored, so a threshold always exists.
         threshold = fit_threshold(calibration, candidate, ascending=ascending)
-
-        reason = None
-        if coverage == 0:
-            reason = "no scores recorded"
-        elif coverage < total * min_coverage:
-            missing = round(100 * (1 - coverage / total))
-            reason = f"only {coverage}/{total} samples scored — {missing}% of the set has none"
-        elif threshold is None:
-            reason = "calibration split has only one class, so no threshold can be fitted"
-
+        assert threshold is not None
         entries.append(
             Entry(
                 candidate=candidate,
-                threshold=threshold if threshold is not None else float("nan"),
-                calibration=measure(
-                    calibration, candidate, threshold or 0.0, ascending=ascending
-                ),
-                heldout=measure(heldout, candidate, threshold or 0.0, ascending=ascending),
-                coverage=coverage,
+                threshold=threshold,
+                calibration=measure(calibration, candidate, threshold, ascending=ascending),
+                heldout=measure(heldout, candidate, threshold, ascending=ascending),
+                coverage=total,
                 total=total,
-                skipped_reason=reason,
             )
         )
 
-    ranked = sorted(
-        entries,
-        key=lambda e: (e.applicable, e.heldout.youden_j if e.heldout.youden_j is not None else -9),
-        reverse=True,
-    )
+    ranked = sorted(entries, key=lambda e: e.heldout.youden_j, reverse=True)
     _mark_ties(ranked)
     return ranked
 
@@ -294,7 +304,8 @@ def selection_effect(entries: list[Entry], n_heldout: int) -> str | None:
     return (
         f"{len(usable)} candidates were scored on the same {n_heldout} held-out images and "
         f"the highest observed result was {leader.candidate} at "
-        f"J = {leader.heldout.youden_j:+.2f}. That number is an upper bound, not an estimate."
+        f"J = {leader.heldout.youden_j:+.2f}. That number is optimistic: it was chosen as the "
+        f"highest of {len(usable)} results on these images, so it is biased upwards."
     )
 
 

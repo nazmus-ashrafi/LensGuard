@@ -25,6 +25,29 @@ def wilson_interval(successes: int, n: int) -> tuple[float, float]:
     return (max(0.0, center - half), min(1.0, center + half))
 
 
+
+def wilson_interval_cc(successes: int, n: int) -> tuple[float, float]:
+    """95% Wilson score interval with continuity correction (Newcombe 1998, method 4).
+
+    The correction widens each end by half a count, which keeps the worst-case coverage
+    near 95 % rather than only the average. The J interval is built from these, because
+    held-out splits are small and usually imbalanced, and there the uncorrected interval
+    lets a candidate with no skill pass as better than chance too often.
+    """
+    if n == 0:
+        return (0.0, 1.0)
+    p = successes / n
+    z2 = Z**2
+    low = 0.0
+    if successes > 0:
+        low = (2 * n * p + z2 - 1 - Z * math.sqrt(z2 - 2 - 1 / n + 4 * p * (n * (1 - p) + 1)))
+        low = max(0.0, low / (2 * (n + z2)))
+    high = 1.0
+    if successes < n:
+        high = (2 * n * p + z2 + 1 + Z * math.sqrt(z2 + 2 - 1 / n + 4 * p * (n * (1 - p) - 1)))
+        high = min(1.0, high / (2 * (n + z2)))
+    return (low, high)
+
 def candidate_thresholds(scores: list[float]) -> list[float]:
     """Midpoints between adjacent distinct scores, plus cuts below and above the range.
 
