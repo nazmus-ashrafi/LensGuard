@@ -15,8 +15,12 @@ def _project_metadata() -> dict:
     return tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]
 
 
-def test_metrics_is_the_only_install_extra():
-    assert set(_project_metadata()["optional-dependencies"]) == {"metrics"}
+def test_figure_renderer_and_model_scoring_are_separate_extras():
+    project = _project_metadata()
+    extras = project["optional-dependencies"]
+    assert set(extras) == {"metrics", "figures"}
+    assert [re.split(r"[<>=]", dep)[0] for dep in extras["figures"]] == ["matplotlib"]
+    assert not any(dep.startswith("matplotlib") for dep in project["dependencies"] + extras["metrics"])
 
 
 def test_package_identifies_its_author_and_public_project_pages():

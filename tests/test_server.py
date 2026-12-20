@@ -133,12 +133,14 @@ class TestReport:
             run = store.latest_run(conn)
             report = json.loads(run["metrics"])
             report["artifact_version"] = 1
+            report.pop("methods", None)
             report["leaderboard"].append({"candidate": "all of them", "composite": True})
             original = json.dumps(report)
             conn.execute("UPDATE runs SET metrics = ? WHERE run_id = ?", (original, run["run_id"]))
             conn.commit()
 
         shown = local_client(create_app(project)).get("/api/report").json()
+        assert "methods" not in shown
         assert [r["candidate"] for r in shown["leaderboard"]] == ["good"]
         with db.open_ledger(project / db.DB_FILENAME) as conn:
             assert store.latest_run(conn)["metrics"] == original
@@ -560,3 +562,61 @@ class TestTheConfigReachesTheScreens:
         (unlabelled / "lensguard.yaml").write_text("images: ./images\ncanditates: [clip]\n", encoding="utf-8")
         with pytest.raises(ConfigError, match="canditates"):
             create_app(unlabelled)
+
+
+class TestFigureExport:
+    @pytest.fixture
+    def params(self, client):
+        report = client.get("/api/report").json()
+        return dict(run_id=report["run_id"], candidate="good", chart="roc",
+                    style="publication", format="svg")
+
+    @pytest.mark.parametrize("field,value,status", [
+        ("run_id", "stale", 409), ("candidate", "absent", 404),
+        ("chart", "unknown", 422), ("format", "html", 422), ("style", "other", 422),
+    ])
+    def test_request_must_match_the_saved_run(self, client, params, field, value, status):
+        response = client.get("/api/figure", params={**params, field: value})
+        assert response.status_code == status
+
+    def test_missing_extra_explains_install(self, client, params, monkeypatch):
+        import sys
+
+        monkeypatch.setitem(sys.modules, "matplotlib", None)
+        response = client.get("/api/figure", params=params)
+        assert response.status_code == 503
+        assert "lensguard[figures]" in response.json()["detail"]
+
+    @pytest.mark.parametrize("chart", ["roc", "separation", "matrix", "agreement"])
+    @pytest.mark.parametrize("style,fmt", [("studio", "pdf"), ("publication", "svg")])
+    def test_vector_download_uses_saved_results(self, client, params, project, monkeypatch,
+                                               chart, style, fmt):
+        pytest.importorskip("matplotlib")
+        monkeypatch.setattr(bakeoff, "build_report", lambda *_: pytest.fail("refit"))
+        monkeypatch.setattr(store, "rows_for_split", lambda *_: pytest.fail("read live rows"))
+        before = (project / "lensguard.json").read_bytes()
+        params.update(chart=chart, style=style, format=fmt)
+        response = client.get("/api/figure", params=params)
+        assert response.status_code == 200
+        assert "attachment" in response.headers["content-disposition"]
+        if fmt == "pdf":
+            assert response.content.startswith(b"%PDF")
+        else:
+            assert b"<svg" in response.content and b"<image" not in response.content
+            assert b"good" in response.content
+        assert (project / "lensguard.json").read_bytes() == before
+        assert len(client.get("/api/report").json()["holdout_queries"]) == 1
+
+    @pytest.mark.parametrize("chart", ["matrix", "separation"])
+    def test_incomplete_sample_list_cannot_be_presented_as_complete(self, client, project,
+                                                                    params, chart):
+        pytest.importorskip("matplotlib")
+        with db.open_ledger(project / db.DB_FILENAME) as conn:
+            report = json.loads(store.latest_run(conn)["metrics"])
+            report["samples"].pop(0)
+            conn.execute("UPDATE runs SET metrics = ? WHERE run_id = ?",
+                         (json.dumps(report), params["run_id"]))
+            conn.commit()
+        response = client.get("/api/figure", params={**params, "chart": chart, "split": "all"})
+        assert response.status_code == 422
+        assert "incomplete" in response.json()["detail"]

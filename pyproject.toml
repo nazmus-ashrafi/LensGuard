@@ -29,7 +29,7 @@ license-files = ["LICENSE.txt"]
 requires-python = ">=3.12"
 # The base install must give a stranger a working tool in under a minute: the server,
 # the Studio, the ledger, threshold derivation, the gate, `lensguard demo`, and the
-# Ollama judge. Nothing here is heavy, and nothing here is a model.
+# Ollama judge. Scientific libraries load on demand during measurement.
 #
 # `torch` is deliberately NOT a core dependency. Settled 2026-07-23 after surveying
 # four comparable projects — transformers (~150k*), label-studio (~20k*), deepeval and
@@ -37,6 +37,9 @@ requires-python = ">=3.12"
 # transformers is the clinching case: scoring is *more* central to it than to us, and it
 # still uses extras["torch"]. The criterion is cost x probability, not centrality.
 dependencies = [
+    "numpy>=2.0.0",
+    "scipy>=1.15.0",             # Wilson intervals with and without continuity correction
+    "scikit-learn>=1.6.0",       # calibration curves and classification counts
     "fastapi>=0.115.0",           # the local server: Studio + JSON API, one process
     "uvicorn>=0.32.0",            # the ASGI server fastapi is designed against
     "typer>=0.15.0",              # the CLI; transformers and deepeval both hard-dep it
@@ -54,6 +57,8 @@ Repository = "https://github.com/nazmus-ashrafi/LensGuard"
 Issues = "https://github.com/nazmus-ashrafi/LensGuard/issues"
 
 [project.optional-dependencies]
+figures = ["matplotlib>=3.9.2"]
+
 # Scoring images. ~2 GB on a cold machine, which is the entire reason it is opt-in:
 # `lensguard demo` ships pre-computed scores and needs none of it, so the ten seconds
 # that earn the install stay ten seconds.
@@ -62,7 +67,6 @@ metrics = [
     # >=5: candidates/metrics.py passes backend="pil" to the image processors, which
     # only exists in v5. Without it transformers reaches for torchvision.
     "transformers>=5.0.0",
-    "numpy>=2.0.0",
     "lpips>=0.1.4",               # perceptual distance (AlexNet backbone)
     # SigLIP's tokenizer is SentencePiece-backed and transformers does not pull it in.
     # Found the way it should be found: `prepare` failed the weight fetch before a single

@@ -67,6 +67,7 @@ class Entry:
     heldout: Performance
     coverage: int
     total: int
+    calibration_curve: list[dict] = field(default_factory=list)
     skipped_reason: str | None = None
     ties_with: list[str] = field(default_factory=list)
 
@@ -119,31 +120,34 @@ def measure(
     The per-component bounds kept on the result are the uncorrected Wilson intervals,
     drawn as the ROC error bars.
     """
+    from sklearn.metrics import confusion_matrix
+
     column = f"{candidate}_score"
     scored = [r for r in rows if r.get(column) is not None]
-    accepts = [r for r in scored if r["verdict"] == "ACCEPT"]
-    rejects = [r for r in scored if r["verdict"] == "REJECT"]
-
-    hits = sum(1 for r in accepts if passes(r[column], threshold, ascending))
-    correct_rejects = sum(1 for r in rejects if not passes(r[column], threshold, ascending))
-    sens = _rate(hits, len(accepts))
-    spec = _rate(correct_rejects, len(rejects))
+    actual = [r["verdict"] == "ACCEPT" for r in scored]
+    predicted = [passes(r[column], threshold, ascending) for r in scored]
+    matrix = confusion_matrix(actual, predicted, labels=[False, True])
+    (correct_rejects, false_positives), (misses, hits) = matrix.tolist()
+    accepts = hits + misses
+    rejects = correct_rejects + false_positives
+    sens = _rate(hits, accepts)
+    spec = _rate(correct_rejects, rejects)
 
     j = j_low = j_high = None
     s_lo = s_hi = p_lo = p_hi = None
     if sens is not None and spec is not None:
         j = sens + spec - 1
-        s_lo, s_hi = wilson_interval(hits, len(accepts))
-        p_lo, p_hi = wilson_interval(correct_rejects, len(rejects))
-        cs_lo, cs_hi = wilson_interval_cc(hits, len(accepts))
-        cp_lo, cp_hi = wilson_interval_cc(correct_rejects, len(rejects))
+        s_lo, s_hi = wilson_interval(hits, accepts)
+        p_lo, p_hi = wilson_interval(correct_rejects, rejects)
+        cs_lo, cs_hi = wilson_interval_cc(hits, accepts)
+        cp_lo, cp_hi = wilson_interval_cc(correct_rejects, rejects)
         j_low = max(-1.0, j - math.sqrt((sens - cs_lo) ** 2 + (spec - cp_lo) ** 2))
         j_high = min(1.0, j + math.sqrt((cs_hi - sens) ** 2 + (cp_hi - spec) ** 2))
 
     return Performance(
         n=len(scored),
-        accepts=len(accepts),
-        rejects=len(rejects),
+        accepts=accepts,
+        rejects=rejects,
         sensitivity=sens,
         specificity=spec,
         youden_j=j,
@@ -172,23 +176,45 @@ def roc_points(
     11 accepts this is a staircase of roughly a dozen steps, and drawing it as a smooth
     curve would imply a resolution the corpus does not have.
     """
+    curve, _ = _calibration(rows, candidate, ascending)
+    return curve
+
+
+def _calibration(
+    rows: list[dict], candidate: str, ascending: bool
+) -> tuple[list[dict], float | None]:
+    from sklearn.metrics import roc_curve
+
     column = f"{candidate}_score"
     scored = [r for r in rows if r.get(column) is not None]
-    accepts = [r[column] for r in scored if r["verdict"] == "ACCEPT"]
-    rejects = [r[column] for r in scored if r["verdict"] == "REJECT"]
-    if not accepts or not rejects:
-        return []
+    actual = [r["verdict"] == "ACCEPT" for r in scored]
+    positives = sum(actual)
+    negatives = len(actual) - positives
+    if not positives or not negatives:
+        return [], None
 
+    # Negation turns a distance into a higher-is-better score without losing precision.
+    direction = 1 if ascending else -1
+    scores = [direction * r[column] for r in scored]
+    fprs, tprs, _ = roc_curve(actual, scores, drop_intermediate=False)
+    cuts = reversed(candidate_thresholds(scores))
+
+    # The curve starts with the strictest cut. All points share the denominator
+    # positives * negatives, so comparing integer numerators preserves exact ties.
     points = []
-    for threshold in candidate_thresholds(accepts + rejects):
-        tpr = sum(1 for s in accepts if passes(s, threshold, ascending)) / len(accepts)
-        fpr = sum(1 for s in rejects if passes(s, threshold, ascending)) / len(rejects)
+    best_numerator = best_threshold = None
+    for fpr, tpr, cut in zip(fprs.tolist(), tprs.tolist(), cuts, strict=True):
+        threshold = direction * cut
+        hits = round(tpr * positives)
+        false_positives = round(fpr * negatives)
+        numerator = hits * negatives - false_positives * positives
+        if best_numerator is None or numerator > best_numerator:
+            best_numerator = numerator
+            best_threshold = threshold
         points.append(
             {"fpr": fpr, "tpr": tpr, "threshold": threshold, "youden_j": tpr - fpr}
         )
-    # Left-to-right so the staircase draws in order; ties on fpr resolved by tpr.
-    points.sort(key=lambda p: (p["fpr"], p["tpr"]))
-    return points
+    return points, best_threshold
 
 
 def fit_threshold(
@@ -199,25 +225,8 @@ def fit_threshold(
     Ties break toward the stricter threshold. For a similarity this is the higher
     threshold, for a distance it is the *lower* one. Both mean "harder to pass".
     """
-    column = f"{candidate}_score"
-    scored = [r for r in rows if r.get(column) is not None]
-    accepts = [r[column] for r in scored if r["verdict"] == "ACCEPT"]
-    rejects = [r[column] for r in scored if r["verdict"] == "REJECT"]
-    if not accepts or not rejects:
-        return None
-
-    best_j, best_threshold = None, None
-    for threshold in candidate_thresholds(accepts + rejects):
-        sens = sum(1 for s in accepts if passes(s, threshold, ascending)) / len(accepts)
-        spec = sum(1 for s in rejects if not passes(s, threshold, ascending)) / len(rejects)
-        j = sens + spec - 1
-        stricter = (
-            best_threshold is not None
-            and (threshold > best_threshold if ascending else threshold < best_threshold)
-        )
-        if best_j is None or j > best_j or (j == best_j and stricter):
-            best_j, best_threshold = j, threshold
-    return best_threshold
+    _, threshold = _calibration(rows, candidate, ascending)
+    return threshold
 
 
 def build(
@@ -254,12 +263,13 @@ def build(
     for candidate in candidates:
         ascending = directions[candidate]
         # Both verdicts are present and every row is scored, so a threshold always exists.
-        threshold = fit_threshold(calibration, candidate, ascending=ascending)
+        curve, threshold = _calibration(calibration, candidate, ascending)
         assert threshold is not None
         entries.append(
             Entry(
                 candidate=candidate,
                 threshold=threshold,
+                calibration_curve=curve,
                 calibration=measure(calibration, candidate, threshold, ascending=ascending),
                 heldout=measure(heldout, candidate, threshold, ascending=ascending),
                 coverage=total,

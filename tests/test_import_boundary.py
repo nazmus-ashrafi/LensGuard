@@ -1,32 +1,14 @@
-"""The import-boundary tripwire — the dependency layering, enforced.
+"""Keep model frameworks optional and scientific imports off the startup path.
 
-`pip install lensguard` is 20 MB and installs no model framework. That is a promise made
-in the README and in `AGENTS.md`, and it is broken by a single careless import: one
-`import torch` at the top of `server/` and the base install stops working for everyone who
-did not opt into `[metrics]`. Nothing crashes here; it crashes on a stranger's machine.
-
-So the layering is checked rather than hoped for. This parses each module's source (AST,
-so nothing is executed and no dependency needs to be installed) and fails the build the
-moment a module imports outside its tier.
-
-    core/, ledger/      nothing third-party at all — stdlib only
-    server/, cli/       no extra-only package AT MODULE SCOPE (inside a function is fine)
-    everywhere          no retired dependencies
-
-⚠️ **The middle rule inverts its ancestor, deliberately.** The retired
-`test_import_boundary.py` guarded the pure training core and walked function bodies *too*,
-because a lazily-imported side effect still breaks purity. Here the opposite is true: a
-function-scope import is the *correct* way to reach an optional extra, so that a missing
-extra surfaces as a clear error at the point of use rather than an ImportError at startup.
-Porting the old rule verbatim would have flagged exactly the pattern the extras require.
-
-**This file proves it bites.** `TestTheGuardActuallyBites` runs the checkers over synthetic
-bad source and asserts each rule fires. A guard nobody has watched fail is a guess.
+Core and ledger code use the standard library except for explicitly listed
+measurement functions. The CLI and server may load model extras inside functions.
+The source checks cover individual modules and a fresh process checks startup.
 """
 
 from __future__ import annotations
 
 import ast
+import subprocess
 import sys
 from pathlib import Path
 
@@ -37,9 +19,9 @@ PACKAGE = Path(__file__).resolve().parent.parent / "lensguard"
 # Provided only by an extra. Importing one of these at module scope in a base-install tier
 # breaks `pip install lensguard` for anyone who did not opt in.
 EXTRA_ONLY = {
+    "matplotlib": "figures",
     "torch": "metrics",
     "transformers": "metrics",
-    "numpy": "metrics",
     "lpips": "metrics",
 }
 
@@ -50,15 +32,12 @@ RETIRED = {
     "google", "accelerate", "safetensors", "huggingface_hub",
 }
 
-# Tier 0: consumed by both cli/ and server/, owned by neither. Keeping these importable
-# with zero dependencies is what lets `lensguard demo` run derivation without a model.
-#
-# candidates/availability.py is listed individually rather than by directory: its whole job
-# is answering "is the metrics extra installed?" before anything imports it, so importing a
-# heavy dependency there would defeat the module's purpose. The rest of candidates/ is
-# exempt by design — metrics.py imports torch at module scope and should.
-STDLIB_ONLY_DIRS = ("core", "ledger")
-STDLIB_ONLY_FILES = ("candidates/availability.py",)
+DEFERRED_SCIENCE = {
+    PACKAGE / "core/derivation.py": {"scipy"},
+    PACKAGE / "core/leaderboard.py": {"sklearn"},
+}
+CORE_DIRS = ("core", "ledger")
+CORE_FILES = ("candidates/availability.py",)
 
 # Tier 1: base-install dependencies are fine; extras must be reached from inside a function.
 NO_EXTRAS_AT_MODULE_SCOPE_DIRS = ("server", "cli")
@@ -67,8 +46,8 @@ NO_EXTRAS_AT_MODULE_SCOPE_DIRS = ("server", "cli")
 def _module_scope_imports(tree: ast.Module) -> set[str]:
     """Top-level package names imported when the module is *imported*.
 
-    Descends through `if` / `try` / `with` — those run at import time — but stops at a
-    function or class body, which does not.
+    Class bodies and conditional blocks execute at import time. Function bodies
+    are deferred until called.
     """
     found: set[str] = set()
 
@@ -80,7 +59,7 @@ def _module_scope_imports(tree: ast.Module) -> set[str]:
                 # level > 0 is a relative import: internal by construction.
                 if node.level == 0 and node.module:
                     found.add(node.module.split(".")[0])
-            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue  # deferred to call time — not our concern at this tier
             else:
                 for child in ast.iter_child_nodes(node):
@@ -124,21 +103,34 @@ def _parse(path: Path) -> ast.Module:
     return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
 
 
+def test_scientific_libraries_load_only_for_measurement():
+    code = """
+import sys
+from lensguard.cli import main
+from lensguard.server import app
+from lensguard.core.derivation import wilson_interval
+
+assert not {"numpy", "scipy", "sklearn", "matplotlib"}.intersection(sys.modules)
+wilson_interval(1, 2)
+assert "scipy.stats" in sys.modules
+from lensguard.core.leaderboard import measure
+measure([{"verdict": "ACCEPT", "m_score": 1.0}], "m", 0.5)
+assert "sklearn.metrics" in sys.modules
+"""
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
 class TestTheLayering:
     """The guard itself, run over the real package."""
 
     @pytest.mark.parametrize(
-        "path", _sources(*STDLIB_ONLY_DIRS, *STDLIB_ONLY_FILES), ids=lambda p: p.name
+        "path", _sources(*CORE_DIRS, *CORE_FILES), ids=lambda p: p.name
     )
-    def test_tier_zero_is_stdlib_only(self, path: Path):
-        bad = _third_party(_all_imports(_parse(path)))
-        assert not bad, (
-            f"{path.relative_to(PACKAGE.parent)} imports {sorted(bad)}. "
-            f"{', '.join(d + '/' for d in STDLIB_ONLY_DIRS)} and "
-            f"{', '.join(STDLIB_ONLY_FILES)} must import nothing but the standard library "
-            "and lensguard itself — that is what lets derivation, the gate and the "
-            "availability check run on a base install with no model framework present."
-        )
+    def test_core_dependencies(self, path: Path):
+        tree = _parse(path)
+        allowed = DEFERRED_SCIENCE.get(path, set())
+        assert not _third_party(_all_imports(tree)) - allowed, path
+        assert not _third_party(_module_scope_imports(tree)), path
 
     @pytest.mark.parametrize(
         "path", _sources(*NO_EXTRAS_AT_MODULE_SCOPE_DIRS), ids=lambda p: p.name
@@ -176,7 +168,7 @@ class TestTheGuardActuallyBites:
     def test_tier_zero_rule_catches_it_inside_a_function_too(self):
         tree = ast.parse("def score():\n    import torch\n    return torch\n")
         assert _third_party(_all_imports(tree)) == {"torch"}, (
-            "tier 0 is stdlib-only everywhere; a deferred import is still a dependency"
+            "a deferred model import is still a dependency"
         )
 
     def test_module_scope_rule_catches_a_top_level_extra(self):
@@ -194,6 +186,10 @@ class TestTheGuardActuallyBites:
         # try/except at module level still executes on import, so it is module scope.
         tree = ast.parse("try:\n    import torch\nexcept ImportError:\n    torch = None\n")
         assert "torch" in _module_scope_imports(tree)
+
+    def test_class_body_imports_run_at_startup(self):
+        tree = ast.parse("class Report:\n    import scipy\n")
+        assert "scipy" in _module_scope_imports(tree)
 
     def test_module_scope_rule_sees_through_an_if_block(self):
         tree = ast.parse("import os\nif os.environ.get('X'):\n    import torch\n")

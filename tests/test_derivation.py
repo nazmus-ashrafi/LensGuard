@@ -29,6 +29,7 @@ class TestWilsonInterval:
 
     def test_no_samples_is_total_ignorance(self):
         assert derivation.wilson_interval(0, 0) == (0.0, 1.0)
+        assert derivation.wilson_interval_cc(0, 0) == (0.0, 1.0)
 
     @pytest.mark.parametrize(
         ("successes", "n", "expected"),

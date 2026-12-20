@@ -197,6 +197,43 @@ class TestJInterval:
 
 
 class TestFitThreshold:
+    @pytest.mark.parametrize("ascending", [True, False])
+    def test_exact_tie_with_repeating_fractions(self, ascending):
+        data = rows([
+            (str(i), "ACCEPT" if i in (1, 5) else "REJECT", {"m": i / 8 if ascending else 1 - i / 8})
+            for i in range(8)
+        ])
+        # 1/2 - 2/6 and 2/2 - 5/6 both equal 1/6.
+        expected = 0.5625 if ascending else 0.4375
+        assert leaderboard.fit_threshold(data, "m", ascending=ascending) == expected
+
+    @pytest.mark.parametrize("ascending", [True, False])
+    def test_adjacent_floats_keep_the_separating_cut(self, ascending):
+        reject = 0.5
+        accept = math.nextafter(reject, 1.0 if ascending else 0.0)
+        data = rows([("a", "ACCEPT", {"m": accept}), ("r", "REJECT", {"m": reject})])
+        cut = leaderboard.fit_threshold(data, "m", ascending=ascending)
+        assert cut == accept
+        assert leaderboard.passes(accept, cut, ascending)
+        assert not leaderboard.passes(reject, cut, ascending)
+        curve = leaderboard.roc_points(data, "m", ascending=ascending)
+        assert [(p["fpr"], p["tpr"]) for p in curve] == [(0, 0), (0, 1), (1, 1)]
+
+    @pytest.mark.parametrize("ascending", [True, False])
+    def test_full_curve_keeps_collinear_points_and_groups_equal_scores(self, ascending):
+        data = rows([
+            (str(i), "ACCEPT" if i % 2 else "REJECT", {"m": (i // 2) / 4})
+            for i in range(8)
+        ])
+        curve = leaderboard.roc_points(data, "m", ascending=ascending)
+        assert [(p["fpr"], p["tpr"]) for p in curve] == [(i / 4, i / 4) for i in range(5)]
+        assert leaderboard.fit_threshold(data, "m", ascending=ascending) == curve[0]["threshold"]
+        for point in curve:
+            result = leaderboard.measure(data, "m", point["threshold"], ascending=ascending)
+            assert result.sensitivity == point["tpr"]
+            assert 1 - result.specificity == point["fpr"]
+
+
     def test_it_finds_a_separating_threshold(self):
         t = leaderboard.fit_threshold(separable(), "good")
         assert 0.1 < t <= 0.9

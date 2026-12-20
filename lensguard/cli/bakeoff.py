@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import platform
 import sqlite3
 import uuid
 from collections import Counter
@@ -84,16 +85,14 @@ def _performance_dict(p: leaderboard.Performance) -> dict:
     }
 
 
-def _roc(
-    entry: leaderboard.Entry, calibration: list[dict], ascending: bool
-) -> dict | None:
+def _roc(entry: leaderboard.Entry) -> dict | None:
     """The calibration staircase plus the single held-out point.
 
     Skipped candidates have no curve.
     """
     if not entry.applicable:
         return None
-    curve = leaderboard.roc_points(calibration, entry.candidate, ascending=ascending)
+    curve = entry.calibration_curve
     if not curve:
         return None
     cal, held = entry.calibration, entry.heldout
@@ -135,6 +134,42 @@ def rating_rule(threshold: float) -> str:
     return f"Accept {accepted[0]}/5 or higher"
 
 
+def _measurement_methods() -> dict:
+    """Record the measurement environment once, alongside the results it produced."""
+    return {
+        "versions": {
+            "python": platform.python_version(),
+            **{name: version(name) for name in ("numpy", "scipy", "scikit-learn")},
+        },
+        "calibration": (
+            "LensGuard tested every distinct decision on the calibration images, including "
+            "passing all or none. It used scikit-learn roc_curve with drop_intermediate=False "
+            "and reversed the sign of lower-is-better scores."
+        ),
+        "threshold": (
+            "LensGuard chose the highest Youden’s J (sensitivity + specificity − 1). "
+            "It compared whole counts so exact ties went to the stricter cutoff. "
+            "Between two scores it used their midpoint, or the passing score if the "
+            "midpoint rounded to an endpoint. A score equal to the cutoff passes."
+        ),
+        "validation": (
+            "LensGuard applied each fixed cutoff once on held-out images. "
+            "It used scikit-learn confusion_matrix to count correct and incorrect decisions "
+            "and calculated sensitivity and specificity from those counts."
+        ),
+        "intervals": (
+            "SciPy binomtest(...).proportion_ci supplied 95% Wilson intervals for sensitivity "
+            "and specificity (wilson). LensGuard combined continuity-corrected bounds "
+            "(wilsoncc) for the interval around J."
+        ),
+        "selection": (
+            "A candidate beat chance only if its entire J interval was above zero. "
+            "Overlap with any other eligible candidate blocked automatic selection. "
+            "Choosing the highest held-out J tends to overstate its performance."
+        ),
+    }
+
+
 def build_report(
     conn: sqlite3.Connection,
     candidates: list[str] | None = None,
@@ -171,6 +206,7 @@ def build_report(
     return {
         "artifact_version": artifact.ARTIFACT_VERSION,
         "interval_method": leaderboard.INTERVAL_METHOD,
+        "methods": _measurement_methods(),
         "score_provenance": provenance,
         "derived_at": datetime.now(UTC).isoformat(),
         "project": store.project_name(conn),
@@ -201,7 +237,7 @@ def build_report(
                 "total": e.total,
                 "calibration": _performance_dict(e.calibration),
                 "heldout": _performance_dict(e.heldout),
-                "roc": _roc(e, calibration, directions[e.candidate]),
+                "roc": _roc(e),
                 "ties_with": e.ties_with,
             }
             for e in entries

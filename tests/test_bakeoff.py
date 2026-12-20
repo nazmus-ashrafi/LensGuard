@@ -41,6 +41,26 @@ def project(tmp_path):
         yield conn, tmp_path
 
 
+def test_one_full_calibration_curve_per_candidate_and_no_heldout_sweep(project, monkeypatch):
+    from sklearn import metrics
+
+    conn, _ = project
+    original = metrics.roc_curve
+    sweeps = []
+
+    def record_curve(actual, scores, **kwargs):
+        sweeps.append((len(scores), kwargs["drop_intermediate"]))
+        return original(actual, scores, **kwargs)
+
+    monkeypatch.setattr(metrics, "roc_curve", record_curve)
+    report = bakeoff.build_report(conn)
+    assert sweeps == [(8, False), (8, False)]
+    for entry in report["leaderboard"]:
+        roc = entry["roc"]
+        assert roc["chosen"]["threshold"] in [p["threshold"] for p in roc["curve"]]
+        assert roc["heldout"]["tpr"] == entry["heldout"]["sensitivity"]
+
+
 def test_the_frozen_file_names_its_interval_method(project):
     conn, root = project
     assert bakeoff.build_report(conn)["interval_method"] == (
@@ -489,6 +509,25 @@ class TestTheReport:
         assert report["chosen"] is None, (
             "overlapping leaders must remain equally supported, not freeze the first row"
         )
+
+    def test_measurement_methods_are_frozen_with_the_run(self, project, monkeypatch):
+        conn, tmp = project
+        bakeoff.run(conn, tmp)
+        written = json.loads((tmp / "lensguard.json").read_text(encoding="utf-8"))
+        methods = written["methods"]
+        for package in ("numpy", "scipy", "scikit-learn"):
+            assert methods["versions"][package] == version(package)
+        assert "roc_curve" in methods["calibration"]
+        assert "stricter" in methods["threshold"]
+        assert "confusion_matrix" in methods["validation"]
+        assert "wilsoncc" in methods["intervals"]
+        assert methods == json.loads(store.latest_run(conn)["metrics"])["methods"]
+
+        monkeypatch.setattr(bakeoff, "_measurement_methods", lambda: pytest.fail("reconstructed"))
+        cached, status = bakeoff.run(conn, tmp)
+        assert status == "unchanged"
+        assert cached["methods"] == methods
+        assert len(store.holdout_queries(conn)) == 1
 
     def test_the_artifact_is_written_and_loadable(self, project):
         conn, tmp = project

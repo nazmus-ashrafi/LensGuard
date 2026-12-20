@@ -27,7 +27,7 @@ from typing import Literal
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -37,6 +37,7 @@ from lensguard import demo, project
 from lensguard.config import settings
 from lensguard.core import artifact, deployment, leaderboard
 from lensguard.ledger import db, store
+from lensguard.server import figures
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
@@ -179,6 +180,36 @@ def create_app(project_root: Path, *, screen: Literal["label", "report"] = "repo
             return report
         finally:
             conn.close()
+
+    @app.get("/api/figure")
+    def export_figure(
+        run_id: str, candidate: str, chart: figures.Chart, style: figures.Style,
+        format: figures.Format, split: figures.Split = "heldout", dark: bool = False,
+    ) -> Response:
+        conn = ledger()
+        try:
+            run = store.latest_run(conn)
+        finally:
+            conn.close()
+        if not run or run["run_id"] != run_id:
+            raise HTTPException(409, "The saved run changed. Refresh the report.")
+        report = json.loads(run["metrics"])
+        entry = next((e for e in artifact.candidate_rows(report)
+                      if e["candidate"] == candidate and e["applicable"]), None)
+        if entry is None:
+            raise HTTPException(404, "This report has no result for that candidate.")
+        try:
+            data = figures.render(report, entry, chart, style, format, split, dark)
+        except figures.MissingRenderer as exc:
+            raise HTTPException(503, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        mime = "application/pdf" if format == "pdf" else "image/svg+xml"
+        filename = quote(f"lensguard-{candidate}-{chart}.{format}", safe="")
+        return Response(data, media_type=mime, headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+            "Cache-Control": "no-store",
+        })
 
     @app.post("/api/gate")
     def export_gate(body: GateSelection) -> dict:
