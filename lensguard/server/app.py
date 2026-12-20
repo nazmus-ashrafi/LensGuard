@@ -244,6 +244,7 @@ def create_app(project_root: Path, *, screen: Literal["label", "report"] = "repo
             "images": [
                 {
                     "sample_id": row["sample_id"],
+                    "filename": Path(row["image"]).name,
                     "thumbnail_url": "/api/images/" + quote(row["sample_id"], safe=""),
                     "verdict": row["verdict"],
                 }

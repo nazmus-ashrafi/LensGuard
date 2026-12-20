@@ -8,9 +8,9 @@ export function intentForKey(key: string, index = 0): Intent | null {
       return { kind: "accept" }
     case "r":
       return { kind: "reject" }
-    case "arrowup":
+    case "arrowleft":
       return { kind: "select", index: index - 1 }
-    case "arrowdown":
+    case "arrowright":
       return { kind: "select", index: index + 1 }
     default:
       return null

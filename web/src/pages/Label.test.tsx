@@ -25,7 +25,7 @@ const samples = [
 const QUEUE: LabelQueue = {
   sample: samples[0],
   images: samples.map(({ sample_id }) => ({
-    sample_id, thumbnail_url: `/api/images/${sample_id}`, verdict: null,
+    sample_id, filename: `${sample_id}.png`, thumbnail_url: `/api/images/${sample_id}`, verdict: null,
   })),
   index: 0,
   page_size: 12,
@@ -82,6 +82,8 @@ describe("blind labelling", () => {
   it("🔴 shows no score, and says why", async () => {
     render(<Label />)
     await onFirstImage()
+    expect(screen.queryByText(/Candidate scores are not shown/)).toBeNull()
+    await userEvent.click(screen.getByRole("button", { name: "About blind labelling" }))
     const notice = screen.getByText(/Candidate scores are not shown during labelling/).closest("p")
     expect(notice).not.toBeNull()
 
@@ -185,10 +187,26 @@ describe("image navigation", () => {
     expect(screen.getByText(/Reference image could not be loaded/)).toBeDefined()
   })
 
+  it("keeps fast navigation quiet and explains a slow image without writing", async () => {
+    render(<Label />)
+    await onFirstImage()
+    await userEvent.keyboard("{ArrowDown}{ArrowUp}")
+    expect(fetch).toHaveBeenCalledTimes(1)
+    await userEvent.keyboard("{ArrowRight}")
+    await screen.findByText("a rubber duck at dusk")
+    expect(screen.queryByText(/Loading|Updating|Opening/)).toBeNull()
+    await screen.findByText("Opening image…")
+    fireEvent.load(screen.getByAltText("Output"))
+    expect(screen.queryByText("Opening image…")).toBeNull()
+    await userEvent.keyboard("{ArrowLeft}")
+    await onFirstImage()
+    expect(writes).toEqual([])
+  })
+
   it("blocks a verdict during navigation and while the new image is loading", async () => {
     render(<Label />)
     await onFirstImage()
-    fireEvent.keyDown(window, { key: "ArrowDown" })
+    fireEvent.keyDown(window, { key: "ArrowRight" })
     fireEvent.keyDown(window, { key: "a" })
     await screen.findByText("a rubber duck at dusk")
     await userEvent.keyboard("r")
@@ -198,11 +216,37 @@ describe("image navigation", () => {
     expect(writes).toEqual([{ url: "/api/labels/b", body: { verdict: "accept" } }])
   })
 
+  it("shows the recorded verdict in the queue and on its button without carrying it to the next pair", async () => {
+    mockServer({
+      ...NEXT_IMAGE,
+      counts: { samples: 3, labelled: 2, verdicts: { accept: 1, reject: 1 } },
+      images: NEXT_IMAGE.images.map((image, i) => i === 2 ? { ...image, verdict: "reject" } : image),
+    })
+    render(<Label />)
+    await screen.findByText("a rubber duck at dusk")
+    expect(screen.queryByRole("button", { pressed: true })).toBeNull()
+    await userEvent.click(screen.getByRole("button", { name: "Queue" }))
+    expect(screen.getByText("Accepted")).toBeDefined()
+    expect(screen.getByText("Unlabelled")).toBeDefined()
+    await userEvent.click(screen.getByText("Rejected"))
+    await screen.findByText("a rubber duck underwater")
+    expect(screen.getByRole("button", { name: /Reject/, pressed: true }).textContent).toContain("Saved")
+    await userEvent.keyboard("{ArrowLeft}")
+    await screen.findByText("a rubber duck at dusk")
+    expect(screen.queryByText("Saved")).toBeNull()
+    expect(screen.queryByRole("button", { pressed: true })).toBeNull()
+    await userEvent.keyboard("{ArrowLeft}")
+    await onFirstImage()
+    expect(screen.getByRole("button", { name: /Accept/, pressed: true }).textContent).toContain("Saved")
+    expect(writes).toEqual([])
+  })
+
   it("opens a prior verdict without writing and posts its correction once", async () => {
     mockServer(NEXT_IMAGE)
     render(<Label />)
     await screen.findByText("a rubber duck at dusk")
-    await userEvent.click(screen.getByRole("button", { name: "a, accepted" }))
+    await userEvent.click(screen.getByRole("button", { name: "Queue" }))
+    await userEvent.click(screen.getByRole("button", { name: "a.png, accepted" }))
     await onFirstImage()
     expect(writes).toEqual([])
     await userEvent.keyboard("r")
@@ -226,17 +270,37 @@ describe("image navigation", () => {
     mockServer({ ...QUEUE, page_size: 2, images: QUEUE.images.slice(0, 2) })
     render(<Label />)
     await onFirstImage()
-    await userEvent.keyboard("{ArrowUp}{ArrowDown}")
+    await userEvent.keyboard("{ArrowLeft}{ArrowRight}")
     await screen.findByText("a rubber duck at dusk")
-    await userEvent.keyboard("{ArrowDown}")
+    await userEvent.keyboard("{ArrowRight}")
     await screen.findByText("a rubber duck underwater")
+    await userEvent.click(screen.getByRole("button", { name: "Queue" }))
     expect(screen.getByRole("button", { name: "Next page" }).hasAttribute("disabled")).toBe(true)
     await userEvent.keyboard("{ArrowDown}{ArrowUp}")
-    await screen.findByText("a rubber duck at dusk")
+    await screen.findByText("b.png")
     await userEvent.click(screen.getByRole("button", { name: "Next page" }))
-    await screen.findByText("a rubber duck underwater")
+    await screen.findByText("c.png")
     await userEvent.click(screen.getByRole("button", { name: "Previous page" }))
+    await screen.findByText("a.png")
+    await userEvent.keyboard("{ArrowRight}")
+    await screen.findByText("c.png")
+    await userEvent.keyboard("{ArrowLeft}")
+    await screen.findByText("a.png")
+    await userEvent.keyboard("{ArrowDown}{Enter}")
+    await screen.findByText("a rubber duck at dusk")
+    expect(writes).toEqual([])
+  })
+
+  it("keeps verdict shortcuts inactive in the queue, help and zoom dialogs", async () => {
+    render(<Label />)
     await onFirstImage()
+    for (const name of ["Queue", "About blind labelling", "Enlarge Reference"]) {
+      await userEvent.click(screen.getByRole("button", { name }))
+      await screen.findByRole("dialog")
+      await userEvent.keyboard("ar{ArrowRight}{Escape}")
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+      expect(screen.getByText("a rubber duck on snow")).toBeDefined()
+    }
     expect(writes).toEqual([])
   })
 })
@@ -267,7 +331,8 @@ describe("ledger progress and verdict locks", () => {
     expect(screen.getByText("100%")).toBeDefined()
     expect(screen.getByText("lensguard bake-off")).toBeDefined()
     await userEvent.keyboard("r")
-    await screen.findByRole("button", { name: "a, rejected" })
+    await screen.findByRole("button", { name: /Reject/, pressed: true })
+    expect(screen.getByRole("button", { name: /Accept/, pressed: false })).toBeDefined()
     expect(screen.getByText("100%")).toBeDefined()
     expect(writes).toHaveLength(1)
   })
@@ -279,7 +344,7 @@ describe("ledger progress and verdict locks", () => {
     expect(screen.getByText(/locked because scoring/)).toBeDefined()
     expect(screen.queryByRole("button", { name: /Accept|Reject/ })).toBeNull()
     expect(screen.queryByText("lensguard bake-off")).toBeNull()
-    await userEvent.keyboard("ar{ArrowDown}")
+    await userEvent.keyboard("ar{ArrowRight}")
     await screen.findByText("a rubber duck at dusk")
     expect(writes).toEqual([])
   })
@@ -312,7 +377,7 @@ describe("failure and completion", () => {
     render(<Label />)
     await onFirstImage()
     await userEvent.keyboard("a")
-    expect(await screen.findByText(/That verdict was not recorded/)).toBeDefined()
+    expect(await screen.findByText(/Could not confirm the saved verdict/)).toBeDefined()
     // Still on the same image: advancing would leave a sample nobody judged behind.
     expect(screen.getByText("a rubber duck on snow")).toBeDefined()
   })
@@ -342,6 +407,7 @@ describe("the class-balance warning", () => {
     render(<Label />)
     await onFirstImage()
     expect(screen.getByText(/Only 2 of 40 samples were accepted/)).toBeDefined()
+    await userEvent.click(screen.getByRole("button", { name: "About verdict balance" }))
     expect(screen.getByText(/Continue labelling/)).toBeDefined()
     expect(screen.getByText(/no longer matches the production distribution/)).toBeDefined()
   })
@@ -353,6 +419,6 @@ describe("the class-balance warning", () => {
     })
     render(<Label />)
     await onFirstImage()
-    expect(screen.queryByText(/cannot be fitted from this balance/)).toBeNull()
+    expect(screen.queryByText(/Only .* samples were/)).toBeNull()
   })
 })

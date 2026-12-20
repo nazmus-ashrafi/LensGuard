@@ -18,7 +18,7 @@ function DialogContent({
 }: React.ComponentProps<typeof DialogPrimitive.Content>) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/40" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/65" />
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
@@ -28,7 +28,7 @@ function DialogContent({
         {...props}
       >
         {children}
-        <DialogPrimitive.Close className="absolute right-4 top-4 rounded-sm px-1 text-sm text-muted-foreground hover:text-foreground">
+        <DialogPrimitive.Close className="absolute right-4 top-4 rounded-xl border bg-card px-3 py-2.5 text-sm font-semibold hover:bg-muted">
           Close
         </DialogPrimitive.Close>
       </DialogPrimitive.Content>

@@ -19,11 +19,11 @@ describe("the keyboard contract", () => {
     expect(intentForKey("R")).toEqual({ kind: "reject" })
   })
 
-  it("uses vertical arrows only for navigation", () => {
-    expect(intentForKey("ArrowUp", 2)).toEqual({ kind: "select", index: 1 })
-    expect(intentForKey("ArrowDown", 2)).toEqual({ kind: "select", index: 3 })
-    expect(intentForKey("ArrowRight")).toBeNull()
-    expect(intentForKey("ArrowLeft")).toBeNull()
+  it("uses horizontal arrows only for navigation", () => {
+    expect(intentForKey("ArrowLeft", 2)).toEqual({ kind: "select", index: 1 })
+    expect(intentForKey("ArrowRight", 2)).toEqual({ kind: "select", index: 3 })
+    expect(intentForKey("ArrowDown")).toBeNull()
+    expect(intentForKey("ArrowUp")).toBeNull()
   })
 
   it("🔴 ignores every key it does not explicitly recognise", () => {

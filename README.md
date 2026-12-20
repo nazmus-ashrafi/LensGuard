@@ -311,6 +311,21 @@ lensguard studio my-project
 
 Studio shows the leaderboard, the decision and the evidence behind each candidate.
 If the leading interval overlaps another, LensGuard leaves those candidates unranked.
+
+Open **Methods** for the calculation rules and software versions saved with the run.
+Older reports may lack these details.
+
+To download vector figures, install the optional renderer in the same Python environment
+and restart Studio.
+
+```sh
+pip install "lensguard[figures]"
+```
+
+Choose **Export figure** beside a candidate. **Studio** follows the current theme.
+**Publication** uses a white background and a 3.5-inch column width. Both styles support
+PDF and SVG. Exports use the saved report and never run another evaluation.
+
 In Studio, **Select a gate** lets you choose a candidate for operational reasons such as
 runtime or compatibility. The candidate must have full coverage, a verified score direction
 and a held-out J interval entirely above zero. Nothing is selected by default.

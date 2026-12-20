@@ -21,7 +21,7 @@ it("uses the recorded origin for each candidate, including names shared with loc
       </ScoreSourceProvider>
     </TooltipProvider>,
   )
-  for (const label of ["Imported · DreamBench++", "Imported · Lab A", "Imported"]) {
+  for (const label of ["Imported from DreamBench++", "Imported from Lab A", "Imported"]) {
     expect(screen.getByText(label).className).toContain("bg-violet-")
   }
   expect(screen.getByText("Computed by LensGuard").className).toContain("bg-blue-")

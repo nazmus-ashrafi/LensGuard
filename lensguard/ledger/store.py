@@ -258,7 +258,7 @@ def latest_labels(conn: sqlite3.Connection) -> dict[str, sqlite3.Row]:
 # Restrict the blind list at the query boundary. The latest verdict may be NULL
 # when an older ledger contains a retraction.
 _LABEL_ROWS = """
-    SELECT s.sample_id, (
+    SELECT s.sample_id, s.image, (
         SELECT verdict FROM labels WHERE sample_id = s.sample_id
         ORDER BY label_id DESC LIMIT 1
     ) AS verdict FROM samples s

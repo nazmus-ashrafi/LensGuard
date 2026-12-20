@@ -132,7 +132,18 @@ export interface Deployment {
   error: string | null
 }
 
+export interface MeasurementMethods {
+  versions: { python: string; numpy: string; scipy: string; "scikit-learn": string }
+  calibration: string
+  threshold: string
+  validation: string
+  intervals: string
+  selection: string
+}
+
 export interface Report {
+  methods?: MeasurementMethods
+  lensguard_version?: string
   deployment?: Deployment
   score_provenance?: ScoreProvenance
   artifact_version: number
@@ -223,10 +234,10 @@ export class ApiError extends Error {
   }
 }
 
-async function get<T>(path: string): Promise<T> {
+async function getResponse(path: string, accept: string): Promise<Response> {
   let response: Response
   try {
-    response = await fetch(path, { headers: { Accept: "application/json" } })
+    response = await fetch(path, { headers: { Accept: accept } })
   } catch {
     // A stopped server is by far the likeliest cause, and it is fixable — so say that
     // rather than surfacing the browser's "Failed to fetch".
@@ -244,7 +255,34 @@ async function get<T>(path: string): Promise<T> {
       .catch(() => null)
     throw new ApiError(detail || `Request to ${path} failed (${response.status})`, response.status)
   }
+  return response
+}
+
+async function get<T>(path: string): Promise<T> {
+  const response = await getResponse(path, "application/json")
   return response.json() as Promise<T>
+}
+
+export async function downloadFigure(options: {
+  run_id: string
+  candidate: string
+  chart: string
+  split: string
+  style: string
+  format: string
+  dark: string
+}) {
+  const mime = options.format === "pdf" ? "application/pdf" : "image/svg+xml"
+  const response = await getResponse(`/api/figure?${new URLSearchParams(options)}`, mime)
+  const file = await response.blob()
+  if (!file.type.startsWith(mime)) throw new Error("Studio returned an unexpected file type.")
+  const url = URL.createObjectURL(file)
+  const link = document.createElement("a")
+  const split = options.chart === "matrix" ? `-${options.split}` : ""
+  link.href = url
+  link.download = `lensguard-${options.candidate}-${options.chart}${split}-${options.style}.${options.format}`
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 /** Only the selected image carries judgement context. */
@@ -264,7 +302,7 @@ export interface LabelCounts {
 export type Verdict = "accept" | "reject"
 
 export interface LabelQueue {
-  images: { sample_id: string; thumbnail_url: string; verdict: Verdict | null }[]
+  images: { sample_id: string; filename: string; thumbnail_url: string; verdict: Verdict | null }[]
   index: number
   page_size: number
   sample: QueuedSample | null

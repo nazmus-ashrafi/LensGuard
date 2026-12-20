@@ -1,185 +1,97 @@
-import { useMemo, useState } from "react"
-import { reportSampleDetails, type Sample } from "@/lib/api"
-import { Thumb } from "@/components/Thumb"
-import { Button } from "@/components/ui/button"
+import { useState } from "react"
+import { ArrowUpRight } from "lucide-react"
+import type { LeaderboardEntry, Sample } from "@/lib/api"
+import { count, pct } from "@/lib/format"
+import { Help } from "@/components/Help"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { ImageViewer } from "./ImageViewer"
 
-/**
- * The labelled corpus as a confusion matrix, one candidate at a time. Every cell is a button.
- *
- * **The four cells are not a new claim — they decompose the sensitivity and specificity
- * reported above**, so a reader can check one against the other on the same screen. That is
- * also why `gate` is read from the frozen artifact rather than recomputed here: a
- * browser-side recomputation could drift from the statistics it sits beside, and a matrix
- * contradicting the number above it discredits both.
- *
- * **The asymmetry is usually the finding.** A gate that blocks good work is wasteful; one
- * that waves bad work through has failed at its only job. Those are different cells, and
- * collapsing them into a single accuracy figure hides which way a metric fails.
- */
+const splits = { all: "Both splits", calibration: "Calibration", heldout: "Held-out" }
+const cells = [
+  { human: "ACCEPT", gate: true, title: "Both accepted", help: "The human accepted it and the gate agrees. No conflict." },
+  { human: "ACCEPT", gate: false, title: "Blocked by gate", help: "The gate is stricter than the person. It would have blocked work a human was happy with." },
+  { human: "REJECT", gate: true, title: "Passed by gate", help: "A human rejected this and the gate would have shipped it. For a quality gate, failing permissively can be the worse failure." },
+  { human: "REJECT", gate: false, title: "Both rejected", help: "The human rejected it and the gate agrees. No conflict." },
+] as const
 
-type Cell = { human: "ACCEPT" | "REJECT"; gate: boolean } | null
-type Split = "all" | "calibration" | "heldout"
+type Evidence = { entry: LeaderboardEntry; samples: Sample[] }
 
-/** Plain language, never TP/FP/TN/FN — the jargon hides which direction is dangerous. */
-function cellLabel(human: "ACCEPT" | "REJECT", gate: boolean): string {
-  if (human === "ACCEPT") return gate ? "Both accepted" : "Gate would have blocked it"
-  return gate ? "Gate would have passed it" : "Both rejected"
+function matches(sample: Sample, candidate: string, cell: typeof cells[number]) {
+  return sample.verdict === cell.human && sample.gate?.[candidate] === cell.gate
 }
 
-function cellHelp(human: "ACCEPT" | "REJECT", gate: boolean): string {
-  if (human === "ACCEPT" && gate) return "The human accepted it and the gate agrees. No conflict."
-  if (human === "ACCEPT" && !gate)
-    return "The gate is stricter than the person — it would have blocked work a human was happy with. Wasteful, but safe."
-  if (human === "REJECT" && gate)
-    return "The dangerous direction. A human rejected this and the gate would have shipped it. For a quality gate, failing permissively is the worse failure."
-  return "The human rejected it and the gate agrees. No conflict."
-}
-
-export function ConfusionMatrix({
-  samples,
-  candidate,
-}: {
-  samples: Sample[]
-  candidate: string
-}) {
-  const [cell, setCell] = useState<Cell>(null)
-  const [split, setSplit] = useState<Split>("all")
-
-  const scoped = useMemo(
-    () =>
-      samples.filter(
-        (s) => (split === "all" || s.split === split) && typeof s.gate?.[candidate] === "boolean",
-      ),
-    [samples, candidate, split],
-  )
-
-  const inCell = (human: "ACCEPT" | "REJECT", gate: boolean) =>
-    scoped.filter((s) => s.verdict === human && s.gate[candidate] === gate)
-
-  const selected = cell ? inCell(cell.human, cell.gate) : []
-  const unscored = samples.length - scoped.length
-
-  return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        {(["all", "calibration", "heldout"] as Split[]).map((s) => (
-          <Button
-            key={s}
-            size="sm"
-            variant={split === s ? "secondary" : "ghost"}
-            onClick={() => {
-              setSplit(s)
-              setCell(null)
-            }}
-          >
-            {s === "all" ? "Both splits" : s === "heldout" ? "Held-out" : "Calibration"}
-          </Button>
-        ))}
-        <span className="ml-auto text-xs text-muted-foreground">
-          {scoped.length} scored by {candidate}
-          {unscored > 0 && ` · ${unscored} not scored, so absent from the matrix`}
-        </span>
-      </div>
-
-      <div className="grid grid-cols-[auto_1fr_1fr] gap-px overflow-hidden rounded-md border border-border bg-border text-sm">
-        <div className="bg-background p-2" />
-        <div className="bg-background p-2 text-center text-xs font-medium text-muted-foreground">
-          Gate would pass
-        </div>
-        <div className="bg-background p-2 text-center text-xs font-medium text-muted-foreground">
-          Gate would fail
-        </div>
-
-        {(["ACCEPT", "REJECT"] as const).map((human) => (
-          <Row key={human} human={human} inCell={inCell} cell={cell} onPick={setCell} />
-        ))}
-      </div>
-
-      {cell && (
-        <div className="space-y-2 rounded-md border border-border p-4">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <div>
-              <h4 className="text-sm font-semibold">
-                {cellLabel(cell.human, cell.gate)} — {selected.length}
-              </h4>
-              <p className="max-w-prose text-xs text-muted-foreground">
-                {cellHelp(cell.human, cell.gate)}
-              </p>
-            </div>
-            <Button size="sm" variant="ghost" onClick={() => setCell(null)}>
-              Clear
-            </Button>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {selected.map((s) => (
-              <div key={s.sample_id} className="w-11">
-                <Thumb
-                  sampleId={s.sample_id}
-                  alt={s.prompt ?? s.sample_id}
-                  side="right"
-                  details={reportSampleDetails(s)}
-                />
-              </div>
-            ))}
-          </div>
-          {selected.length === 0 && (
-            <p className="text-xs text-muted-foreground">
-              No samples in this cell.
-            </p>
-          )}
-        </div>
-      )}
-    </div>
-  )
-}
-
-function Row({
-  human,
-  inCell,
-  cell,
-  onPick,
-}: {
-  human: "ACCEPT" | "REJECT"
-  inCell: (h: "ACCEPT" | "REJECT", g: boolean) => Sample[]
-  cell: Cell
-  onPick: (c: Cell) => void
-}) {
+export function Rate({ entry, samples, sensitivity }: Evidence & { sensitivity: boolean }) {
+  const h = entry.heldout
+  const rate = sensitivity ? h.sensitivity : h.specificity
+  const total = sensitivity ? h.accepts : h.rejects
+  const correct = count(rate, total)
+  if (correct === null) return <span className="text-sm">Undefined · {total} {sensitivity ? "accepted" : "rejected"}</span>
+  const cell = sensitivity ? cells[0] : cells[3]
+  const group = samples.filter(s => s.split === "heldout" && matches(s, entry.candidate, cell))
+  const label = `${correct} of ${total}`
   return (
     <>
-      <div className="bg-background p-2 text-xs font-medium text-muted-foreground">
-        Human {human === "ACCEPT" ? "accepted" : "rejected"}
-      </div>
-      {[true, false].map((gate) => {
-        const rows = inCell(human, gate)
-        const agrees = (human === "ACCEPT") === gate
-        const active = cell?.human === human && cell?.gate === gate
-        return (
-          <Tooltip key={String(gate)}>
-            <TooltipTrigger asChild>
-              <button
-                type="button"
-                onClick={() => onPick(active ? null : { human, gate })}
-                className={[
-                  "bg-background p-3 text-center transition-colors",
-                  agrees
-                    ? "hover:bg-emerald-500/10"
-                    : "bg-destructive/5 hover:bg-destructive/15",
-                  active ? "ring-2 ring-inset ring-primary" : "",
-                ].join(" ")}
-              >
-                <div className="font-mono text-lg font-semibold tabular-nums">{rows.length}</div>
-                <div className="text-[11px] leading-tight text-muted-foreground">
-                  {cellLabel(human, gate)}
-                </div>
-              </button>
-            </TooltipTrigger>
-            <TooltipContent className="max-w-xs text-left text-xs font-normal leading-relaxed">
-              {cellHelp(human, gate)}
-            </TooltipContent>
-          </Tooltip>
-        )
-      })}
+      <strong className="block text-lg">{pct(rate)}</strong>
+      {correct && group.length === correct ? (
+        <ImageViewer {...cell} split={splits.heldout} entry={entry} samples={group}>
+          <button className="studio-link">{label}</button>
+        </ImageViewer>
+      ) : <span>{label}</span>}
     </>
+  )
+}
+
+export function ConfusionMatrix({ samples, entry }: Evidence) {
+  const [split, setSplit] = useState<keyof typeof splits>("all")
+  const scoped = samples.filter(s => split === "all" || s.split === split)
+  const scored = scoped.filter(s => typeof s.gate?.[entry.candidate] === "boolean")
+  const missing = scoped.length - scored.length
+  return (
+    <div className="min-w-0 space-y-4">
+      <div className="flex flex-wrap items-center gap-1">
+        <h4 className="font-semibold">Verdict comparison</h4>
+        <Help title="verdict comparison">
+          <p>The rows show the human verdict. The columns show what the gate would do at the fitted threshold. Choose a number to inspect the images behind it.</p>
+          <p>Both splits combines the calibration and held-out images. Only the held-out results measure performance on images left out of fitting.</p>
+        </Help>
+        <span className="ml-auto text-sm text-muted-foreground">{scored.length} images</span>
+      </div>
+      <div className="inline-flex flex-wrap rounded-xl border p-0.5 text-sm font-semibold">
+        {(Object.keys(splits) as (keyof typeof splits)[]).map(key => (
+          <button key={key} aria-pressed={key === split} onClick={() => setSplit(key)}
+            className={`min-h-9 rounded-lg border px-2 sm:px-3 ${key === split ? "silver-control" : "border-transparent text-muted-foreground hover:bg-muted"}`}>
+            {splits[key]}
+          </button>
+        ))}
+      </div>
+      {missing > 0 && <p className="text-sm">{missing} images lack a recorded decision and are absent from the matrix.</p>}
+      <div className="grid grid-cols-[.65fr_1fr_1fr] items-center gap-2 text-center text-sm text-muted-foreground">
+        <span /><span>Gate passes</span><span>Gate blocks</span>
+        {cells.map((cell, i) => {
+          const group = scored.filter(s => matches(s, entry.candidate, cell))
+          const agree = i === 0 || i === 3
+          const button = (
+            <button disabled={!group.length}
+              className={`relative flex min-h-24 flex-col items-center justify-center gap-1 self-stretch rounded-xl border px-1 pt-2 text-foreground ${agree ? "bg-background enabled:hover:border-emerald-500/60 enabled:hover:bg-emerald-500/10" : "bg-red-500/5 enabled:hover:border-red-400/70 enabled:hover:bg-red-500/10"}`}>
+              {!!group.length && <ArrowUpRight size={15} className="absolute top-1.5 right-1.5 text-muted-foreground" />}
+              <strong className="text-2xl">{group.length}</strong>{cell.title}
+            </button>
+          )
+          return (
+            <div className="contents" key={cell.title}>
+              {i % 2 === 0 && <span className="text-left">Human {i === 0 ? "accepted" : "rejected"}</span>}
+              {group.length ? (
+                <Tooltip delayDuration={250}>
+                  <ImageViewer {...cell} entry={entry} split={splits[split]} samples={group}>
+                    <TooltipTrigger asChild>{button}</TooltipTrigger>
+                  </ImageViewer>
+                  <TooltipContent className="max-w-72 text-sm">{cell.help}</TooltipContent>
+                </Tooltip>
+              ) : button}
+            </div>
+          )
+        })}
+      </div>
+    </div>
   )
 }

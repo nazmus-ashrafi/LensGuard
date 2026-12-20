@@ -13,7 +13,7 @@ export function ThemeToggle() {
   }
 
   return (
-    <Button type="button" variant="outline" size="icon" aria-label={label} title={label} onClick={toggleTheme}>
+    <Button type="button" variant="ghost" size="icon-lg" className="ml-auto justify-end text-muted-foreground hover:bg-transparent dark:hover:bg-transparent [&_svg]:size-5" aria-label={label} title={label} onClick={toggleTheme}>
       {isDark ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
     </Button>
   )

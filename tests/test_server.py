@@ -424,7 +424,8 @@ class TestTheQueueCannotLeakAScore:
         assert len(body["images"]) == 4
         assert body["locked"]
         for image in body["images"]:
-            assert set(image) == {"sample_id", "thumbnail_url", "verdict"}
+            assert set(image) == {"sample_id", "filename", "thumbnail_url", "verdict"}
+            assert image["filename"] == f"{image['sample_id']}.png"
             assert image["thumbnail_url"] == f"/api/images/{image['sample_id']}"
         assert "split" not in json.dumps(body)
         serialised = json.dumps(body)

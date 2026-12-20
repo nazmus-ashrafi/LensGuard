@@ -14,7 +14,7 @@ export function ScoreBadge({ candidate }: { candidate: string }) {
   let colour = "border-border bg-muted text-muted-foreground"
 
   if (entry?.origin === "imported") {
-    label = entry.source ? `Imported · ${entry.source}` : "Imported"
+    label = entry.source ? `Imported from ${entry.source}` : "Imported"
     description = entry.source
       ? "The source was declared at import. LensGuard cannot independently verify it."
       : "These scores came from a CSV without a declared source."
@@ -31,7 +31,7 @@ export function ScoreBadge({ candidate }: { candidate: string }) {
         <Badge
           variant="outline"
           tabIndex={0}
-          className={`my-1 flex max-w-full cursor-help rounded-md px-1.5 py-0.5 text-left font-sans text-[11px] leading-tight whitespace-normal normal-case tracking-normal [overflow-wrap:anywhere] ${colour}`}
+          className={`my-1 flex max-w-full cursor-help rounded-md px-1.5 py-0.5 text-left font-sans text-sm leading-tight whitespace-normal normal-case tracking-normal [overflow-wrap:anywhere] ${colour}`}
         >
           {label}
         </Badge>

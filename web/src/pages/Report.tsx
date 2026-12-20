@@ -9,47 +9,18 @@ import { ErrorNote } from "@/components/ErrorNote"
 import { ScoreBadge, ScoreSourceProvider } from "@/components/ScoreBadge"
 import { LoadingState, EmptyState } from "@/components/PageState"
 import { SeparationPlot } from "@/components/evaluation/SeparationPlot"
-import { ConfusionMatrix } from "@/components/evaluation/ConfusionMatrix"
+import { ConfusionMatrix, Rate } from "@/components/evaluation/ConfusionMatrix"
 import { RocCurve } from "@/components/evaluation/RocCurve"
-import { HeldOutMeter, MeterScale, NotMeasured } from "@/components/evaluation/HeldOutMeter"
+import { outcome, outcomes, thresholdText } from "@/lib/results"
+import { HeldOutMeter, MeterScale, Verdict } from "@/components/evaluation/HeldOutMeter"
 import { GateActions } from "@/components/evaluation/GateActions"
+import { FigureExport } from "@/components/evaluation/FigureExport"
+import { Methods } from "@/components/evaluation/Methods"
 import { ReadingGuide } from "@/components/evaluation/ReadingGuide"
-import { count, pct, signed } from "@/lib/format"
+import { pct, signed } from "@/lib/format"
 
-/**
- * How well each candidate agrees with the human verdicts, and whether any beats chance.
- *
- * Every number here is read from the frozen artifact, never recomputed in the browser: a
- * page that re-derives what it displays can drift from what was actually frozen, and then
- * the page and the record disagree about what was measured.
- *
- * The decision card sits above the per-candidate detail rather than in a footer. A reader who
- * stops after the leaderboard must still see whether there is one winner, several supported
- * candidates, or none, because the leaderboard alone invites a ranking the evidence may not.
- */
-
-function Verdict({ entry }: { entry: LeaderboardEntry }) {
-  if (!entry.applicable) {
-    return (
-      <span className="block max-w-64 text-xs leading-snug text-muted-foreground">
-        {entry.skipped_reason}
-      </span>
-    )
-  }
-  const h = entry.heldout
-  const label = h.j_low === null || h.j_high === null ? "CI unavailable"
-    : h.beats_chance ? "CI above 0" : h.j_high < 0 ? "CI below 0" : "CI includes 0"
-  return (
-    <div className="text-sm">
-      <span className={h.beats_chance ? "font-bold text-emerald-600 dark:text-emerald-400" : "font-bold"}>
-        {label}
-      </span>
-      {entry.ties_with.length > 0 && (
-        <div className="text-xs text-muted-foreground">Overlaps {entry.ties_with.join(", ")}</div>
-      )}
-    </div>
-  )
-}
+import { HeaderActions } from "@/components/Layout"
+import { Help } from "@/components/Help"
 
 function calibrationNote({ sensitivity, specificity, youden_j }: LeaderboardEntry["calibration"]) {
   if (sensitivity === 0 && specificity === 1) return "The fitted rule rejected every calibration image."
@@ -58,22 +29,6 @@ function calibrationNote({ sensitivity, specificity, youden_j }: LeaderboardEntr
   return null
 }
 
-/** One held-out rate with the images behind it; a class with no images has no rate. */
-function RateLine({ label, rate, n, noun }: { label: string; rate: number | null; n: number; noun: string }) {
-  return (
-    <div className="whitespace-nowrap">
-      {label}{" "}
-      {rate === null ? `undefined (no ${noun} images)` : `${pct(rate)} (${count(rate, n)}/${n})`}
-    </div>
-  )
-}
-
-/**
- * A candidate's own account of itself, from `lensguard.yaml`.
- *
- * Renders nothing when the project declared none — an invented explanation would be worse
- * than an absent one, since the whole point is stating a limit the author knows about.
- */
 function Explanation({ project, candidate }: { project: Project; candidate: string }) {
   const entry = project.explanations.find((x) => x.candidate === candidate)
   if (!entry) return null
@@ -89,14 +44,6 @@ function Explanation({ project, candidate }: { project: Project; candidate: stri
   )
 }
 
-/** The left-edge accent that colours a candidate card by its held-out verdict, matching the
- *  leaderboard's Verdict column so the cards can be scanned by outcome before being read. */
-function verdictAccent(entry: LeaderboardEntry): string {
-  if (entry.heldout.beats_chance) return "border-l-emerald-500/60"
-  if (entry.ties_with.length > 0) return "border-l-amber-500/60"
-  return "border-l-destructive/60"
-}
-
 export function Report({ project }: { project: Project }) {
   const report = useAsync(getReport)
 
@@ -105,6 +52,7 @@ export function Report({ project }: { project: Project }) {
   if (!report.data)
     return (
       <EmptyState title="No bake-off has run yet.">
+        <p>{project.name}</p>
         Run <code className="font-mono">lensguard bake-off</code> in the project directory, then reload.
       </EmptyState>
     )
@@ -116,38 +64,9 @@ export function Report({ project }: { project: Project }) {
   )
 }
 
-function ReportContent({ report: r, project }: { report: FrozenReport; project: Project }) {
-  const usable = r.leaderboard.filter((e) => e.applicable)
-  const leader = usable.find((e) => e.heldout.beats_chance)
-  // The reading guide is taught on the first row that has a held-out result.
-  const guideRow = usable.find((e) => e.heldout.youden_j !== null)
-  const listNames = (names: string[]) =>
-    new Intl.ListFormat("en", { type: "conjunction" }).format(names)
-
+function Warnings({ r }: { r: FrozenReport }) {
   return (
-    <section className="space-y-8">
-      <header className="space-y-2">
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h2 className="text-lg font-semibold">{r.project ?? "Report"}</h2>
-          <span className="text-sm text-muted-foreground">
-            {r.corpus.labelled} labelled · {r.corpus.calibration} calibration /{" "}
-            {r.corpus.heldout} held-out
-          </span>
-          <span className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground">
-            frozen {r.derived_at.slice(0, 10)}
-          </span>
-          {guideRow && (
-            <span className="ml-auto">
-              <ReadingGuide entry={guideRow} verdict={<Verdict entry={guideRow} />} />
-            </span>
-          )}
-        </div>
-        <p className="max-w-prose text-sm text-muted-foreground">
-          LensGuard fits each threshold on calibration images and measures agreement on held-out
-          images. Youden's J is sensitivity + specificity − 1. The chance benchmark is J = 0.
-        </p>
-      </header>
-
+    <>
       {!r.demo &&
         (r.corpus.label_provenance === "imported" || r.corpus.label_provenance === "mixed") && (
         <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-4 text-sm">
@@ -177,109 +96,6 @@ function ReportContent({ report: r, project }: { report: FrozenReport; project: 
         </div>
       )}
 
-      {/* The leaderboard. */}
-      <div className="overflow-x-auto">
-        <table className="min-w-[620px] text-left">
-          <thead>
-            <tr className="text-xs uppercase tracking-wide text-muted-foreground">
-              <th className="pb-2 pr-4 align-bottom font-medium">Candidate</th>
-              <th className="w-[420px] min-w-[320px] pb-2 pr-8 align-bottom font-medium">
-                Held-out J · 95% CI
-                <MeterScale />
-              </th>
-              <th className="pb-2 pr-6 align-bottom font-medium">Sensitivity / Specificity</th>
-              <th className="pb-2 align-bottom font-medium">Verdict</th>
-            </tr>
-          </thead>
-          <tbody>
-            {r.leaderboard.map((e) => (
-              <tr key={e.candidate} className="border-t border-border align-middle">
-                <td className="whitespace-nowrap py-3 pr-4">
-                  <span className="font-mono text-sm font-semibold">{e.candidate}</span>
-                  {e.coverage > 0 && <ScoreBadge candidate={e.candidate} />}
-                  {e.applicable && e.threshold !== null && (
-                    <div className="text-xs text-muted-foreground">
-                      threshold {e.rating_rule ? e.threshold : e.threshold.toFixed(4)}
-                      {e.rating_rule && <span className="block">{e.rating_rule}</span>}
-                    </div>
-                  )}
-                </td>
-                <td className="py-3 pr-8">
-                  {e.applicable ? (
-                    <HeldOutMeter p={e.heldout} />
-                  ) : (
-                    <NotMeasured>
-                      not measured · {e.coverage}/{e.total} scored
-                    </NotMeasured>
-                  )}
-                </td>
-                <td className="py-3 pr-6">
-                  {e.applicable && (
-                    <div className="text-xs tabular-nums text-muted-foreground">
-                      <RateLine label="sensitivity" rate={e.heldout.sensitivity} n={e.heldout.accepts} noun="accepted" />
-                      <RateLine label="specificity" rate={e.heldout.specificity} n={e.heldout.rejects} noun="rejected" />
-                    </div>
-                  )}
-                </td>
-                <td className="py-3">
-                  <Verdict entry={e} />
-                  {e.applicable && (
-                    <div className="text-xs text-amber-700 dark:text-amber-400">
-                      {calibrationNote(e.calibration)}
-                    </div>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {r.interval_method && (
-          <p className="pt-2 text-xs text-muted-foreground">95% CI: {r.interval_method}.</p>
-        )}
-      </div>
-
-      {/* The decision, stated plainly. */}
-      {r.honesty.no_candidate_beat_chance ? (
-        <div className="space-y-2 rounded-md border border-destructive/50 bg-destructive/5 p-4">
-          <h3 className="text-base font-semibold">No held-out J interval lies entirely above 0</h3>
-          <p className="text-sm">
-            LensGuard froze no gate. Further evaluation requires a new project with fresh held-out images.
-          </p>
-        </div>
-      ) : !r.chosen && leader ? (
-        <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/5 p-4">
-          <h3 className="text-base font-semibold">Overlapping intervals · No automatic selection</h3>
-          <p className="text-sm">
-            The interval for <span className="font-mono">{leader.candidate}</span> overlaps the{" "}
-            {leader.ties_with.length === 1 ? "interval" : "intervals"} for{" "}
-            <span className="font-mono">{listNames(leader.ties_with)}</span>.
-            LensGuard leaves these candidates unranked under its overlap rule.
-          </p>
-          {r.honesty.labels_to_separate && (
-            <p className="text-sm">
-              If the observed gap persists, a rough estimate is{" "}
-              <span className="font-medium">{r.honesty.labels_to_separate} more labels</span>{" "}
-              in a new project for non-overlapping intervals. The gap may change or disappear.
-            </p>
-          )}
-          <GateActions report={r} root={project.root} />
-        </div>
-      ) : (
-        r.chosen && (
-          <div className="space-y-2 rounded-md border border-emerald-500/40 bg-emerald-500/5 p-4">
-            <h3 className="text-base font-semibold">
-              {r.chosen.candidate} at {r.chosen.threshold.toFixed(4)}
-            </h3>
-            <ScoreBadge candidate={r.chosen.candidate} />
-            <GateActions report={r} root={project.root} />
-          </div>
-        )
-      )}
-
-      <div className="space-y-3">
-        {r.honesty.selection_effect && (
-          <p className="text-sm text-muted-foreground">{r.honesty.selection_effect}</p>
-        )}
         {r.holdout_queries.length > 1 && (
           <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-4 text-sm">
             <span className="font-semibold">⚠ The held-out split has been read</span>{" "}
@@ -287,115 +103,211 @@ function ReportContent({ report: r, project }: { report: FrozenReport; project: 
             reflect earlier results.
           </div>
         )}
-        {r.honesty.majority_baseline !== null && (
-          <p className="text-xs text-muted-foreground">
-            A rule that always returns the majority class would agree with{" "}
-            {pct(r.honesty.majority_baseline)} of the verdicts. J is reported instead of
-            accuracy because accuracy credits such a rule.
-          </p>
-        )}
-      </div>
+    </>
+  )
+}
 
-      {/* Per-candidate evidence. */}
-      <div className="space-y-5">
-        <h3 className="text-base font-semibold">Class separation by candidate</h3>
-        <p className="max-w-prose text-sm text-muted-foreground">
-          Each point is one sample; no binning, smoothing or averaging is applied. The plots
-          use the calibration split, on which each threshold was fitted, and therefore show
-          each candidate at its most favourable.
-        </p>
-        {usable.map((e) => (
-          <div
-            key={e.candidate}
-            className={`space-y-4 rounded-md border border-l-4 border-border bg-muted/20 p-4 ${verdictAccent(e)}`}
-          >
-            <div className="space-y-1.5">
-              <div className="flex flex-wrap items-baseline gap-x-3">
-                <div>
-                  <h4 className="font-mono text-sm font-semibold">{e.candidate}</h4>
-                  <ScoreBadge candidate={e.candidate} />
-                </div>
-                <Verdict entry={e} />
-                <span className="ml-auto text-xs text-muted-foreground">
-                  calibration J {signed(e.calibration.youden_j)} → held-out{" "}
-                  {signed(e.heldout.youden_j)}
-                </span>
-              </div>
-              {/* The held-out numbers surfaced on the card itself, so it reads on its own
-                  without scrolling back to the leaderboard: the same meter and scale as the
-                  leaderboard, from the same frozen artifact. */}
-              <div className="flex flex-wrap items-end gap-x-8 gap-y-2 pt-1">
-                <div className="w-[420px] max-w-full">
-                  <div className="text-[11px] uppercase tracking-wide text-muted-foreground">
-                    Held-out J · 95% CI
-                    <MeterScale />
-                  </div>
-                  <HeldOutMeter p={e.heldout} />
-                </div>
-                <div className="pb-3 font-mono text-xs tabular-nums text-muted-foreground">
-                  sens/spec {pct(e.heldout.sensitivity)} / {pct(e.heldout.specificity)}
-                  {e.threshold !== null && (
-                    <>
-                      <br />
-                      threshold {e.rating_rule ? e.threshold : e.threshold.toFixed(4)}
-                      {e.rating_rule && <span className="block">{e.rating_rule}</span>}
-                    </>
-                  )}
-                </div>
-              </div>
-              {/* What this candidate measures and — the half that matters — what it is
-                  blind to. Declared per project in lensguard.yaml, so the Report can
-                  explain any project's candidates rather than the three the demo app
-                  happened to use. A score shown without its blind spot invites more trust
-                  than it has earned. */}
-              <Explanation project={project} candidate={e.candidate} />
-              {e.judge && (
-                <details className="mt-2 text-sm">
-                  <summary className="cursor-pointer">Judge prompt and settings</summary>
-                  <p className="my-2 whitespace-pre-wrap break-words">{e.judge.judge_prompt}</p>
-                  <p>Image order · {e.judge.images.join(" → ")}</p>
-                  <p>Ollama {e.judge.ollama_version} · temperature {e.judge.options.temperature}</p>
-                  <p className="break-all font-mono text-xs">Model digest · {e.judge.digest}</p>
-                  <p>Score = (rating − 1) / 4. LensGuard fits the threshold on calibration data.</p>
-                </details>
-              )}
-            </div>
+function Conclusion({ r }: { r: FrozenReport }) {
+  const measured = r.leaderboard.filter(e => e.applicable && e.heldout.youden_j !== null)
+  const supported = measured.filter(e => e.heldout.beats_chance)
+  const leader = supported[0]
+  const n = r.leaderboard.length
+  const all = n === supported.length
+  const tied = !r.chosen && leader?.ties_with.length > 0
+  const names = new Intl.ListFormat("en").format(leader?.ties_with ?? [])
+  const allOverlap = all && supported.every(e => e.ties_with.length === n - 1)
+  let headline = `${supported.length} of ${n} candidates beat chance`
+  if (!measured.length) headline = "No held-out J available"
+  else if (!leader) headline = "No candidate clearly beat chance"
+  else if (n === 1) headline = `${leader.candidate} beats chance`
+  else if (all) headline = n === 2 ? "Both candidates beat chance" : `All ${n === 3 ? "three" : n} candidates beat chance`
 
-            {/* The scatter takes the full width — its job is the horizontal spread of scores,
-                which a half-width column would cramp. */}
-            <SeparationPlot
-              samples={r.samples.filter((s) => s.split === "calibration")}
-              candidate={e.candidate}
-              threshold={e.threshold ?? 0}
-            />
-
-            {/* ROC and the confusion matrix are both compact and roughly square, so they sit
-                side by side to save vertical space; they stack on narrow screens. */}
-            {e.roc ? (
-              <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
-                <RocCurve roc={e.roc} candidate={e.candidate} heldoutPerf={e.heldout} />
-                <ConfusionMatrix samples={r.samples} candidate={e.candidate} />
-              </div>
-            ) : (
-              <ConfusionMatrix samples={r.samples} candidate={e.candidate} />
-            )}
-          </div>
-        ))}
-      </div>
-
-      <p className="text-xs text-muted-foreground">
-        Project at <code className="font-mono">{project.root}</code>.{" "}
-        Artifact v{r.artifact_version}, derived {r.derived_at.slice(0, 10)}. {r.demo ? (
-          <>LensGuard converted DreamBench++ human ratings to binary verdicts and
-            assigned the calibration and held-out sets.</>
-        ) : r.corpus.split_freeze ? (
-          <>
-            LensGuard froze the split before recording verdicts in this project.
-          </>
+  return (
+    <section className="grid items-center gap-5 rounded-2xl border bg-card p-5 sm:p-6 lg:grid-cols-[32%_1fr]">
+      <h2 className="text-2xl leading-tight font-bold tracking-tight lg:max-w-[15rem]">
+        {headline}{" "}
+        {tied && <Help title="overlapping intervals">
+          <p>The interval for {leader.candidate} overlaps {names}. LensGuard leaves these candidates unranked under its overlap rule.</p>
+          {r.honesty.labels_to_separate && <p>If the observed gap persists, a rough estimate is {r.honesty.labels_to_separate} more labels in a new project for non-overlapping intervals. The gap may change or disappear.</p>}
+        </Help>}
+      </h2>
+      <div className="space-y-1.5 border-t pt-4 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
+        {r.chosen ? (
+          <p>LensGuard selected <strong>{r.chosen.candidate}</strong> at a threshold of {r.chosen.threshold}. Scores at or {r.chosen.higher_is_better ? "above" : "below"} it pass.</p>
+        ) : tied ? (
+          <p>{allOverlap ? "Their 95% confidence intervals overlap, so LensGuard cannot rank them or select one automatically." :
+            `The 95% confidence interval for ${leader.candidate} overlaps ${names}. LensGuard cannot rank those candidates or select one automatically.`}</p>
         ) : (
-          <>The split arrived with the imported corpus; LensGuard did not assign it.</>
+          <p>LensGuard froze no gate. Further evaluation requires a new project with fresh held-out images.</p>
         )}
-      </p>
+        {(r.honesty.selection_effect || measured.length > 1) && <p className="text-sm text-muted-foreground">
+          Choosing the highest held-out J tends to overstate the selected candidate’s performance on new images.
+        </p>}
+      </div>
     </section>
+  )
+}
+
+function Results({ r }: { r: FrozenReport }) {
+  return (
+    <section className="space-y-3">
+      <div className="flex flex-wrap items-center gap-1">
+        <h2 className="text-xl font-semibold tracking-tight">Held-out results</h2>
+        <Help title="held-out results">
+          <p>LensGuard fits each threshold on calibration images and measures agreement on held-out images. Youden’s J is sensitivity + specificity − 1. The chance benchmark is J = 0.</p>
+          {r.honesty.majority_baseline !== null && <p>A rule that always returns the majority class would agree with {pct(r.honesty.majority_baseline)} of the verdicts. J is reported instead of accuracy because accuracy credits such a rule.</p>}
+        </Help>
+        <span className="ml-auto flex items-center gap-2 text-sm text-muted-foreground">
+          <span className="size-2.5 rounded-full bg-foreground" /> Youden’s J
+          <span className="ml-2 h-0.5 w-6 bg-emerald-500" /> 95% confidence interval
+        </span>
+      </div>
+      <div className="overflow-hidden rounded-2xl border bg-card">
+        <table className="block w-full table-fixed text-left text-sm tabular-nums lg:table">
+          <thead className="hidden bg-muted text-muted-foreground lg:table-header-group">
+            <tr className="[&_th]:px-2 [&_th]:py-3.5 [&_th]:font-medium">
+              <th className="w-[14%] pl-5!">Candidate</th>
+              <th className="w-[23%]"><MeterScale /></th>
+              <th className="w-[13%]">J and 95% CI</th>
+              <th>Sensitivity</th><th>Specificity</th><th className="w-[13%]">Verdict</th>
+              <th className="w-[14%]">Overlaps with</th>
+            </tr>
+          </thead>
+          <tbody className="block lg:table-row-group">
+            {r.leaderboard.map(e => {
+              const h = e.heldout
+              const note = e.applicable && calibrationNote(e.calibration)
+              return (
+                <tr key={e.candidate} className="grid grid-cols-2 items-center gap-3 border-t p-4 first:border-t-0 lg:table-row lg:[&_td]:px-2 lg:[&_td]:py-3.5 [&_td>small]:block [&_td>small]:text-sm [&_td>small]:text-muted-foreground lg:[&_td>small]:hidden">
+                  <td className="col-span-2 lg:pl-5!">
+                    {e.applicable ? <>
+                      <a className="studio-link text-lg" href={`#candidate-${encodeURIComponent(e.candidate)}`}>{e.candidate}</a>
+                      <div className="text-muted-foreground">Threshold {thresholdText(e)}</div>
+                      {e.rating_rule && <div>{e.rating_rule}</div>}
+                    </> : <strong>{e.candidate}</strong>}
+                  </td>
+                  {e.applicable ? <>
+                    <td className="relative col-span-2 lg:before:absolute lg:before:inset-y-0 lg:before:left-1/2 lg:before:border-l lg:before:border-dashed lg:before:border-muted-foreground/40">
+                      <div className="lg:hidden"><MeterScale /></div>
+                      <HeldOutMeter p={h} />
+                    </td>
+                    <td className="col-span-2">
+                      <small>J and 95% CI</small>
+                      <strong className="block text-lg">{signed(h.youden_j)}</strong>
+                      <span className="text-muted-foreground">{signed(h.j_low)} to {signed(h.j_high)}</span>
+                    </td>
+                    <td><small>Sensitivity</small><Rate entry={e} samples={r.samples} sensitivity /></td>
+                    <td><small>Specificity</small><Rate entry={e} samples={r.samples} sensitivity={false} /></td>
+                    <td><small>Verdict</small><Verdict p={h} />{note && <p className="text-amber-700 dark:text-amber-400">{note}</p>}</td>
+                    <td><small>Overlaps with</small>{e.ties_with.join(", ") || (outcome(h) === outcomes.missing ? "Unavailable" : "None")}</td>
+                  </> : (
+                    <td colSpan={6} className="col-span-2">Not measured · {e.coverage}/{e.total} scored · {e.skipped_reason}</td>
+                  )}
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
+}
+
+function Source({ r, project }: { r: FrozenReport; project: Project }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-1">
+        {r.demo ? <strong className="rounded-md border border-violet-500/30 bg-violet-500/10 px-2 py-1 font-medium text-violet-800 dark:text-violet-300">
+          Imported scores and human ratings from DreamBench++
+        </strong> : <span>Report details</span>}
+        <Help title="report details">
+          {r.demo ? <>
+            <p>The source was declared at import. LensGuard cannot independently verify it or whether reviewers saw scores.</p>
+            <p>LensGuard converted DreamBench++ human ratings to binary verdicts and assigned the calibration and held-out sets.</p>
+          </> : <p>{r.corpus.split_freeze ? "LensGuard froze the split before recording verdicts in this project." : "The split arrived with the imported corpus. LensGuard did not assign it."}</p>}
+          <p>{r.corpus.verdicts.accept ?? 0} images were accepted and {r.corpus.verdicts.reject ?? 0} rejected.</p>
+          {!r.interval_method && <p>This saved report does not identify its interval method.</p>}
+          <p>Project at <code>{project.root}</code>. Artifact v{r.artifact_version}, derived {r.derived_at.slice(0, 10)}.</p>
+        </Help>
+        {r.interval_method && <span>95% CI · {r.interval_method}</span>}
+      </div>
+      {r.deployment?.error && <p>Gate export unavailable. {r.deployment.error}</p>}
+    </div>
+  )
+}
+
+function Candidate({ e, r, project }: { e: LeaderboardEntry; r: FrozenReport; project: Project }) {
+  const h = e.heldout
+  return (
+    <article id={`candidate-${e.candidate}`} className={`scroll-mt-4 space-y-5 rounded-2xl border border-l-[3px] bg-card p-4 sm:p-7 ${outcome(h).edge}`}>
+      <div className="flex flex-wrap items-center gap-x-8 gap-y-2">
+        <div className="min-w-0">
+          <h3 className="text-xl font-bold">{e.candidate}</h3>
+          <ScoreBadge candidate={e.candidate} />
+        </div>
+        <div className="text-sm">
+          <Verdict p={h} />
+          {!!e.ties_with.length && <p className="text-muted-foreground">Overlaps with {e.ties_with.join(", ")}</p>}
+        </div>
+        <span className="ml-auto text-sm text-muted-foreground">
+          Calibration J {signed(e.calibration.youden_j)}　→　Held-out {signed(h.youden_j)}
+        </span>
+        {r.run_id && <FigureExport entry={e} runId={r.run_id} />}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-9 gap-y-3 border-y py-4 text-sm text-muted-foreground tabular-nums [&_strong]:block [&_strong]:text-lg [&_strong]:text-foreground">
+        <div className="mr-auto w-full max-w-[22rem]"><MeterScale /><HeldOutMeter p={h} /></div>
+        <div>Held-out J · 95% CI<strong>{signed(h.youden_j)}　[{signed(h.j_low)}, {signed(h.j_high)}]</strong></div>
+        <div>Sensitivity<strong>{pct(h.sensitivity)}</strong></div>
+        <div>Specificity<strong>{pct(h.specificity)}</strong></div>
+        <div>Threshold<strong>{thresholdText(e)}</strong>{e.rating_rule}</div>
+      </div>
+      <Explanation project={project} candidate={e.candidate} />
+      {e.judge && (
+        <details className="mt-2 text-sm">
+          <summary className="cursor-pointer">Judge prompt and settings</summary>
+          <p className="my-2 whitespace-pre-wrap break-words">{e.judge.judge_prompt}</p>
+          <p>Image order · {e.judge.images.join(" → ")}</p>
+          <p>Ollama {e.judge.ollama_version} · temperature {e.judge.options.temperature}</p>
+          <p className="break-all font-mono text-xs">Model digest · {e.judge.digest}</p>
+          <p>Score = (rating − 1) / 4. LensGuard fits the threshold on calibration data.</p>
+        </details>
+      )}
+      {e.threshold !== null && <SeparationPlot samples={r.samples.filter(s => s.split === "calibration")} candidate={e.candidate} threshold={e.threshold} />}
+      <div className={`grid gap-8 border-t pt-5 ${e.roc ? "lg:grid-cols-2" : ""}`}>
+        {e.roc && <RocCurve roc={e.roc} candidate={e.candidate} heldoutPerf={h} />}
+        <ConfusionMatrix samples={r.samples} entry={e} />
+      </div>
+    </article>
+  )
+}
+
+function ReportContent({ report: r, project }: { report: FrozenReport; project: Project }) {
+  const usable = r.leaderboard.filter(e => e.applicable)
+  const guide = usable.find(e => outcome(e.heldout) !== outcomes.missing) ?? usable[0]
+  return (
+    <div className="space-y-6">
+      {guide && <HeaderActions><ReadingGuide entry={guide} /></HeaderActions>}
+      <div className="space-y-2">
+        <h1 className="text-3xl font-bold tracking-tight">{r.project ?? project.name ?? "Report"}</h1>
+        <p className="text-muted-foreground">{r.corpus.labelled} labelled images · {r.corpus.calibration} calibration · {r.corpus.heldout} held-out · Frozen {r.derived_at.slice(0, 10)}</p>
+      </div>
+      <Conclusion r={r} />
+      <Warnings r={r} />
+      <div className="space-y-2">
+        <Results r={r} />
+        <Source r={r} project={project} />
+        <Methods report={r} />
+      </div>
+      {!r.deployment?.error && !r.honesty.no_candidate_beat_chance && <GateActions report={r} root={project.root} />}
+      {!!usable.length && <>
+        <div className="flex items-center gap-1 border-t pt-5">
+          <h2 className="text-xl font-semibold tracking-tight">Candidate details</h2>
+          <Help title="candidate details">
+            <p>Each point is one sample. No binning, smoothing or averaging is applied. The plots use the calibration split, on which each threshold was fitted, and therefore show each candidate at its most favourable.</p>
+          </Help>
+        </div>
+        {usable.map(e => <Candidate key={e.candidate} e={e} r={r} project={project} />)}
+      </>}
+    </div>
   )
 }
