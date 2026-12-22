@@ -91,8 +91,9 @@ export function SeparationPlot({
               // them, and its default text colour is grey: name the line's amber explicitly.
               label={{ value: "Threshold", position: "top", fontSize: 13, fill: "var(--color-amber-500)" }}
             />
-            <Scatter activeShape={false} isAnimationActive={false} data={rejects} fill="var(--destructive)" fillOpacity={0.75} />
-            <Scatter activeShape={false} isAnimationActive={false} data={accepts} fill="var(--primary)" fillOpacity={0.85} />
+            {/* Shape as well as colour, as in the exported figure: the verdict survives greyscale. */}
+            <Scatter activeShape={false} isAnimationActive={false} data={rejects} shape="triangle" fill="var(--destructive)" fillOpacity={0.75} />
+            <Scatter activeShape={false} isAnimationActive={false} data={accepts} shape="circle" fill="var(--primary)" fillOpacity={0.85} />
           </ScatterChart>
         </ResponsiveContainer>
       </div>
