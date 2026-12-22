@@ -697,14 +697,10 @@ def _print_report(report: dict, *, status: bakeoff.ExportStatus, out: Path) -> N
     )
     frozen = corpus.get("split_freeze")
     if frozen and frozen["grouped"]:
-        # The disclosure grouping buys. The intervals below are computed on the row count,
-        # so leaving this unsaid would let them overstate their own precision.
-        typer.secho(
-            f"  ⓘ Split grouped by {frozen['group_by']}: {frozen['units']} images in "
-            f"{frozen['groups']} groups. Each group stayed in one split.\n"
-            "    Intervals count individual images and may be too narrow if images\n"
-            "    within a group are correlated.",
-            fg=typer.colors.YELLOW,
+        # A fact about this run; what it means for the intervals is stated in the README.
+        typer.echo(
+            f"  Split grouped by {frozen['group_by']}: {frozen['units']} images in "
+            f"{frozen['groups']} groups."
         )
     typer.echo("")
 

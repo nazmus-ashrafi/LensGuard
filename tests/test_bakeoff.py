@@ -103,6 +103,18 @@ def test_report_groups_only_identical_score_sources(project, capsys):
         assert lines[index + 1].strip() == f"Imported · {source}"
 
 
+def test_a_grouped_split_is_stated_as_a_fact_without_the_interval_caveat(project, capsys):
+    conn, root = project
+    report = bakeoff.build_report(conn)
+    report["corpus"]["split_freeze"] = {
+        "group_by": "photo", "units": 179, "groups": 116, "grouped": True, "seed": 42,
+    }
+    main._print_report(report, status="frozen", out=root / "lensguard.json")
+    out = capsys.readouterr().out
+    assert "  Split grouped by photo: 179 images in 116 groups." in out
+    assert "too narrow" not in out
+
+
 def test_long_candidate_names_keep_the_report_aligned(project, capsys):
     conn, root = project
     name = "ollama:qwen3.5:4b"
