@@ -54,9 +54,10 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
                 PRIMARY KEY (sample_id, candidate)
             )
             """,
-            # `scores_were_blind` records whether any score existed for this sample when
-            # the human decided. It is the auditable form of the product's central claim,
-            # which is why it is a stored fact and not an assertion in a docstring.
+            # `scores_were_blind` records whether any score existed in the ledger for this
+            # sample when the human decided. It is the auditable form of the product's central
+            # claim, which is why it is a stored fact and not an assertion in a docstring.
+            # Scores supplied in a file exist outside the ledger, and the report says so.
             """
             CREATE TABLE labels (
                 label_id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -202,6 +203,37 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
     (8, ["ALTER TABLE labels DROP COLUMN note"]),
     (9, ["ALTER TABLE labels DROP COLUMN failure_tag"]),
     (10, ["ALTER TABLE project ADD COLUMN input_manifest TEXT"]),
+    (
+        11,
+        [
+            # 'supplied': scores read from a file the project declares, frozen at `prepare`
+            # before any verdict and read at `bake-off`. Such a score always names its file.
+            # SQLite cannot alter a CHECK constraint, so the table is rebuilt and every row
+            # copied unchanged. Nothing references `scores`, so the drop breaks no key.
+            """
+            CREATE TABLE scores_rebuilt (
+                sample_id       TEXT NOT NULL REFERENCES samples(sample_id),
+                candidate       TEXT NOT NULL,
+                value           REAL NOT NULL,
+                scored_at       TEXT NOT NULL,
+                model_snapshot  TEXT,
+                origin          TEXT NOT NULL DEFAULT 'unknown'
+                    CHECK (origin IN ('unknown', 'imported', 'lensguard', 'supplied')),
+                source          TEXT
+                    CHECK (source IS NULL
+                           OR (origin IN ('imported', 'supplied') AND length(trim(source)) > 0)),
+                CHECK (origin != 'supplied' OR source IS NOT NULL),
+                PRIMARY KEY (sample_id, candidate)
+            )
+            """,
+            "INSERT INTO scores_rebuilt "
+            "(sample_id, candidate, value, scored_at, model_snapshot, origin, source) "
+            "SELECT sample_id, candidate, value, scored_at, model_snapshot, origin, source "
+            "FROM scores",
+            "DROP TABLE scores",
+            "ALTER TABLE scores_rebuilt RENAME TO scores",
+        ],
+    ),
 ]
 
 LATEST_VERSION = MIGRATIONS[-1][0]

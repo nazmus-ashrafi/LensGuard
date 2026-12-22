@@ -23,8 +23,12 @@ SPLITS = ("calibration", "heldout")
 # arrived in a CSV and this tool knows nothing about how it was collected.
 STUDIO = "studio"
 IMPORTED = "imported"
-LENSGUARD = "lensguard"
 PROVENANCES = (STUDIO, IMPORTED)
+
+# Where a score came from, beside IMPORTED: computed here, or read from a file the project
+# declared and froze at `prepare`, before any verdict existed.
+LENSGUARD = "lensguard"
+SUPPLIED = "supplied"
 
 
 def _now() -> str:

@@ -236,6 +236,42 @@ def test_existing_projects_upgrade_without_inventing_input_hashes(tmp_path, monk
         assert tuple(row) == ("sample", None)
 
 
+def test_the_scores_table_is_rebuilt_to_admit_supplied_scores(tmp_path, monkeypatch):
+    """SQLite cannot alter a CHECK constraint, so migration 11 copies every row to a new table."""
+    path = tmp_path / db.DB_FILENAME
+    columns = "sample_id, candidate, value, scored_at, model_snapshot, origin, source"
+    rows = [
+        ("s1", "clip", 0.5, "2026-01-01", "openai/clip@abc", "lensguard", None),
+        ("s1", "x", 0.25, "2026-01-02", "v1", "imported", "Lab A"),
+        ("s2", "old", 0.75, "2026-01-03", None, "unknown", None),
+    ]
+    with monkeypatch.context() as old:
+        old.setattr(db, "MIGRATIONS", [m for m in db.MIGRATIONS if m[0] <= 10])
+        with db.open_ledger(path) as conn:
+            for sid in ("s1", "s2"):
+                conn.execute(
+                    "INSERT INTO samples (sample_id, split, image, created_at) "
+                    "VALUES (?, 'calibration', 'a.png', '2026-01-01')", (sid,),
+                )
+            conn.executemany(f"INSERT INTO scores ({columns}) VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
+            conn.commit()
+
+    insert = f"INSERT INTO scores ({columns}) VALUES (?, ?, 1.0, 'now', NULL, ?, ?)"
+    with db.open_ledger(path) as conn:
+        assert db.user_version(conn) == LATEST_VERSION
+        stored = conn.execute(f"SELECT {columns} FROM scores ORDER BY sample_id, candidate")
+        assert [tuple(row) for row in stored] == rows
+        conn.execute(insert, ("s2", "mymetric", "supplied", "scores/m.csv"))
+        for origin, source in [("supplied", None), ("supplied", " "), ("lensguard", "m.csv"),
+                               ("computed", None)]:
+            with pytest.raises(sqlite3.IntegrityError):
+                conn.execute(insert, ("s2", "other", origin, source))
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+            conn.execute(insert, ("missing", "other", "lensguard", None))
+        with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+            conn.execute(insert, ("s1", "clip", "lensguard", None))
+
+
 class TestTheSchemaEnforcesWhatItClaims:
     def test_split_is_constrained(self, ledger):
         with pytest.raises(sqlite3.IntegrityError):
