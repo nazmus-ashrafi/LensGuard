@@ -432,27 +432,3 @@ describe("failure and completion", () => {
   })
 })
 
-describe("the class-balance warning", () => {
-  it("names both options, because they are not equivalent", async () => {
-    mockServer({
-      ...QUEUE,
-      counts: { samples: 200, labelled: 40, verdicts: { accept: 2, reject: 38 } },
-    })
-    render(<Label />)
-    await onFirstImage()
-    expect(screen.getByText(/Only 2 of 40 samples were accepted/)).toBeDefined()
-    await userEvent.click(screen.getByRole("button", { name: "About verdict balance" }))
-    expect(screen.getByText(/Continue labelling/)).toBeDefined()
-    expect(screen.getByText(/no longer matches the production distribution/)).toBeDefined()
-  })
-
-  it("stays quiet on a healthy balance", async () => {
-    mockServer({
-      ...QUEUE,
-      counts: { samples: 200, labelled: 40, verdicts: { accept: 18, reject: 22 } },
-    })
-    render(<Label />)
-    await onFirstImage()
-    expect(screen.queryByText(/Only .* samples were/)).toBeNull()
-  })
-})

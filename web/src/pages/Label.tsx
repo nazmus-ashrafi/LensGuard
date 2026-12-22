@@ -5,7 +5,7 @@ import {
   submitLabel,
   type LabelQueue,
 } from "@/lib/api"
-import { balanceWarning, intentForKey, progressPercent, type Intent } from "@/lib/labelSession"
+import { intentForKey, progressPercent, type Intent } from "@/lib/labelSession"
 import { useAsync } from "@/lib/useAsync"
 import { ErrorNote } from "@/components/ErrorNote"
 import { Check, ChevronLeft, ChevronRight, EyeOff, LoaderCircle, X } from "lucide-react"
@@ -115,7 +115,6 @@ function Session({ data }: { data: LabelQueue }) {
     return () => window.removeEventListener("keydown", onKey)
   }, [run, state.index])
 
-  const warning = balanceWarning(state.counts)
   if (!sample) return <p>No images are available for labelling.</p>
   const verdict = state.images[state.index % state.page_size].verdict
   const complete = state.counts.labelled === state.counts.samples
@@ -166,15 +165,6 @@ function Session({ data }: { data: LabelQueue }) {
         <p role="status" className="rounded-xl border border-emerald-600/50 bg-emerald-500/5 p-3">
           <strong>Labelling complete</strong> · Review any image to change its verdict, or run{" "}
           <code className="font-semibold">lensguard bake-off</code>.
-        </p>
-      )}
-      {!state.locked && warning && (
-        <p className="rounded-xl border border-amber-500/40 p-3 text-sm">
-          Only {warning.n} of {labelled} samples were {warning.minority}ed.
-          <Help title="verdict balance">
-            <p>Each split needs at least one accept and one reject. An uneven balance alone does not prevent fitting.</p>
-            <p>Continue labelling according to your usual criteria. If you deliberately sample harder cases in another project, the corpus no longer matches the production distribution.</p>
-          </Help>
         </p>
       )}
       <h1 className="mb-5 text-2xl font-bold tracking-tight sm:text-[1.7rem]">{sample.prompt || sample.sample_id}</h1>

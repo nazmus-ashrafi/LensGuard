@@ -1,12 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { balanceWarning, intentForKey, progressPercent } from "@/lib/labelSession"
-import type { LabelCounts } from "@/lib/api"
-
-const counts = (accept = 0, reject = 0): LabelCounts => ({
-  samples: 3,
-  labelled: accept + reject,
-  verdicts: { ...(accept ? { accept } : {}), ...(reject ? { reject } : {}) },
-})
+import { intentForKey, progressPercent } from "@/lib/labelSession"
 
 describe("the keyboard contract", () => {
   it("binds A to accept and R to reject", () => {
@@ -46,32 +39,3 @@ describe("ledger progress", () => {
   })
 })
 
-describe("the class-balance warning", () => {
-  it("stays quiet before there is enough evidence to mean anything", () => {
-    // At image 6 an imbalance is more likely the order of the queue than the corpus, and
-    // a warning that cries wolf early is one nobody reads later.
-    expect(balanceWarning(counts(0, 6))).toBeNull()
-  })
-
-  it("fires on a corpus a threshold cannot be fitted to", () => {
-    expect(balanceWarning(counts(2, 38))).toEqual({ minority: "accept", n: 2 })
-  })
-
-  it("fires whichever class is starved", () => {
-    expect(balanceWarning(counts(38, 2))).toEqual({ minority: "reject", n: 2 })
-  })
-
-  it("stays quiet on a healthy balance", () => {
-    expect(balanceWarning(counts(20, 20))).toBeNull()
-    expect(balanceWarning(counts(6, 44))).toBeNull()
-  })
-
-  it("counts only verdicts, not the unlabelled remainder", () => {
-    const partial: LabelCounts = {
-      samples: 3000,
-      labelled: 40,
-      verdicts: { accept: 2, reject: 38 },
-    }
-    expect(balanceWarning(partial)).toEqual({ minority: "accept", n: 2 })
-  })
-})
