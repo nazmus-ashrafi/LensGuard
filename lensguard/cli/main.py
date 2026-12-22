@@ -344,6 +344,17 @@ def _print_prepare(summary: dict, ledger_path: Path) -> None:
         typer.echo(f"  Imported and locked {summary['sampled']} verdicts after freezing the split.")
     else:
         typer.echo("     Locked in the ledger before labelling — it cannot be reshaped later.")
+    if not summary["heldout_beats_chance"]:
+        held = summary["heldout_verdicts"]
+        size, mix = ((f"{held['accept']} accepted and {held['reject']} rejected held-out images", "")
+                     if held else
+                     (f"{counts['heldout']} held-out images", ", whatever the mix of accepts and rejects"))
+        typer.secho(
+            f"  ⚠ With {size}, no metric can beat chance: even one that matches every verdict\n"
+            f"     could not show a held-out J interval entirely above zero{mix}.\n"
+            "     A new project with more images, or a larger held-out share, avoids this.",
+            fg=typer.colors.YELLOW,
+        )
     for name, path in summary["supplied"].items():
         typer.echo(f"  🔒 Scores frozen: {name} ({path}). A changed file stops bake-off.")
 

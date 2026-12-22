@@ -367,3 +367,26 @@ class TestMetricDirection:
         assert t == 0.2, (
             "for a distance, the stricter threshold is the LOWER one — harder to pass"
         )
+
+
+class TestPerfectAgreement:
+    """Whether even a metric that matched every verdict could beat chance on held-out data."""
+
+    @pytest.mark.parametrize(("accepts", "rejects", "expected"), [
+        (3, 3, True), (1, 11, True), (2, 3, False), (1, 5, False), (0, 6, False), (6, 0, False),
+    ])
+    def test_the_boundary(self, accepts, rejects, expected):
+        assert leaderboard.perfect_agreement_beats_chance(accepts, rejects) is expected
+
+    @pytest.mark.parametrize(("total", "expected"),
+                             [(n, False) for n in range(6)] + [(6, True), (12, True)])
+    def test_a_held_out_total_with_verdicts_still_unknown(self, total, expected):
+        assert leaderboard.heldout_can_beat_chance(total) is expected
+
+    def test_it_is_what_measure_reports_for_perfect_agreement(self):
+        for accepts in range(1, 9):
+            for rejects in range(1, 9):
+                perfect = leaderboard.measure(counts(accepts, accepts, rejects, rejects), "m", 0.5)
+                assert perfect.youden_j == 1
+                assert leaderboard.perfect_agreement_beats_chance(accepts, rejects) is \
+                    perfect.beats_chance, (accepts, rejects)

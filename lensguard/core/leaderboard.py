@@ -98,6 +98,44 @@ def _rate(successes: int, n: int) -> float | None:
     return successes / n if n else None
 
 
+def j_interval(
+    hits: int, accepts: int, correct_rejects: int, rejects: int
+) -> tuple[float, float, float]:
+    """Youden's J with its method 11 interval, for counts with both classes present.
+
+    `measure` explains the method. Kept separate so `prepare` can ask what perfect
+    agreement would show with the same calculation the report uses.
+    """
+    sens, spec = hits / accepts, correct_rejects / rejects
+    j = sens + spec - 1
+    cs_lo, cs_hi = wilson_interval_cc(hits, accepts)
+    cp_lo, cp_hi = wilson_interval_cc(correct_rejects, rejects)
+    low = max(-1.0, j - math.sqrt((sens - cs_lo) ** 2 + (spec - cp_lo) ** 2))
+    high = min(1.0, j + math.sqrt((cs_hi - sens) ** 2 + (cp_hi - spec) ** 2))
+    return j, low, high
+
+
+def perfect_agreement_beats_chance(accepts: int, rejects: int) -> bool:
+    """Whether a metric matching every verdict would show J's interval entirely above zero.
+
+    This is the best any metric can do on these counts, judged by the strict rule of
+    `Performance.beats_chance`. Without both classes J is undefined, so nothing can.
+    """
+    if not accepts or not rejects:
+        return False
+    return j_interval(accepts, accepts, rejects, rejects)[1] > 0
+
+
+def heldout_can_beat_chance(total: int) -> bool:
+    """Whether some mix of verdicts over `total` held-out images lets perfect agreement beat chance.
+
+    Before labelling in the Studio, only the held-out total is known. The calculation is
+    symmetric in the two classes, and balanced mixes come first, so a large enough total
+    stops the search at once.
+    """
+    return any(perfect_agreement_beats_chance(a, total - a) for a in range(total // 2, 0, -1))
+
+
 def measure(
     rows: list[dict], candidate: str, threshold: float, *, ascending: bool = True
 ) -> Performance:
@@ -134,13 +172,9 @@ def measure(
     j = j_low = j_high = None
     s_lo = s_hi = p_lo = p_hi = None
     if sens is not None and spec is not None:
-        j = sens + spec - 1
         s_lo, s_hi = wilson_interval(hits, accepts)
         p_lo, p_hi = wilson_interval(correct_rejects, rejects)
-        cs_lo, cs_hi = wilson_interval_cc(hits, accepts)
-        cp_lo, cp_hi = wilson_interval_cc(correct_rejects, rejects)
-        j_low = max(-1.0, j - math.sqrt((sens - cs_lo) ** 2 + (spec - cp_lo) ** 2))
-        j_high = min(1.0, j + math.sqrt((cs_hi - sens) ** 2 + (cp_hi - spec) ** 2))
+        j, j_low, j_high = j_interval(hits, accepts, correct_rejects, rejects)
 
     return Performance(
         n=len(scored),

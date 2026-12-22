@@ -8,6 +8,7 @@ from pathlib import Path, PurePath
 
 from lensguard.candidates import judges, registry
 from lensguard.cli import inputs, supplied
+from lensguard.core import leaderboard
 from lensguard.core import split as splitter
 from lensguard.ledger import store
 from lensguard.project import Candidate, Project
@@ -503,7 +504,20 @@ def prepare(
                             scores_were_blind=False)
     conn.commit()
 
+    # Before labelling, say whether even perfect agreement could beat chance on held-out:
+    # for the verdicts imported here, or for any mix of the verdicts still to be given.
+    heldout = [sid for sid, side in assignment.split_of.items() if side == splitter.HELDOUT]
+    heldout_verdicts = None
+    if labels:
+        accepts = sum(labels[sid] == "accept" for sid in heldout)
+        heldout_verdicts = {"accept": accepts, "reject": len(heldout) - accepts}
+        beats_chance = leaderboard.perfect_agreement_beats_chance(accepts, len(heldout) - accepts)
+    else:
+        beats_chance = leaderboard.heldout_can_beat_chance(len(heldout))
+
     return {
+        "heldout_beats_chance": beats_chance,
+        "heldout_verdicts": heldout_verdicts,
         "imported_verdicts": bool(labels),
         "found": len(images),
         "matched": len(images),

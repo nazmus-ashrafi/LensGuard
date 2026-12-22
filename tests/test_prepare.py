@@ -746,3 +746,68 @@ def test_prepare_reports_grouping_without_the_interval_caveat(tmp_path, monkeypa
     assert "Grouped by prompt: 12 images in 4 groups." in result.output
     assert "Each group stays on one side of the split." in result.output
     assert "too narrow" not in result.output
+
+
+class TestTooSmallToBeatChance:
+    """Prepare warns, before anyone labels, when no metric could beat chance on held-out."""
+
+    WARNING = "no metric can beat chance"
+
+    def prepare_cli(self, root, monkeypatch, extra=""):
+        (root / "lensguard.yaml").write_text(
+            "images: images\nmetadata: metadata.csv\n" + extra + "candidates:\n  - clip\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(main, "_report_availability", lambda names: True)
+        return CliRunner().invoke(main.app, ["prepare", str(root)])
+
+    def heldout(self, root):
+        with db.open_ledger(root / db.DB_FILENAME) as conn:
+            return {r["sample_id"] for r in conn.execute(
+                "SELECT sample_id FROM samples WHERE split = 'heldout'"
+            )}
+
+    def test_five_held_out_images_warn_and_still_freeze(self, tmp_path, monkeypatch):
+        build(tmp_path, {f"{i}.png": f"prompt {i}" for i in range(17)})
+        result = self.prepare_cli(tmp_path, monkeypatch)
+        assert result.exit_code == 0, result.output
+        assert len(self.heldout(tmp_path)) == 5
+        assert "With 5 held-out images, no metric can beat chance" in result.output
+        assert "whatever the mix of accepts and rejects" in result.output
+
+    def test_six_held_out_images_do_not_warn(self, tmp_path, monkeypatch):
+        build(tmp_path, {f"{i}.png": f"prompt {i}" for i in range(20)})
+        result = self.prepare_cli(tmp_path, monkeypatch)
+        assert result.exit_code == 0, result.output
+        assert len(self.heldout(tmp_path)) == 6
+        assert self.WARNING not in result.output
+
+    def test_a_grouped_split_counts_images_not_groups(self, tmp_path, monkeypatch):
+        duck_corpus(tmp_path, prompts=10, per_prompt=3)
+        result = self.prepare_cli(tmp_path, monkeypatch)
+        assert result.exit_code == 0, result.output
+        # Three held-out groups would warn; their nine images do not.
+        assert len(self.heldout(tmp_path)) == 9
+        assert self.WARNING not in result.output
+
+    def test_uneven_imported_verdicts_warn(self, tmp_path, monkeypatch):
+        images = {f"{i}.png": f"prompt {i}" for i in range(20)}
+        probe, root = tmp_path / "probe", tmp_path / "project"
+        for folder in (probe, root):
+            folder.mkdir()
+            build(folder, images)
+        # The same images and seed give the same split, so the probe shows which are held out.
+        assert self.prepare_cli(probe, monkeypatch).exit_code == 0
+        held_out = self.heldout(probe)
+        calibration = sorted({Path(name).stem for name in images} - held_out)
+        verdicts = {sid: "reject" for sid in held_out}
+        verdicts[min(held_out)] = "accept"
+        verdicts.update({sid: "accept" if i % 2 else "reject" for i, sid in enumerate(calibration)})
+        (root / "verdicts.csv").write_text(
+            "filename,verdict\n" + "".join(f"{sid}.png,{v}\n" for sid, v in verdicts.items()),
+            encoding="utf-8",
+        )
+        result = self.prepare_cli(root, monkeypatch, "verdicts: verdicts.csv\n")
+        assert result.exit_code == 0, result.output
+        # Six held-out images would pass as a total; one accepted among them cannot.
+        assert "With 1 accepted and 5 rejected held-out images, no metric can beat chance" in result.output
