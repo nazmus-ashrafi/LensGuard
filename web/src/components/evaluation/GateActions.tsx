@@ -75,6 +75,7 @@ export function GateActions({ report, root }: { report: Report; root: string }) 
               <DialogDescription>
                 Choose a scorer you can use on future images. Consider runtime, cost and how
                 well its inputs fit your application. Choices follow the project’s order.
+                Choosing the highest held-out J tends to overstate that candidate’s performance.
               </DialogDescription>
               <RadioGroup aria-label="Eligible candidates" value={choice} onValueChange={name => {
                 setChoice(name)

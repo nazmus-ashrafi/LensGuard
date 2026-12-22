@@ -15,7 +15,7 @@ import { outcome, thresholdText } from "@/lib/results"
 import { HeldOutMeter, MeterScale, Verdict } from "@/components/evaluation/HeldOutMeter"
 import { GateActions } from "@/components/evaluation/GateActions"
 import { FigureExport } from "@/components/evaluation/FigureExport"
-import { Methods } from "@/components/evaluation/Methods"
+import { Provenance } from "@/components/evaluation/Provenance"
 import { ReadingGuide } from "@/components/evaluation/ReadingGuide"
 import { pct, signed } from "@/lib/format"
 
@@ -54,21 +54,6 @@ export function Report({ project }: { project: Project }) {
     <ScoreSourceProvider value={report.data.score_provenance ?? {}}>
       <ReportContent report={report.data} project={project} />
     </ScoreSourceProvider>
-  )
-}
-
-function GroupedSplit({ r }: { r: FrozenReport }) {
-  const split = r.corpus.split_freeze
-  if (!split?.grouped) return null
-  return (
-    <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-4 text-sm">
-      <span className="font-semibold">The split was grouped by {split.group_by}.</span>{" "}
-      {split.units} images fall into {split.groups} groups, and images sharing a group stayed
-      on the same side. The intervals count images individually.{" "}
-      <span className="font-medium text-foreground">
-        They may be too narrow if results within a group are correlated.
-      </span>
-    </div>
   )
 }
 
@@ -239,11 +224,10 @@ function ReportContent({ report: r, project }: { report: FrozenReport; project: 
         <p className="text-muted-foreground">{r.corpus.labelled} labelled images · {r.corpus.calibration} calibration · {r.corpus.heldout} held-out · Frozen {r.derived_at.slice(0, 10)}</p>
       </div>
       <Conclusion r={r} />
-      <GroupedSplit r={r} />
       <div className="space-y-2">
         <Results r={r} />
         <Source r={r} project={project} />
-        <Methods report={r} />
+        <Provenance report={r} />
       </div>
       {!r.deployment?.error && !r.honesty.no_candidate_beat_chance && <GateActions report={r} root={project.root} />}
       {!!usable.length && <>

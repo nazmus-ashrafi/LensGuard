@@ -44,6 +44,15 @@ it("requires a deliberate choice and fresh confirmation, then sends only the sav
   expect((await screen.findByText(/Gate.load/, { selector: "code" })).textContent).toContain("lensguard-gate.json")
 })
 
+it("states the selection effect in the dialog where the gate is chosen", async () => {
+  const user = userEvent.setup()
+  render(<GateActions report={report} root="/project" />)
+  await user.click(screen.getByText("Select a gate"))
+  expect(screen.getByRole("dialog").textContent).toMatch(
+    /Choosing the highest held-out J tends to overstate that candidate’s performance\./,
+  )
+})
+
 it("previews the workflow without writing or carrying a cancelled selection forward", async () => {
   const user = userEvent.setup()
   const request = vi.fn()

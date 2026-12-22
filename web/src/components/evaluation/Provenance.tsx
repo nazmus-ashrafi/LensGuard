@@ -11,8 +11,28 @@ function verdictSource({ label_provenance, all_labels_blind }: Report["corpus"])
   return null
 }
 
-export function Methods({ report }: { report: Report }) {
-  const { methods, interval_method, lensguard_version, corpus } = report
+/** A model snapshot reads "repo@revision"; a short revision is enough to tell versions apart. */
+function snapshotText(snapshot: string) {
+  const [model, revision] = snapshot.split("@")
+  return revision ? `${model} @${revision.slice(0, 7)}` : model
+}
+
+function scoreOrigin(report: Report, candidate: string, snapshot?: string | null) {
+  const entry = report.score_provenance?.[candidate]
+  if (entry?.origin === "lensguard") {
+    return [candidate, "computed by LensGuard", snapshot && snapshotText(snapshot)].filter(Boolean).join(" · ")
+  }
+  if (entry?.origin === "imported") return [candidate, "imported", entry.source].filter(Boolean).join(" · ")
+  return `${candidate} · source not recorded`
+}
+
+/**
+ * Shows what differs between runs: where the verdicts and scores came from, the frozen split
+ * and the software versions. The calculation rules are identical in every report, so they stay saved
+ * in lensguard.json with the results rather than repeated on screen.
+ */
+export function Provenance({ report }: { report: Report }) {
+  const { methods, lensguard_version, corpus } = report
   const versions = methods?.versions
   const software = [
     ["LensGuard", lensguard_version],
@@ -27,31 +47,26 @@ export function Methods({ report }: { report: Report }) {
   return (
     <details className="group rounded-xl border bg-card text-sm">
       <summary className="flex cursor-pointer list-none items-center gap-3 rounded-xl px-4 py-3 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
-        <span className="font-semibold">Methods</span>
-        <span className="text-muted-foreground">How this report was calculated</span>
+        <span className="font-semibold">Provenance</span>
+        <span className="text-muted-foreground">Where the verdicts came from and what produced this report</span>
         <ChevronDown aria-hidden className="ml-auto size-4 shrink-0 group-open:rotate-180" />
       </summary>
       <div className="grid items-start gap-5 border-t p-4 leading-relaxed text-muted-foreground lg:grid-cols-[1fr_16rem]">
-        {!methods && (
-          <p className="col-span-full">This report did not record detailed methods or scientific library versions. Only saved details are shown.</p>
-        )}
         <dl className="grid gap-x-5 gap-y-1 sm:grid-cols-[8rem_1fr] sm:gap-y-3 [&_dt]:font-medium [&_dt]:text-foreground [&_dd]:mb-2 sm:[&_dd]:mb-0 [&_dd]:max-w-prose [&_dd]:[overflow-wrap:anywhere]">
           {verdicts && <><dt>Verdicts</dt><dd>{verdicts}</dd></>}
           {split && <>
             <dt>Frozen split</dt>
-            <dd>Random seed {split.seed}. {split.group_by
-              ? `Grouping field · ${split.group_by}.`
+            <dd>Random seed {split.seed}. {split.grouped
+              ? `Grouped by ${split.group_by}: ${split.units} images in ${split.groups} groups.`
               : "Images were split individually."}</dd>
           </>}
-          {methods && <>
-            <dt>Calibration</dt><dd>{methods.calibration}</dd>
-            <dt>Cutoff choice</dt><dd>{methods.threshold}</dd>
-            <dt>Validation</dt><dd>{methods.validation}</dd>
-          </>}
-          {interval_method && <><dt>J interval</dt><dd>{interval_method}</dd></>}
-          {methods && <>
-            <dt>Uncertainty</dt><dd>{methods.intervals}</dd>
-            <dt>Selection</dt><dd>{methods.selection}</dd>
+          {report.leaderboard.length > 0 && <>
+            <dt>Scores</dt>
+            <dd>{report.leaderboard.map((e) => (
+              <span key={e.candidate} data-testid="score-origin" className="block">
+                {scoreOrigin(report, e.candidate, e.model_snapshot)}
+              </span>
+            ))}</dd>
           </>}
         </dl>
         {software.some(([, value]) => value) && (
