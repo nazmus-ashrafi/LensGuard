@@ -102,7 +102,8 @@ that the same model and preprocessing were used throughout each column.
 
 Studio displays score provenance beneath each candidate. Imported scores can be
 unnamed or carry a declared source. Locally scored candidates are marked
-`Computed by LensGuard`. Use distinct candidate names for imported and local scores.
+`Computed by LensGuard`, and scores read from a `scores` file are marked `Supplied`.
+Use distinct candidate names for imported and local scores.
 
 ### 1. Organize raw images and metadata
 
@@ -173,6 +174,7 @@ candidates:
 | `dino` | Whether the output image still contains the same subject | Reference image |
 | `lpips` | How perceptually different the output image is | Reference image |
 | `ollama:<model>` | User-defined image criteria | Installed local vision model, image order and grading prompt |
+| Any other name, with `scores` | The researcher's own metric | A CSV of its score for each image |
 
 To use the local CLIP, DINO, SigLIP, or LPIPS candidates, install their model dependencies once:
 
@@ -220,6 +222,33 @@ Ollama version and grading settings against the prepared project. A previously
 evaluated report opens in Studio without Ollama. Older projects with bare judge
 names need a new project with explicit settings for new scoring.
 
+To test a metric LensGuard does not run, supply its scores in a CSV file with exactly
+two columns:
+
+```csv
+filename,score
+first.png,0.82
+second.png,0.47
+```
+
+Name the file under a candidate of its own and state which way the scores point:
+
+```yaml
+candidates:
+  - clip
+  - name: mymetric
+    scores: ./mymetric.csv
+    higher_is_better: true
+```
+
+Every selected image needs one finite score. Rows for images that `sample` leaves out are
+allowed. A filename that is not in the image folder is refused. `prepare` records the file's
+SHA-256 with the split, before any verdict exists, and `bake-off` refuses the project if the
+file has changed. The scores enter the ledger only at `bake-off`, so the Label screen cannot
+show them. LensGuard cannot know whether the person labelling has seen the file, and it
+cannot recompute supplied scores. Studio marks them as supplied, with the file name, and
+`lensguard.json` records the file's digest with each threshold.
+
 Review `sample`, `split`, and `candidates` before continuing. Running `init` again will not
 replace this file or erase your changes.
 
@@ -232,8 +261,8 @@ lensguard prepare my-project
 ```
 
 Before asking you to label anything, `prepare` checks that the images, metadata, references,
-and candidates are usable. On the first run it may download the selected candidates' model
-weights so scoring will not be interrupted later.
+candidates, and any supplied scores are usable. On the first run it may download the selected
+candidates' model weights so scoring will not be interrupted later.
 
 It then creates `my-project/lensguard.db` and assigns the selected image pairs to two groups:
 
@@ -284,11 +313,11 @@ lensguard bake-off \
   --out my-project/lensguard.json
 ```
 
-This is the first time LensGuard computes candidate scores. It performs the experiment in a
-fixed order:
+This is the first time LensGuard computes candidate scores or reads supplied ones. It performs
+the experiment in a fixed order:
 
-1. Score every image with each candidate from `lensguard.yaml` and store the results in
-   `lensguard.db`.
+1. Score every image with each candidate from `lensguard.yaml`, or read its supplied scores,
+   and store the results in `lensguard.db`.
 2. Use only the calibration split to find the candidate's best threshold.
 3. Apply that fixed threshold once to the held-out split.
 4. Print the results and freeze them in `lensguard.json`.
@@ -390,6 +419,8 @@ are correlated.
   cannot check how they were collected.
 - **Prepare freezes the split before recording verdicts.** It groups images by prompt
   by default when prompts are available. A pre-scored import uses the supplied split.
+  Prepare also records the digest of any supplied scores file, so those scores cannot
+  change after labelling.
 - **Held-out data is used once.** Thresholds are fitted only on calibration data; LensGuard
   does not re-fit them to rescue a disappointing result.
 - **Uncertainty is reported.** Each held-out J carries a 95% interval, the continuity-corrected
