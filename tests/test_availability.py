@@ -67,6 +67,14 @@ class TestKnownCandidates:
         assert "ollama:<model>" in output
         assert "openai:<model>" not in output
 
+    def test_an_unknown_name_points_to_a_scores_file(self, capsys):
+        from lensguard.cli.main import _report_availability
+
+        assert _report_availability(["metric_x"]) is False
+        output = capsys.readouterr().out
+        assert "unknown candidate(s): metric_x. Nothing has been frozen." in output
+        assert "`scores:` with a CSV of filename,score and `higher_is_better`" in output
+
     def test_order_is_preserved(self):
         names = ["dino", "ollama:llava", "clip"]
         assert [r.candidate for r in availability.check(names)] == names

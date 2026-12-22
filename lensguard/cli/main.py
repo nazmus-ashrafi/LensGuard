@@ -274,8 +274,9 @@ def _report_availability(names: list[str]) -> bool:
     unknown = [r.candidate for r in results if not r.known]
     if unknown:
         typer.secho(
-            f"✗ unknown candidate(s): {', '.join(unknown)}.\n"
-            "    Known: " + ", ".join(registry.names()) + ", ollama:<model>",
+            f"✗ unknown candidate(s): {', '.join(unknown)}. Nothing has been frozen.\n"
+            "    Known: " + ", ".join(registry.names()) + ", ollama:<model>\n"
+            "    Another metric needs `scores:` with a CSV of filename,score and `higher_is_better`.",
             fg=typer.colors.RED,
         )
         return False
