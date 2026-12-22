@@ -39,3 +39,14 @@ it("leaves unattributed frozen scores unknown even if the project now has a sour
   )
   expect(screen.getByText("Source unknown").className).toContain("bg-muted")
 })
+
+it("names the file that supplied a candidate's scores", () => {
+  render(
+    <TooltipProvider>
+      <ScoreSourceProvider value={{ mymetric: { origin: "supplied", source: "scores/mymetric.csv" } }}>
+        <ScoreBadge candidate="mymetric" />
+      </ScoreSourceProvider>
+    </TooltipProvider>,
+  )
+  expect(screen.getByText("Supplied in scores/mymetric.csv").className).toContain("bg-teal-")
+})

@@ -23,6 +23,10 @@ export function ScoreBadge({ candidate }: { candidate: string }) {
     label = "Computed by LensGuard"
     description = "LensGuard ran this candidate on the project samples."
     colour = "border-blue-500/30 bg-blue-500/10 text-blue-800 dark:text-blue-300"
+  } else if (entry?.origin === "supplied") {
+    label = entry.source ? `Supplied in ${entry.source}` : "Supplied"
+    description = "Read from a file frozen with the split, before any verdict. LensGuard did not compute these scores."
+    colour = "border-teal-500/30 bg-teal-500/10 text-teal-800 dark:text-teal-300"
   }
 
   return (

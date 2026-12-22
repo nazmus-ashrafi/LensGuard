@@ -1,26 +1,46 @@
 import { ChevronDown } from "lucide-react"
 import type { Report } from "@/lib/api"
 
-/** Claims blindness only when the ledger recorded it for every label. */
-function verdictSource({ label_provenance, all_labels_blind }: Report["corpus"]) {
+/** Files of scores that existed while verdicts were given, outside the ledger the Label screen reads. */
+function suppliedFiles({ leaderboard, score_provenance }: Report) {
+  const files = leaderboard.flatMap(({ candidate }) => {
+    const entry = score_provenance?.[candidate]
+    return entry?.origin === "supplied" && entry.source ? [entry.source] : []
+  })
+  return [...new Set(files)]
+}
+
+/** Claims blindness only when the ledger recorded it for every label, and states its limit. */
+function verdictSource(report: Report) {
+  const { label_provenance, all_labels_blind } = report.corpus
   if (label_provenance === "studio") {
-    return all_labels_blind ? "Collected in the Label screen, with scores hidden." : "Collected in the Label screen."
+    if (!all_labels_blind) return "Collected in the Label screen."
+    const files = suppliedFiles(report)
+    const limit = files.length === 0 ? "" : ` The scores supplied in ${new Intl.ListFormat("en").format(files)} ` +
+      "existed during labelling, so LensGuard cannot verify that they were not seen."
+    return `Collected in the Label screen, with scores hidden.${limit}`
   }
   if (label_provenance === "imported") return "Imported from a file, not collected in the Label screen."
   if (label_provenance === "mixed") return "Partly collected in the Label screen and partly imported from a file."
   return null
 }
 
-/** A model snapshot reads "repo@revision"; a short revision is enough to tell versions apart. */
+/**
+ * A snapshot reads "repo@revision", or "file@sha256" for supplied scores; a short revision is
+ * enough to tell versions apart. Split at the last "@", since a file path may contain one.
+ */
 function snapshotText(snapshot: string) {
-  const [model, revision] = snapshot.split("@")
-  return revision ? `${model} @${revision.slice(0, 7)}` : model
+  const at = snapshot.lastIndexOf("@")
+  return at < 0 ? snapshot : `${snapshot.slice(0, at)} @${snapshot.slice(at + 1, at + 8)}`
 }
 
 function scoreOrigin(report: Report, candidate: string, snapshot?: string | null) {
   const entry = report.score_provenance?.[candidate]
   if (entry?.origin === "lensguard") {
     return [candidate, "computed by LensGuard", snapshot && snapshotText(snapshot)].filter(Boolean).join(" · ")
+  }
+  if (entry?.origin === "supplied") {
+    return [candidate, "supplied", snapshot ? snapshotText(snapshot) : entry.source].filter(Boolean).join(" · ")
   }
   if (entry?.origin === "imported") return [candidate, "imported", entry.source].filter(Boolean).join(" · ")
   return `${candidate} · source not recorded`
@@ -42,7 +62,7 @@ export function Provenance({ report }: { report: Report }) {
     ["scikit-learn", versions?.["scikit-learn"]],
   ]
   const split = corpus.split_freeze
-  const verdicts = verdictSource(corpus)
+  const verdicts = verdictSource(report)
 
   return (
     <details className="group rounded-xl border bg-card text-sm">
