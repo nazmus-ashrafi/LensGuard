@@ -291,10 +291,12 @@ fixed order:
    `lensguard.db`.
 2. Use only the calibration split to find the candidate's best threshold.
 3. Apply that fixed threshold once to the held-out split.
-4. Print the leaderboard and freeze the complete result in `lensguard.json`.
+4. Print the results and freeze them in `lensguard.json`.
 
-The leaderboard reports held-out Youden's J and its confidence interval. LensGuard flags
-intervals that overlap and offers to open the saved Studio report after an interactive run.
+The results list every candidate in the order of `lensguard.yaml`, with its held-out
+Youden's J and confidence interval, and name the candidates whose interval lies entirely
+above zero. LensGuard ranks no candidate and selects no gate. After an interactive run, it
+offers to open the saved Studio report.
 
 Scores and completed results are cached. Running the same command again without changing the
 inputs returns the stored result without evaluating the held-out split again. After that first
@@ -309,8 +311,7 @@ Open the completed report:
 lensguard studio my-project
 ```
 
-Studio shows the leaderboard, the decision and the evidence behind each candidate.
-If the leading interval overlaps another, LensGuard leaves those candidates unranked.
+Studio shows each candidate's held-out result and the evidence behind it.
 
 Open **Methods** for the calculation rules and software versions saved with the run.
 Older reports may lack these details.
@@ -330,10 +331,10 @@ In Studio, **Select a gate** lets you choose a candidate for operational reasons
 runtime or compatibility. The candidate must have full coverage, a verified score direction
 and a held-out J interval entirely above zero. Nothing is selected by default.
 
-Confirm your choice to export `lensguard-gate.json` beside the original report. The export
-records your manual selection, its source run, the fitted rule and the selection caveat.
-It never changes `lensguard.json`, fits another threshold or replaces an existing export.
-When no interval lies entirely above zero, manual selection is unavailable.
+Confirm the choice to export `lensguard-gate.json` beside the original report. The export
+records the selected candidate, its source run and the fitted rule. It never changes
+`lensguard.json`, fits another threshold or replaces an existing export. When no interval
+lies entirely above zero, no gate can be selected.
 
 Choose **How to use a gate** for a Python example tailored to your selected scorer.
 
@@ -343,19 +344,18 @@ Choose **How to use a gate** for a Python example tailored to your selected scor
 
 Studio only reads the last bake-off stored in `lensguard.db`. Opening or refreshing it does not
 score images, fit another threshold, or read the held-out split again. Stop the local server with
-`Ctrl-C`; `lensguard.json` remains the frozen result for your pipeline.
+`Ctrl-C`; `lensguard.json` remains the frozen result.
 
-## Use the frozen result
+## Use a gate
 
-When LensGuard selects a gate, `lensguard.json` records its threshold, direction, model snapshot,
-sample sizes, held-out J, confidence interval, and derivation date. For a manual choice,
-pass `"lensguard-gate.json"` to `Gate.load` instead. In either case, use the original
-scoring procedure and model snapshot.
+A gate selected in Studio is saved as `lensguard-gate.json`. It records the threshold,
+direction, model snapshot, sample sizes, held-out J, confidence interval and derivation
+date. New scores must come from the original scoring procedure and model snapshot.
 
 ```python
 from lensguard import Gate
 
-gate = Gate.load("lensguard.json")
+gate = Gate.load("lensguard-gate.json")
 
 for image, scores in new_batch:  # scores produced by your own scoring pass
     if gate.check(scores) != "passed":
@@ -363,7 +363,7 @@ for image, scores in new_batch:  # scores produced by your own scoring pass
 ```
 
 `Gate` does not load or run the model. It applies the frozen decision to the scores your
-pipeline already computes. If the chosen candidate has no score for an image, it returns
+pipeline already computes. If the selected candidate has no score for an image, it returns
 `"not_scored"` instead of pretending the image failed.
 
 ## Methodology
@@ -372,9 +372,10 @@ pipeline already computes. If the chosen candidate has no score for an image, it
   <img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/assets/why-lensguard-branded.png" alt="Three design principles: blind labels, a frozen split and a single held-out read; local operation through SQLite, localhost, local metrics and Ollama; and a scope limited to evaluating image-to-image pairs, without training, hosting or Node." width="760">
 </p>
 
-Automatic selection requires the candidate's held-out J interval to lie entirely above zero
-and overlap no other candidate's interval. Overlap is a reason for LensGuard to withhold
-a ranking. It does not establish equal performance.
+LensGuard reports every candidate and selects none. A candidate can be selected as a gate
+only when its held-out J interval lies entirely above zero. Choosing the candidate with the
+highest held-out J tends to overstate its performance, because the same held-out images
+both select and evaluate it.
 
 <details>
 <summary><strong>Safeguards in detail</strong></summary>

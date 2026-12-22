@@ -10,11 +10,11 @@ instructions for this machine and is not tracked.
 image-quality metric, or local LLM judge, agrees with blind human judgements
 **on images it has not seen**, and screens out the ones that do not beat chance.
 
-You give it labelled images. It collects blind human verdicts, fits a threshold per
+Given labelled images, it collects blind human verdicts, fits a threshold per
 candidate on a frozen calibration split, validates each one **once** on held-out
-data, and reports which candidates beat chance — refusing to rank the ones it cannot
-statistically separate. Output is a frozen `lensguard.json` you can load in six lines
-in your own pipeline.
+data, and reports every candidate's held-out J and interval. It ranks none and selects
+none. Output is a frozen `lensguard.json`. A gate the researcher selects in the Studio
+is saved as `lensguard-gate.json` and loads in a few lines in another pipeline.
 
 **It does not train models and it does not generate images.**
 
@@ -64,17 +64,17 @@ numbers that look better and mean less.**
 - **Never re-fit to rescue a bad number.** A candidate that fails validation is a
   finding, and reporting it is the product. A legitimate v2 is a *new derivation on
   more data* — the evidence changing, not the outcome.
-- **Refuse to rank inside the noise band.** If two candidates' J intervals overlap,
-  never select either automatically or describe one as better than the other.
-  Additional independent images may help distinguish them. Do not predict how many
-  labels would separate them.
-- **Disclose the selection effect.** Selecting the highest held-out J can overestimate
-  performance. Explain this in Methods. Show a brief warning beside an automatic
-  choice among multiple measured candidates. Omit the terminal warning otherwise.
+- **Report, do not choose.** List every candidate in the order of `lensguard.yaml`
+  (for an imported corpus without one, the order of its score columns) with its
+  held-out J and interval. Never rank candidates, select a gate automatically or
+  describe one candidate as better than another. The only screen is factual: whether
+  a held-out J interval lies entirely above zero. A gate is the researcher's explicit
+  choice among the candidates that pass it. Methods states that choosing the highest
+  held-out J tends to overstate that candidate's performance.
 - **Report `J`, not accuracy.** Real corpora are heavily imbalanced (ours ran 84%
   rejects), and accuracy flatters any gate on an imbalanced set.
 - **Every candidate scores every image, or the run stops.** A candidate that failed to
-  score an image is named with its reason before held-out is read; nothing is ranked on a
+  score an image is named with its reason before held-out is read; nothing is reported on a
   subset, and nothing is silently dropped. The same holds for a split without both verdicts.
 
 ---
