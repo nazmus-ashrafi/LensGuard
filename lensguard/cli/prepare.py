@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import csv
+import textwrap
 from dataclasses import dataclass
 from pathlib import Path, PurePath
 
 from lensguard.candidates import judges, registry
-from lensguard.cli import inputs, supplied
+from lensguard.cli import bakeoff, inputs, supplied
 from lensguard.core import leaderboard
 from lensguard.core import split as splitter
 from lensguard.ledger import store
@@ -373,6 +374,35 @@ def _check_candidate_inputs(config: Project, rows: list[Row], specs: dict) -> No
         )
 
 
+def refuse_prepared(conn, project_root: Path) -> None:  # noqa: ANN001 - sqlite3.Connection
+    """Refuse to prepare a project twice, and name the command that comes next instead.
+
+    `bake-off` refuses a split without both verdicts, and files or settings that changed after
+    `prepare`. Either is reported here, because labelling towards that refusal is wasted work.
+    """
+    if conn.execute("SELECT 1 FROM samples LIMIT 1").fetchone() is None:
+        return
+    refusal = "This project is already prepared. Its split was not changed.\n"
+    if store.holdout_queries(conn):
+        following = "studio"
+    else:
+        counts = store.label_counts(conn)
+        following = "bake-off" if counts["labelled"] == counts["samples"] else "label"
+        try:
+            # First, because no restored file can bring a missing verdict into a frozen split.
+            if following == "bake-off":
+                bakeoff.check_verdicts(store.rows_for_split(conn, "calibration"),
+                                       store.rows_for_split(conn, "heldout"))
+            inputs.check(conn, project_root, ask_ollama=False)
+        except RuntimeError as exc:
+            raise PrepareError(refusal + textwrap.indent(str(exc), "  ")) from exc
+    raise PrepareError(
+        f"{refusal}"
+        f"  Next: lensguard {following}\n"
+        "  Different images, metrics or split settings need a new project folder."
+    )
+
+
 def prepare(
     conn,  # noqa: ANN001 - sqlite3.Connection; the ledger is opened by the caller
     config: Project,
@@ -393,12 +423,7 @@ def prepare(
     # `relative_to` raise a bare ValueError traceback on the commonest command in the tool.
     project_root = project_root.resolve()
 
-    if conn.execute("SELECT 1 FROM samples LIMIT 1").fetchone() is not None:
-        raise PrepareError(
-            "this project already has a frozen split. Preparing again would reshape it, "
-            "and any labels already collected refer to the split as it stands. Start a "
-            "new project directory instead."
-        )
+    refuse_prepared(conn, project_root)
 
     images_dir = (project_root / config.images).resolve()
     if not images_dir.is_relative_to(project_root):

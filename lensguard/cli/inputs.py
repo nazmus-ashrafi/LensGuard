@@ -12,7 +12,10 @@ from lensguard.candidates import judges, registry
 from lensguard.cli import supplied
 from lensguard.ledger import store
 
-CHANGED_EXPERIMENT = "A changed experiment needs a new project folder and fresh held-out images."
+CHANGED_EXPERIMENT = (
+    "Restore the original to continue this project. A changed experiment needs a new project "
+    "folder and fresh held-out images."
+)
 
 
 class InputError(RuntimeError):
@@ -64,12 +67,17 @@ def capture(root: Path, files: Iterable[str], candidates: list[str], *,
     }
 
 
-def check(conn: sqlite3.Connection, root: Path) -> None:
+def check(conn: sqlite3.Connection, root: Path, *, ask_ollama: bool = True) -> None:
+    """Refuse an experiment that differs from the one frozen at `prepare`.
+
+    `ask_ollama=False` leaves out the one comparison that needs a running Ollama.
+    """
     manifest = store.input_manifest(conn)
     if manifest is None:
         if store.holdout_queries(conn):
             return
-        raise InputError(f"The ledger predates file verification. {CHANGED_EXPERIMENT}")
+        raise InputError("The ledger predates file verification. "
+                         "Use a new project folder and fresh held-out images.")
 
     root = root.resolve()
     problems = []
@@ -100,7 +108,7 @@ def check(conn: sqlite3.Connection, root: Path) -> None:
             problems.append("lensguard.yaml preparation settings changed")
     if manifest["workflow"] == "prepared" and not store.holdout_queries(conn):
         specs = manifest.get("judges", {})
-        if config and not problems:
+        if ask_ollama and config and not problems:
             try:
                 current_specs = judges.describe(config.candidate_list)
             except judges.JudgeError as exc:

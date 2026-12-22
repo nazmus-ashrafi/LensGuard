@@ -111,7 +111,7 @@ class TestTheFreeze:
         """
         duck_corpus(tmp_path, prompts=10)
         prepare.prepare(conn, config(), project_root=tmp_path)
-        with pytest.raises(prepare.PrepareError, match="already has a frozen split"):
+        with pytest.raises(prepare.PrepareError, match="already prepared. Its split was not changed"):
             prepare.prepare(conn, config(), project_root=tmp_path)
 
     def test_the_same_seed_reproduces_the_same_split(self, tmp_path):
@@ -536,6 +536,11 @@ def test_one_class_import_stays_frozen_without_scoring(tmp_path, conn, monkeypat
     assert result.exit_code == 1 and "each split needs" in result.output
     assert store.split_freeze(conn) and store.label_lock_reason(conn)
     assert not store.coverage(conn) and not store.holdout_queries(conn)
+    # Correcting the file cannot rescue the frozen project, and neither can restoring it.
+    verdict_project(tmp_path)
+    again = CliRunner().invoke(main.app, ["prepare", str(tmp_path)])
+    assert "Use a new project" in again.output
+    assert "Next:" not in again.output and "Restore" not in again.output
 
 
 @pytest.mark.integration
@@ -811,3 +816,188 @@ class TestTooSmallToBeatChance:
         assert result.exit_code == 0, result.output
         # Six held-out images would pass as a total; one accepted among them cannot.
         assert "With 1 accepted and 5 rejected held-out images, no metric can beat chance" in result.output
+
+
+class TestAPreparedProject:
+    """A second prepare names the next command. Neither it nor `label` leads towards a refusal."""
+
+    CONFIG = "images: images\nmetadata: metadata.csv\ncandidates:\n  - clip\n"
+    CHANGES = pytest.mark.parametrize(("name", "reason"), [
+        ("lensguard.yaml", "lensguard.yaml candidates or directions changed"),
+        ("metadata.csv", "metadata.csv changed"),
+        ("images/0.png", "images/0.png changed"),
+    ])
+
+    @pytest.fixture
+    def root(self, tmp_path, monkeypatch):
+        build(tmp_path, {f"{i}.png": f"prompt {i}" for i in range(20)})
+        (tmp_path / "lensguard.yaml").write_text(self.CONFIG, encoding="utf-8")
+        monkeypatch.setattr(main, "_report_availability", lambda names: True)
+        assert self.prepare_cli(tmp_path).exit_code == 0
+        # Checking the models takes seconds, or a download, and cannot change the answer.
+        monkeypatch.setattr(main, "_report_availability",
+                            lambda names: pytest.fail("models were checked for a prepared project"))
+        return tmp_path
+
+    @pytest.fixture
+    def opened(self, monkeypatch):
+        """Every project whose Label screen was opened."""
+        from lensguard.server import run
+
+        projects = []
+        monkeypatch.setattr(run, "serve", lambda project, **_: projects.append(project))
+        return projects
+
+    def prepare_cli(self, root):
+        return CliRunner().invoke(main.app, ["prepare", str(root)])
+
+    def label_cli(self, root):
+        return CliRunner().invoke(main.app, ["label", str(root)])
+
+    def again(self, root):
+        """What a second prepare prints, after checking that it changed no row."""
+        with db.open_ledger(root / db.DB_FILENAME) as conn:
+            before = list(conn.iterdump())
+        result = self.prepare_cli(root)
+        with db.open_ledger(root / db.DB_FILENAME) as conn:
+            assert list(conn.iterdump()) == before
+        assert result.exit_code == 1, result.output
+        assert "This project is already prepared." in result.output
+        return result.output
+
+    def following(self, root):
+        return self.again(root).partition("Next: ")[2].splitlines()[0]
+
+    def label(self, root, count, verdicts=("accept", "reject")):
+        """Taking the splits in turn gives each of them every verdict in `verdicts`."""
+        with db.open_ledger(root / db.DB_FILENAME) as conn, conn:
+            rows = conn.execute("SELECT sample_id FROM samples ORDER BY split LIMIT ?", (count,))
+            for i, row in enumerate(rows.fetchall()):
+                store.add_label(conn, row["sample_id"], verdicts[i % len(verdicts)],
+                                provenance=store.STUDIO, scores_were_blind=True)
+
+    def evaluate(self, root):
+        with db.open_ledger(root / db.DB_FILENAME) as conn, conn:
+            store.start_run(conn, "r", "bake-off", "hash", ["clip"], 20)
+            store.record_holdout_query(conn, "r", "hash", 1, 6)
+
+    def test_labelling_comes_next_until_every_image_has_a_verdict(self, root):
+        assert self.following(root) == "lensguard label"
+        self.label(root, 19)
+        assert self.following(root) == "lensguard label"
+
+    def test_the_bake_off_comes_next_once_every_image_has_a_verdict(self, root):
+        self.label(root, 20)
+        assert self.following(root) == "lensguard bake-off"
+
+    def test_the_report_comes_next_once_held_out_has_been_evaluated(self, root):
+        self.label(root, 20)
+        self.evaluate(root)
+        assert self.following(root) == "lensguard studio"
+        # The stored report stays available whatever happens to the files afterwards.
+        (root / "metadata.csv").unlink()
+        assert self.following(root) == "lensguard studio"
+
+    @pytest.mark.parametrize(("labelled", "following"), [(5, "label"), (20, "bake-off")])
+    @CHANGES
+    def test_a_change_that_bake_off_would_refuse_is_named_instead(
+            self, root, name, reason, labelled, following):
+        """It named `label`, and only `bake-off` reported the change, after all the labelling."""
+        self.label(root, labelled)
+        path = root / name
+        original = path.read_bytes()
+        path.write_bytes(original + b"  - dino\n")
+        output = self.again(root)
+        assert reason in output and "Restore the original" in output
+        assert "Next:" not in output
+        path.write_bytes(original)
+        assert self.following(root) == f"lensguard {following}"
+
+    @CHANGES
+    def test_the_label_screen_opens_only_for_the_project_that_was_prepared(
+            self, root, opened, name, reason):
+        """Every image could be labelled before `bake-off` reported the change."""
+        self.label(root, 5)
+        path = root / name
+        original = path.read_bytes()
+        path.write_bytes(original + b"  - dino\n")
+        result = self.label_cli(root)
+        assert result.exit_code == 1 and not opened
+        assert reason in result.output and "Restore the original" in result.output
+        path.write_bytes(original)
+        result = self.label_cli(root)
+        assert result.exit_code == 0 and opened == [root]
+        assert "15 of 20 samples still need a verdict." in result.output
+
+    @pytest.mark.parametrize("locked_by", ["scoring", "evaluation"])
+    def test_locked_verdicts_can_be_viewed_whatever_changed(self, root, opened, locked_by):
+        self.label(root, 20)
+        if locked_by == "evaluation":
+            self.evaluate(root)
+        else:
+            with db.open_ledger(root / db.DB_FILENAME) as conn, conn:
+                store.add_score(conn, "0", "clip", 0.5)
+        (root / "metadata.csv").unlink()
+        assert self.label_cli(root).exit_code == 0 and opened == [root]
+
+    def test_a_config_edited_afterwards_does_not_claim_that_nothing_is_frozen(self, root, monkeypatch):
+        """An unknown candidate was reported with "Nothing has been frozen" on a frozen project."""
+        monkeypatch.undo()
+        (root / "lensguard.yaml").write_text(
+            self.CONFIG + "  - name: metric_x\n    higher_is_better: true\n", encoding="utf-8"
+        )
+        output = self.again(root)
+        assert "Nothing has been frozen" not in output
+        assert "['clip'] to ['clip', 'metric_x']" in output
+
+    def test_a_split_without_both_verdicts_is_not_sent_to_the_bake_off(self, root):
+        self.label(root, 20, verdicts=["reject"])
+        output = self.again(root)
+        assert "each split needs at least one of each" in output
+        assert "Next:" not in output
+
+    def test_a_ledger_without_recorded_files_cannot_be_restored(self, root, opened):
+        with db.open_ledger(root / db.DB_FILENAME) as conn, conn:
+            conn.execute("UPDATE project SET input_manifest = NULL")
+        output = self.again(root)
+        assert "The ledger predates file verification." in output
+        assert "Restore" not in output and "Next:" not in output
+        assert self.label_cli(root).exit_code == 1 and not opened
+
+    def test_labelling_continues_while_ollama_is_stopped(self, tmp_path, monkeypatch, opened):
+        from lensguard.candidates import judges
+
+        build(tmp_path, {f"{i}.png": f"prompt {i}" for i in range(20)})
+        (tmp_path / "lensguard.yaml").write_text(
+            "images: images\nmetadata: metadata.csv\ncandidates:\n  - name: ollama:test:local\n"
+            "    images: [reference, output]\n    judge_prompt: Compare both images.\n",
+            encoding="utf-8",
+        )
+        replies = {"tags": {"models": [{"name": "test:local", "digest": "original"}]},
+                   "show": {"capabilities": ["vision"]}, "version": {"version": "test"}}
+        monkeypatch.setattr(judges, "_request", lambda endpoint, payload=None: replies[endpoint])
+        assert self.prepare_cli(tmp_path).exit_code == 0
+        monkeypatch.setattr(judges, "_request",
+                            lambda *_: pytest.fail("Ollama was asked about a prepared project"))
+        assert self.following(tmp_path) == "lensguard label"
+        assert self.label_cli(tmp_path).exit_code == 0 and opened == [tmp_path]
+
+
+@pytest.mark.parametrize("command", ["label", "bake-off", "studio"])
+def test_after_a_refused_prepare_every_command_asks_for_prepare(tmp_path, monkeypatch, command):
+    """The empty ledger it leaves passed for a project: `label` advised a new project folder."""
+    from lensguard.server import run
+
+    build(tmp_path, {f"{i}.png": f"prompt {i}" for i in range(20)})
+    (tmp_path / "images" / "0.png").write_bytes(b"not an image")
+    (tmp_path / "lensguard.yaml").write_text(TestAPreparedProject.CONFIG, encoding="utf-8")
+    monkeypatch.setattr(main, "_report_availability", lambda names: True)
+    monkeypatch.setattr(run, "serve", lambda *_, **__: pytest.fail("a screen was opened"))
+    runner = CliRunner()
+    assert runner.invoke(main.app, ["prepare", str(tmp_path)]).exit_code == 1
+    assert (tmp_path / db.DB_FILENAME).is_file()
+    result = runner.invoke(main.app, [command, str(tmp_path)])
+    assert result.exit_code == 1
+    assert "This project is not prepared. Run `lensguard prepare`" in result.output
+    Image.new("RGB", (4, 4)).save(tmp_path / "images" / "0.png")
+    assert runner.invoke(main.app, ["prepare", str(tmp_path)]).exit_code == 0

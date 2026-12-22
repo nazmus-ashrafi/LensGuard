@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import shlex
 import sys
+import textwrap
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -33,13 +34,18 @@ app = typer.Typer(
 
 def _existing_ledger(directory: Path) -> Path:
     ledger = directory / db.DB_FILENAME
-    if not ledger.is_file():
-        typer.secho(
-            f"No ledger at {ledger}. Run `lensguard prepare` or use `lensguard import` "
-            "for a pre-scored CSV.", fg=typer.colors.RED,
-        )
-        raise typer.Exit(1)
-    return ledger
+    problem = f"No ledger at {ledger}."
+    if ledger.is_file():
+        with db.open_ledger(ledger) as conn:
+            if store.workflow(conn):
+                return ledger
+        # `prepare` creates the file before it checks the images, which it can still refuse.
+        problem = "This project is not prepared."
+    typer.secho(
+        f"{problem} Run `lensguard prepare` or use `lensguard import` for a pre-scored CSV.",
+        fg=typer.colors.RED,
+    )
+    raise typer.Exit(1)
 
 
 def _signed(value: float | None) -> str:
@@ -206,6 +212,12 @@ def prepare_project(
             if store.workflow(conn) == "imported":
                 typer.echo("This project was imported. Prepare images in a new project folder.")
                 raise typer.Exit(1)
+            # Before the models are checked, which can take a download and changes nothing here.
+            try:
+                prepare.refuse_prepared(conn, directory)
+            except prepare.PrepareError as exc:
+                typer.secho(f"✗ {exc}", fg=typer.colors.RED)
+                raise typer.Exit(1) from None
     found = config_file.find(directory)
     if found is None:
         typer.secho(
@@ -634,6 +646,18 @@ def label(
         counts = store.label_counts(conn)
         remaining = counts["samples"] - counts["labelled"]
         reason = store.label_lock_reason(conn)
+        if not reason:
+            # Before the screen opens, because verdicts given now would only meet this refusal
+            # at `bake-off`. Locked verdicts can be viewed whatever happened to the files.
+            try:
+                inputs.check(conn, project, ask_ollama=False)
+            except inputs.InputError as exc:
+                typer.secho(
+                    "✗ The Label screen was not opened, because `lensguard bake-off` would refuse "
+                    f"this project.\n{textwrap.indent(str(exc), '  ')}",
+                    fg=typer.colors.RED,
+                )
+                raise typer.Exit(1) from None
         unbalanced = None
         if not reason and remaining == 0:
             try:

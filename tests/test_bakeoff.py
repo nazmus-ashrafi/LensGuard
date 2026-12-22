@@ -786,6 +786,7 @@ class TestEvidenceChecksStopBeforeHeldOut:
         ledger = self._ledger(tmp_path, heldout_verdicts=("accept", "accept"))
         with db.open_ledger(ledger) as conn:
             conn.execute("DELETE FROM scores")  # while labelling, nothing is scored yet
+            store.record_inputs(conn, inputs.capture(tmp_path, [], [], workflow="prepared", config=None))
             conn.commit()
         monkeypatch.setattr(server_run, "serve", lambda *a, **k: None)
         result = CliRunner().invoke(app, ["label", str(tmp_path), "--no-browser"])
