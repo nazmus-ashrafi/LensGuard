@@ -154,11 +154,12 @@ def create_app(project_root: Path, *, screen: Literal["label", "report"] = "repo
             report = json.loads(run["metrics"])
             report["deployment"] = deployment.status(project_root, report)
             report["leaderboard"] = artifact.candidate_rows(report)
-            legacy_estimate = report["honesty"].get("labels_to_separate")
-            if type(legacy_estimate) in (int, float):
-                report["honesty"]["labels_to_separate"] = leaderboard.rough_label_scale(
-                    legacy_estimate
-                )
+            # Filter historical advice only after verifying the original gate and report.
+            honesty = report["honesty"]
+            honesty.pop("labels_to_separate", None)
+            honesty.pop("majority_baseline", None)
+            if honesty.get("selection_effect"):
+                honesty["selection_effect"] = leaderboard.SELECTION_EFFECT
             # Presentation context only; it does not enter the frozen result or its maths.
             # The packaged benchmark has known provenance, so the Studio can avoid treating
             # it like an arbitrary user-imported CSV while still describing it honestly.

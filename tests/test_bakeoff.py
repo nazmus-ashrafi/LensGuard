@@ -68,17 +68,33 @@ def test_the_frozen_file_names_its_interval_method(project):
     )
 
 
-def test_report_uses_only_heldout_verdicts_for_the_baseline(project, capsys):
+def test_stored_report_omits_old_advice_without_changing_it(project, capsys):
     conn, root = project
-    store.add_label(conn, "s8", "reject", provenance=store.STUDIO, scores_were_blind=True)
     report = bakeoff.build_report(conn)
-    assert report["honesty"]["majority_baseline"] == 0.75
-
-    # Older runs stored the rate across both splits.
-    report["honesty"]["majority_baseline"] = 7 / 12
+    report["honesty"].update(majority_baseline=0.75, labels_to_separate="hundreds")
+    original = json.dumps(report)
     main._print_report(report, status="unchanged", out=root / "lensguard.json", conn=conn)
-    assert "75.0% of held-out verdicts" in capsys.readouterr().out
-    assert report["honesty"]["majority_baseline"] == 7 / 12
+    out = capsys.readouterr().out
+    assert "majority class" not in out and "more labels" not in out
+    assert report["chosen"] is None and report["honesty"]["selection_effect"]
+    assert "highest J" not in out
+    assert json.dumps(report) == original
+
+
+def test_report_groups_only_identical_score_sources(project, capsys):
+    conn, root = project
+    conn.execute("UPDATE scores SET origin='imported', source='Lab A'")
+    report = bakeoff.build_report(conn)
+    main._print_report(report, status="frozen", out=root / "lensguard.json", conn=conn)
+    assert capsys.readouterr().out.count("Imported · Lab A") == 1
+
+    conn.execute("UPDATE scores SET source='Lab B' WHERE candidate='noise'")
+    report = bakeoff.build_report(conn)
+    main._print_report(report, status="frozen", out=root / "lensguard.json", conn=conn)
+    lines = capsys.readouterr().out.splitlines()
+    for candidate, source in (("good", "Lab A"), ("noise", "Lab B")):
+        index = next(i for i, line in enumerate(lines) if line.startswith(f"  {candidate} "))
+        assert lines[index + 1].strip() == f"Imported · {source}"
 
 
 def test_long_candidate_names_keep_the_report_aligned(project, capsys):
@@ -94,18 +110,35 @@ def test_long_candidate_names_keep_the_report_aligned(project, capsys):
         assert row.index("(") == header.index("95% CI")
 
 
-def test_a_winner_that_cannot_be_separated_is_reported_not_crashed_on(project, capsys):
-    # 🔴 f1: a candidate beat chance but overlapped another, so `chosen` was None and the
-    # report raised a TypeError after the leaderboard had already been printed.
-    conn, root = project
-    # Twelve held-out images in all: four are too few for any candidate to beat chance.
-    for i in range(12, 20):
+def add_heldout_samples(conn, stop):
+    for i in range(12, stop):
         accept = i % 2 == 0
         store.add_sample(conn, f"s{i}", "heldout", f"images/s{i}.png", prompt="p")
         store.add_score(conn, f"s{i}", "good", 0.9 if accept else 0.1)
         store.add_score(conn, f"s{i}", "noise", 0.5)
         store.add_label(conn, f"s{i}", "accept" if accept else "reject",
                         provenance=store.STUDIO, scores_were_blind=True)
+
+
+@pytest.mark.parametrize("compare", [True, False])
+def test_selection_warning_only_for_a_choice_between_candidates(project, capsys, compare):
+    conn, root = project
+    add_heldout_samples(conn, 80)
+    candidates = ["good", "noise"] if compare else ["good"]
+    report = bakeoff.build_report(conn, candidates)
+    assert report["chosen"]["candidate"] == "good"
+    for status in ("frozen", "unchanged"):
+        main._print_report(report, status=status, out=root / "lensguard.json", conn=conn)
+        out = capsys.readouterr().out
+        assert out.count("Selecting the highest J can overestimate performance.") == int(compare)
+
+
+def test_a_winner_that_cannot_be_separated_is_reported_not_crashed_on(project, capsys):
+    # 🔴 f1: a candidate beat chance but overlapped another, so `chosen` was None and the
+    # report raised a TypeError after the leaderboard had already been printed.
+    conn, root = project
+    # Twelve held-out images in all: four are too few for any candidate to beat chance.
+    add_heldout_samples(conn, 20)
     report = bakeoff.build_report(conn)
     assert report["chosen"] is None and not report["honesty"]["no_candidate_beat_chance"]
     main._print_report(report, status="frozen", out=root / "lensguard.json", conn=conn)
@@ -113,9 +146,13 @@ def test_a_winner_that_cannot_be_separated_is_reported_not_crashed_on(project, c
     assert "The interval for good overlaps the interval for noise." in out
     assert "CI above 0" in out and "CI includes 0" in out
     assert "ties " not in out and "no better than chance" not in out
-    assert "no gate was frozen" in out
+    assert "No automatic gate selected" in out
     assert "✓" not in out
-    assert "rough estimate" in out
+    assert out.count("overlaps") == 1
+    assert "highest J" not in out
+    assert "overstate" in report["methods"]["selection"]
+    assert "rough estimate" not in out and "majority class" not in out
+    assert set(report["honesty"]) == {"selection_effect", "no_candidate_beat_chance"}
 
 
 def test_tied_winners_are_named_together():

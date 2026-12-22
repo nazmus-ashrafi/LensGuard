@@ -325,32 +325,20 @@ class TestTiesAndHonesty:
             [(f"a{i}", "ACCEPT", {"x": 0.9, "y": 0.8}) for i in range(10)]
             + [(f"r{i}", "REJECT", {"x": 0.1, "y": 0.2}) for i in range(10)]
         )
-        note = leaderboard.selection_effect(leaderboard.build(cal, cal, ["x", "y"], {"x": True, "y": True}), 20)
+        note = leaderboard.selection_effect(leaderboard.build(cal, cal, ["x", "y"], {"x": True, "y": True}))
         assert note is not None
         # Choosing the best of several results on the same images biases the winner's
         # number upwards, but the true value can still lie above it: it is not a bound.
-        assert "optimistic" in note and "highest of 2 results" in note
+        assert "highest J" in note and "overestimate" in note
         assert "upper bound" not in note
 
     def test_no_selection_effect_is_claimed_for_a_single_candidate(self):
         cal = separable()
-        note = leaderboard.selection_effect(leaderboard.build(cal, cal, ["good"], {"good": True}), 20)
+        note = leaderboard.selection_effect(leaderboard.build(cal, cal, ["good"], {"good": True}))
         assert note is None, (
             "with one candidate there was no choice; a warning that fires when nothing "
             "happened teaches users to ignore warnings"
         )
-
-    def test_labels_needed_is_reported_only_when_leaders_actually_tie(self):
-        cal = separable()
-        assert leaderboard.labels_needed_to_separate(leaderboard.build(cal, cal, ["good"], {"good": True})) is None
-
-    def test_label_estimates_are_reported_as_rough_scales(self):
-        assert [
-            leaderboard.rough_label_scale(80),
-            leaderboard.rough_label_scale(800),
-            leaderboard.rough_label_scale(6_850),
-            leaderboard.rough_label_scale(68_500),
-        ] == ["dozens", "hundreds", "several thousand", "tens of thousands"]
 
 
 class TestMetricDirection:

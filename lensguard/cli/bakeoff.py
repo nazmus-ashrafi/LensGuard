@@ -17,7 +17,6 @@ import json
 import platform
 import sqlite3
 import uuid
-from collections import Counter
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
@@ -115,12 +114,6 @@ def _roc(entry: leaderboard.Entry) -> dict | None:
             "tpr_high": held.sens_high,
         },
     }
-
-
-def majority_baseline(heldout: list[dict]) -> float | None:
-    """Agreement from returning the most frequent held-out verdict for every image."""
-    counts = Counter(row["verdict"] for row in heldout)
-    return max(counts.values()) / len(heldout) if heldout else None
 
 
 def rating_rule(threshold: float) -> str:
@@ -258,9 +251,7 @@ def build_report(
             if chosen else None
         ),
         "honesty": {
-            "selection_effect": leaderboard.selection_effect(entries, len(heldout)),
-            "labels_to_separate": leaderboard.labels_needed_to_separate(entries),
-            "majority_baseline": majority_baseline(heldout),
+            "selection_effect": leaderboard.selection_effect(entries),
             "no_candidate_beat_chance": not winners,
         },
         "samples": [

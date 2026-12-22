@@ -65,11 +65,12 @@ numbers that look better and mean less.**
   finding, and reporting it is the product. A legitimate v2 is a *new derivation on
   more data* — the evidence changing, not the outcome.
 - **Refuse to rank inside the noise band.** If two candidates' J intervals overlap,
-  the report says this evidence cannot separate them and gives a rough order of
-  magnitude of the further labels that might. It does not pick one.
-- **Disclose the selection effect.** Choosing the winner by its held-out result
-  makes that winner's score optimistic: biased upwards, though not a bound. Say so,
-  every time, unprompted.
+  never select either automatically or describe one as better than the other.
+  Additional independent images may help distinguish them. Do not predict how many
+  labels would separate them.
+- **Disclose the selection effect.** Selecting the highest held-out J can overestimate
+  performance. Explain this in Methods. Show a brief warning beside an automatic
+  choice among multiple measured candidates. Omit the terminal warning otherwise.
 - **Report `J`, not accuracy.** Real corpora are heavily imbalanced (ours ran 84%
   rejects), and accuracy flatters any gate on an imbalanced set.
 - **Every candidate scores every image, or the run stops.** A candidate that failed to

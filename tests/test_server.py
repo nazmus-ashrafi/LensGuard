@@ -146,20 +146,22 @@ class TestReport:
             assert store.latest_run(conn)["metrics"] == original
             assert len(store.holdout_queries(conn)) == 1
 
-    def test_a_legacy_exact_label_estimate_is_coarsened_when_read(self, project):
+    def test_retired_advice_is_hidden_without_rewriting_a_saved_report(self, project):
         with db.open_ledger(project / db.DB_FILENAME) as conn:
             run = store.latest_run(conn)
             report = json.loads(run["metrics"])
-            report["honesty"]["labels_to_separate"] = 6_850
+            report["honesty"].update(labels_to_separate=6_850, majority_baseline=0.75)
             conn.execute(
                 "UPDATE runs SET metrics = ? WHERE run_id = ?",
                 (json.dumps(report), run["run_id"]),
             )
             conn.commit()
 
-        report = local_client(create_app(project)).get("/api/report").json()
-
-        assert report["honesty"]["labels_to_separate"] == "several thousand"
+        shown = local_client(create_app(project)).get("/api/report").json()
+        assert "labels_to_separate" not in shown["honesty"]
+        assert "majority_baseline" not in shown["honesty"]
+        with db.open_ledger(project / db.DB_FILENAME) as conn:
+            assert json.loads(store.latest_run(conn)["metrics"]) == report
 
     def test_reading_the_report_never_runs_a_bakeoff(self, client, project):
         """Opening or refreshing the Studio must not touch the held-out split.

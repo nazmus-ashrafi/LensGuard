@@ -6,9 +6,8 @@ Three rules here exist to stop a true number from being misleading:
    from one split, the score from the other, and nothing here can see both at the same time
    for the same purpose.
 
-2. **Nothing is ranked inside the noise band.** When two intervals overlap, the honest
-   answer is that this much data cannot separate them, and the report gives a rough order
-   of magnitude of the labels that might. Ordering them anyway invents a precision the corpus does not have.
+2. **Nothing is ranked inside the noise band.** Overlapping intervals prevent automatic
+   selection. They do not establish that the candidates perform equally.
 
 3. **The leader's number is optimistic and says so.** Picking the winner *by* its
    held-out result is a selection effect; with N candidates on one split the maximum is
@@ -297,67 +296,10 @@ def _mark_ties(entries: list[Entry]) -> None:
                 a.ties_with.append(b.candidate)
 
 
-def selection_effect(entries: list[Entry], n_heldout: int) -> str | None:
-    """The disclosure. None when there was no choice to make.
-
-    With one candidate there is no selection, so claiming one would be theatre in the
-    opposite direction — a warning that fires when nothing happened teaches users to
-    ignore warnings.
-    """
-    usable = [
-        e for e in entries
-        if e.applicable and e.heldout.youden_j is not None
-    ]
-    if len(usable) < 2:
-        return None
-    leader = usable[0]
-    return (
-        f"{len(usable)} candidates were scored on the same {n_heldout} held-out images and "
-        f"the highest observed result was {leader.candidate} at "
-        f"J = {leader.heldout.youden_j:+.2f}. This estimate may be optimistic because it was the "
-        f"highest of {len(usable)} results on these images."
-    )
+SELECTION_EFFECT = "Selecting the highest J can overestimate performance."
 
 
-def rough_label_scale(needed: float) -> str:
-    """Turn a planning calculation into the coarse scale the evidence supports."""
-    if needed < 100:
-        return "dozens"
-    if needed < 1_000:
-        return "hundreds"
-    if needed < 10_000:
-        return "several thousand"
-    if needed < 100_000:
-        return "tens of thousands"
-    if needed < 1_000_000:
-        return "hundreds of thousands"
-    return "millions"
-
-
-def labels_needed_to_separate(entries: list[Entry]) -> str | None:
-    """A rough scale of extra labels that might resolve the leader's ties.
-
-    Interval width scales roughly as 1/sqrt(n), so halving it takes about four times the
-    data. The assumptions are too strong for an exact count, so only the order of magnitude
-    leaves this function; exposing the intermediate number would imply certainty we do not
-    have.
-    """
-    usable = [
-        e for e in entries
-        if e.applicable and e.heldout.youden_j is not None
-    ]
-    if not usable or not usable[0].ties_with:
-        return None
-    leader = usable[0]
-    gaps = [
-        abs(leader.heldout.youden_j - e.heldout.youden_j)
-        for e in usable[1:]
-        if e.candidate in leader.ties_with and e.heldout.youden_j is not None
-    ]
-    closest = min((g for g in gaps if g > 0), default=None)
-    if closest is None:
-        return None
-    width = leader.heldout.j_high - leader.heldout.j_low
-    factor = (width / closest) ** 2
-    needed = max(25, leader.heldout.n * (factor - 1))
-    return rough_label_scale(needed)
+def selection_effect(entries: list[Entry]) -> str | None:
+    """Only comparing multiple measured candidates introduces a selection effect."""
+    measured = sum(e.applicable and e.heldout.youden_j is not None for e in entries)
+    return SELECTION_EFFECT if measured > 1 else None

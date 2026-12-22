@@ -42,10 +42,6 @@ def _existing_ledger(directory: Path) -> Path:
     return ledger
 
 
-def _pct(value: float | None) -> str:
-    return "—" if value is None else f"{100 * value:.1f}%"
-
-
 def _signed(value: float | None) -> str:
     return "—" if value is None else f"{value:+.2f}"
 
@@ -654,7 +650,7 @@ def _tie_ending(rows: list[dict]) -> str:
     noun = "interval" if len(others) == 1 else "intervals"
     return (
         f"The interval for {leader['candidate']} overlaps the {noun} for {_names(others)}. "
-        "Under LensGuard's overlap rule, no gate was frozen automatically."
+        "No automatic gate selected."
     )
 
 
@@ -718,65 +714,39 @@ def _print_report(report: dict, *, status: bakeoff.ExportStatus, out: Path, conn
     typer.echo("")
 
     rows = artifact.candidate_rows(report)
+    credits = {_score_credit(report, row["candidate"]) for row in rows if row["coverage"]}
+    if len(credits) == 1:
+        typer.echo(f"  Scores · {next(iter(credits))}\n")
     width = max(14, max((len(row["candidate"]) for row in rows), default=0) + 2)
     typer.echo(f"  {'candidate':<{width}}{'held-out J':>12}   {'95% CI':<18}{'verdict'}")
     typer.echo(f"  {'─' * (width + 48)}")
     for row in rows:
-        credit = _score_credit(report, row["candidate"])
         if not row["applicable"]:
             typer.secho(
                 f"  {row['candidate']:<{width}}{'skipped':>12}   {row['skipped_reason']}",
                 fg=typer.colors.BRIGHT_BLACK,
             )
-            if row["coverage"]:
-                typer.echo(f"    {credit}")
+        else:
+            h = row["heldout"]
+            ci = f"({_signed(h['j_low'])} – {_signed(h['j_high'])})"
+            typer.secho(
+                f"  {row['candidate']:<{width}}{_signed(h['youden_j']):>12}   "
+                f"{ci:<18}{_interval_label(h)}",
+                fg=typer.colors.GREEN if h["beats_chance"] else typer.colors.YELLOW,
+            )
+        if len(credits) > 1 and row["coverage"]:
+            typer.echo(f"    {_score_credit(report, row['candidate'])}")
+        if not row["applicable"]:
             continue
-        h = row["heldout"]
-        ci = f"({_signed(h['j_low'])} – {_signed(h['j_high'])})"
-        verdict = _interval_label(h)
-        colour = typer.colors.GREEN if h["beats_chance"] else typer.colors.YELLOW
-        if row["ties_with"]:
-            verdict += f" · overlaps {', '.join(row['ties_with'])}"
-        typer.secho(
-            f"  {row['candidate']:<{width}}{_signed(h['youden_j']):>12}   {ci:<18}{verdict}",
-            fg=colour,
-        )
-        typer.echo(f"    {credit}")
         if row.get("rating_rule"):
             typer.echo(f"    Calibration threshold {row['threshold']} · {row['rating_rule']}")
         if note := _calibration_note(row["calibration"]):
             typer.secho(f"    ⚠ {note}", fg=typer.colors.YELLOW)
 
     honesty = report["honesty"]
-    typer.echo("")
-    if honesty["selection_effect"]:
-        note = textwrap.fill(
-            f"Selection effect. {honesty['selection_effect']}",
-            width=78, initial_indent="  ⚠ ", subsequent_indent="    ",
-        )
-        typer.secho(note, fg=typer.colors.YELLOW)
-    if honesty["labels_to_separate"]:
-        label_estimate = honesty["labels_to_separate"]
-        if type(label_estimate) in (int, float):
-            label_estimate = leaderboard.rough_label_scale(label_estimate)
-        note = textwrap.fill(
-            f"If the observed gap persists, a rough estimate is {label_estimate} more "
-            "labels in a new project for non-overlapping intervals. The gap may change "
-            "or disappear.",
-            width=78, initial_indent="  ⚠ ", subsequent_indent="    ",
-        )
-        typer.secho(note, fg=typer.colors.YELLOW)
-    # Earlier reports stored a baseline across both splits. Leave the frozen data intact.
-    baseline = bakeoff.majority_baseline([r for r in report["samples"] if r["split"] == "heldout"])
-    if baseline is not None:
-        typer.secho(
-            f"  ⓘ The majority class agrees with {_pct(baseline)} of held-out verdicts. "
-            "J measures discrimination even when one class dominates.",
-            fg=typer.colors.BRIGHT_BLACK,
-        )
-
     queries = store.holdout_queries(conn)
     if len(queries) > 1:
+        typer.echo("")
         typer.secho(
             f"  ⚠ The held-out split has now been read {len(queries)} times under different "
             "inputs. Later readings may reflect earlier results.",
@@ -803,6 +773,8 @@ def _print_report(report: dict, *, status: bakeoff.ExportStatus, out: Path, conn
             f"  ✓ {c['candidate']} at {c['threshold']:.4f}  (J {_signed(c['youden_j'])})",
             fg=typer.colors.GREEN,
         )
+        if honesty["selection_effect"]:
+            typer.echo(f"  ⓘ {leaderboard.SELECTION_EFFECT}")
     message = {
         "frozen": "Frozen →",
         "restored": "Restored from the ledger →",
