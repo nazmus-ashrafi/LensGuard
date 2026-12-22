@@ -69,8 +69,8 @@ numbers that look better and mean less.**
   held-out J and interval. Never rank candidates, select a gate automatically or
   describe one candidate as better than another. The only screen is factual: whether
   a held-out J interval lies entirely above zero. A gate is the researcher's explicit
-  choice among the candidates that pass it. Methods states that choosing the highest
-  held-out J tends to overstate that candidate's performance.
+  choice among the candidates that pass it. The Studio's gate dialog states that choosing
+  the highest held-out J tends to overstate that candidate's performance.
 - **Report `J`, not accuracy.** Real corpora are heavily imbalanced (ours ran 84%
   rejects), and accuracy flatters any gate on an imbalanced set.
 - **Every candidate scores every image, or the run stops.** A candidate that failed to

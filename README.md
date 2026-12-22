@@ -313,8 +313,9 @@ lensguard studio my-project
 
 Studio shows each candidate's held-out result and the evidence behind it.
 
-Open **Methods** for the calculation rules and software versions saved with the run.
-Older reports may lack these details.
+Open **Provenance** for the source of the verdicts, the frozen split and the software versions.
+The calculation rules are saved with each run in `lensguard.json` and summarised under
+[Methodology](#methodology).
 
 To download vector figures, install the optional renderer in the same Python environment
 and restart Studio.
@@ -375,7 +376,9 @@ pipeline already computes. If the selected candidate has no score for an image, 
 LensGuard reports every candidate and selects none. A candidate can be selected as a gate
 only when its held-out J interval lies entirely above zero. Choosing the candidate with the
 highest held-out J tends to overstate its performance, because the same held-out images
-both select and evaluate it.
+both select and evaluate it. When the split is grouped, for example by photograph, the
+intervals still count individual images. They may be too narrow if results within a group
+are correlated.
 
 <details>
 <summary><strong>Safeguards in detail</strong></summary>
