@@ -68,7 +68,6 @@ class Entry:
     total: int
     calibration_curve: list[dict] = field(default_factory=list)
     skipped_reason: str | None = None
-    ties_with: list[str] = field(default_factory=list)
 
     @property
     def applicable(self) -> bool:
@@ -169,7 +168,7 @@ def roc_points(
 
     🔴 There is deliberately no held-out curve. Sweeping thresholds on held-out data is the
     self-deception the split exists to prevent, so held-out contributes exactly one point:
-    the chosen threshold, read once. The asymmetry of the picture is the methodology.
+    the fitted threshold, read once. The asymmetry of the picture is the methodology.
 
     Points are the real achievable ones and nothing between them is invented — at n≈70 with
     11 accepts this is a staircase of roughly a dozen steps, and drawing it as a smooth
@@ -234,7 +233,9 @@ def build(
     candidates: list[str],
     directions: dict[str, bool],
 ) -> list[Entry]:
-    """Fit each candidate on calibration, read it once on held-out, and rank.
+    """Fit each candidate on calibration and read it once on held-out, in the given order.
+
+    Nothing is ranked or chosen. The order is the one the researcher configured.
 
     Every candidate must have scored every image, and each split must hold both verdicts;
     otherwise this raises `ValueError` rather than rank. A J computed over a subset is not
@@ -276,30 +277,5 @@ def build(
             )
         )
 
-    ranked = sorted(entries, key=lambda e: e.heldout.youden_j, reverse=True)
-    _mark_ties(ranked)
-    return ranked
+    return entries
 
-
-def _mark_ties(entries: list[Entry]) -> None:
-    """Flag every pair whose held-out intervals overlap."""
-    usable = [
-        e
-        for e in entries
-        if e.applicable and e.heldout.youden_j is not None
-    ]
-    for a in usable:
-        for b in usable:
-            if a is b:
-                continue
-            if a.heldout.j_low <= b.heldout.j_high and b.heldout.j_low <= a.heldout.j_high:
-                a.ties_with.append(b.candidate)
-
-
-SELECTION_EFFECT = "Selecting the highest J can overestimate performance."
-
-
-def selection_effect(entries: list[Entry]) -> str | None:
-    """Only comparing multiple measured candidates introduces a selection effect."""
-    measured = sum(e.applicable and e.heldout.youden_j is not None for e in entries)
-    return SELECTION_EFFECT if measured > 1 else None

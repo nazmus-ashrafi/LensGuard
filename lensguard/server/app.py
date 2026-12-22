@@ -35,7 +35,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from lensguard import demo, project
 from lensguard.config import settings
-from lensguard.core import artifact, deployment, leaderboard
+from lensguard.core import artifact, deployment
 from lensguard.ledger import db, store
 from lensguard.server import figures
 
@@ -152,14 +152,10 @@ def create_app(project_root: Path, *, screen: Literal["label", "report"] = "repo
                     detail="No bake-off has been run yet. Run `lensguard bake-off`.",
                 )
             report = json.loads(run["metrics"])
+            if problem := artifact.version_problem(report):
+                raise HTTPException(409, f"This project's saved report cannot be shown. {problem}")
             report["deployment"] = deployment.status(project_root, report)
             report["leaderboard"] = artifact.candidate_rows(report)
-            # Filter historical advice only after verifying the original gate and report.
-            honesty = report["honesty"]
-            honesty.pop("labels_to_separate", None)
-            honesty.pop("majority_baseline", None)
-            if honesty.get("selection_effect"):
-                honesty["selection_effect"] = leaderboard.SELECTION_EFFECT
             # Presentation context only; it does not enter the frozen result or its maths.
             # The packaged benchmark has known provenance, so the Studio can avoid treating
             # it like an arbitrary user-imported CSV while still describing it honestly.
@@ -176,8 +172,6 @@ def create_app(project_root: Path, *, screen: Literal["label", "report"] = "repo
                         name: {"origin": store.IMPORTED, "source": demo.SCORE_SOURCE}
                         for _, name in scores
                     }
-            # The contamination counter, surfaced where the numbers it qualifies are read.
-            report["holdout_queries"] = [dict(q) for q in store.holdout_queries(conn)]
             return report
         finally:
             conn.close()
@@ -195,6 +189,8 @@ def create_app(project_root: Path, *, screen: Literal["label", "report"] = "repo
         if not run or run["run_id"] != run_id:
             raise HTTPException(409, "The saved run changed. Refresh the report.")
         report = json.loads(run["metrics"])
+        if problem := artifact.version_problem(report):
+            raise HTTPException(409, f"This project's saved report cannot be shown. {problem}")
         entry = next((e for e in artifact.candidate_rows(report)
                       if e["candidate"] == candidate and e["applicable"]), None)
         if entry is None:

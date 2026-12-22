@@ -7,9 +7,9 @@ report is unpleasant reading, that is the report being right.
 
 from __future__ import annotations
 
+import json
 import shlex
 import sys
-import textwrap
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,7 +19,7 @@ import typer
 
 from lensguard import project as config_file
 from lensguard.cli import bakeoff, importer, inputs, prepare, scoring
-from lensguard.core import artifact, leaderboard
+from lensguard.core import artifact
 from lensguard.core import split as splitter
 from lensguard.ledger import db, store
 
@@ -112,6 +112,7 @@ def _prepare_demo() -> Path:
             fg=typer.colors.YELLOW,
         )
 
+    _discard_outdated_demo(project)
     with db.open_ledger(project / db.DB_FILENAME) as conn:
         if store.counts(conn)["samples"] == 0:
             typer.echo("  Building the demo ledger and deriving (one time)…")
@@ -119,6 +120,24 @@ def _prepare_demo() -> Path:
         if store.latest_run(conn) is None:
             bakeoff.run(conn, project)
     return project
+
+
+def _discard_outdated_demo(project: Path) -> None:
+    """Remove a demo result frozen by another LensGuard version, so it is derived again.
+
+    The demo is built from packaged scores in LensGuard's own cache. Unlike a user's
+    project, rebuilding it changes no evidence; the cached images are kept.
+    """
+    ledger = project / db.DB_FILENAME
+    if not ledger.is_file():
+        return
+    with db.open_ledger(ledger) as conn:
+        run = store.latest_run(conn)
+    if run is None or not artifact.version_problem(json.loads(run["metrics"])):
+        return
+    for name in (db.DB_FILENAME, f"{db.DB_FILENAME}-wal", f"{db.DB_FILENAME}-shm",
+                 artifact.DEFAULT_FILENAME, artifact.GATE_FILENAME):
+        (project / name).unlink(missing_ok=True)
 
 
 @app.command("demo")
@@ -315,7 +334,6 @@ def _print_prepare(summary: dict, ledger_path: Path) -> None:
     )
     if summary["imported_verdicts"]:
         typer.echo(f"  Imported and locked {summary['sampled']} verdicts after freezing the split.")
-        typer.echo("  LensGuard cannot verify whether the original labellers saw scores.")
     else:
         typer.echo("     Locked in the ledger before labelling — it cannot be reshaped later.")
 
@@ -357,7 +375,7 @@ def import_corpus(
     img-001,images/001.png,calibration,accept,0.72,DINO V1,DreamBench++
     img-002,images/002.png,heldout,reject,0.41,DINO V1,DreamBench++
 
-    LensGuard cannot verify whether the labellers could see candidate scores.
+    LensGuard records these verdicts as imported.
     """
     ledger = csv_path.parent / db.DB_FILENAME
     if not csv_path.is_file():
@@ -546,7 +564,7 @@ def bake_off(
             typer.secho(f"✗ {exc}", fg=typer.colors.RED)
             raise typer.Exit(1) from None
 
-        _print_report(report, status=status, out=out, conn=conn)
+        _print_report(report, status=status, out=out)
 
     if not yes and _interactive():
         typer.echo("  Explore the saved report, score plots and thresholds in Studio.")
@@ -625,12 +643,17 @@ def studio(
     ledger = _existing_ledger(project)
 
     with db.open_ledger(ledger) as conn:
-        if store.latest_run(conn) is None:
+        run = store.latest_run(conn)
+        if run is None:
             typer.secho(
                 "  ⓘ No bake-off has been run yet, so the report will be empty.\n"
                 "    Run `lensguard bake-off` to produce one.",
                 fg=typer.colors.YELLOW,
             )
+        elif problem := artifact.version_problem(json.loads(run["metrics"])):
+            typer.secho(f"✗ This project's saved report cannot be shown. {problem}",
+                        fg=typer.colors.RED)
+            raise typer.Exit(1)
 
     serve(project, port=port, open_browser=not no_browser)
 
@@ -648,17 +671,6 @@ def _names(names: list[str]) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
-def _tie_ending(rows: list[dict]) -> str:
-    """Describe the overlap used by the gate selection rule."""
-    leader = next(r for r in rows if r["applicable"] and r["heldout"]["beats_chance"])
-    others = leader["ties_with"]
-    noun = "interval" if len(others) == 1 else "intervals"
-    return (
-        f"The interval for {leader['candidate']} overlaps the {noun} for {_names(others)}. "
-        "No automatic gate selected."
-    )
-
-
 def _interval_label(h: dict) -> str:
     if h["j_low"] is None or h["j_high"] is None:
         return "CI unavailable"
@@ -667,18 +679,7 @@ def _interval_label(h: dict) -> str:
     return "CI below 0" if h["j_high"] < 0 else "CI includes 0"
 
 
-def _calibration_note(cal: dict) -> str | None:
-    rates = cal["sensitivity"], cal["specificity"]
-    if rates == (0, 1):
-        return "The fitted rule rejected every calibration image."
-    if rates == (1, 0):
-        return "The fitted rule accepted every calibration image."
-    if cal["youden_j"] == 0:
-        return "The fitted rule had J = 0 on the calibration images."
-    return None
-
-
-def _print_report(report: dict, *, status: bakeoff.ExportStatus, out: Path, conn) -> None:
+def _print_report(report: dict, *, status: bakeoff.ExportStatus, out: Path) -> None:
     corpus = report["corpus"]
 
     typer.echo("")
@@ -694,17 +695,6 @@ def _print_report(report: dict, *, status: bakeoff.ExportStatus, out: Path, conn
         f"  {report['project']}  ·  {corpus['labelled']} labelled  ·  "
         f"{corpus['calibration']} calibration / {corpus['heldout']} held-out"
     )
-    if corpus.get("label_provenance") in ("imported", "mixed"):
-        typer.secho(
-            "  ⓘ These verdicts were imported, not collected by LensGuard. LensGuard\n"
-            "    could not verify whether the labellers saw candidate scores.",
-            fg=typer.colors.YELLOW,
-        )
-    if not corpus["all_labels_blind"]:
-        typer.secho(
-            "  ⚠ Some labels were made with a score visible. This may have influenced the verdicts.",
-            fg=typer.colors.RED,
-        )
     frozen = corpus.get("split_freeze")
     if frozen and frozen["grouped"]:
         # The disclosure grouping buys. The intervals below are computed on the row count,
@@ -745,41 +735,18 @@ def _print_report(report: dict, *, status: bakeoff.ExportStatus, out: Path, conn
             continue
         if row.get("rating_rule"):
             typer.echo(f"    Calibration threshold {row['threshold']} · {row['rating_rule']}")
-        if note := _calibration_note(row["calibration"]):
-            typer.secho(f"    ⚠ {note}", fg=typer.colors.YELLOW)
-
-    honesty = report["honesty"]
-    queries = store.holdout_queries(conn)
-    if len(queries) > 1:
-        typer.echo("")
-        typer.secho(
-            f"  ⚠ The held-out split has now been read {len(queries)} times under different "
-            "inputs. Later readings may reflect earlier results.",
-            fg=typer.colors.YELLOW,
-        )
 
     typer.echo("")
-    if honesty["no_candidate_beat_chance"]:
+    above = [r["candidate"] for r in rows if r["applicable"] and r["heldout"]["beats_chance"]]
+    if above:
+        typer.secho(f"  Held-out CI above 0: {_names(above)}.", fg=typer.colors.GREEN)
+        typer.echo("  Create a gate in Studio (lensguard studio) if one is needed.")
+    else:
         typer.secho(
-            "  No held-out J interval lies entirely above 0. No gate was frozen.\n"
+            "  No held-out CI lies above 0.\n"
             "  Further evaluation requires a new project with fresh held-out images.",
             fg=typer.colors.YELLOW,
         )
-    elif report["chosen"] is None:
-        ending = textwrap.fill(
-            _tie_ending(rows), width=78, initial_indent="  ⚠ ", subsequent_indent="    "
-        )
-        typer.secho(ending, fg=typer.colors.YELLOW)
-        if report.get("artifact_version") == artifact.ARTIFACT_VERSION:
-            typer.echo("  Open Studio to review your manual gate options.")
-    else:
-        c = report["chosen"]
-        typer.secho(
-            f"  ✓ {c['candidate']} at {c['threshold']:.4f}  (J {_signed(c['youden_j'])})",
-            fg=typer.colors.GREEN,
-        )
-        if honesty["selection_effect"]:
-            typer.echo(f"  ⓘ {leaderboard.SELECTION_EFFECT}")
     message = {
         "frozen": "Frozen →",
         "restored": "Restored from the ledger →",

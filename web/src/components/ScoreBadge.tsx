@@ -16,7 +16,7 @@ export function ScoreBadge({ candidate }: { candidate: string }) {
   if (entry?.origin === "imported") {
     label = entry.source ? `Imported from ${entry.source}` : "Imported"
     description = entry.source
-      ? "The source was declared at import. LensGuard cannot independently verify it."
+      ? "The source was declared at import."
       : "These scores came from a CSV without a declared source."
     colour = "border-violet-500/30 bg-violet-500/10 text-violet-800 dark:text-violet-300"
   } else if (entry?.origin === "lensguard") {

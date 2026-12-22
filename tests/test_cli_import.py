@@ -35,7 +35,7 @@ def test_file_source_reaches_the_ledger_and_conflicts_allow_retry(tmp_path):
         assert store.score_snapshots(conn) == {"dino": "v1"}
 
 
-def test_help_describes_imported_label_blindness_as_unverified():
+def test_help_records_imported_verdicts_as_a_neutral_fact():
     result = runner.invoke(app, ["import", "--help"])
     # Rich keeps ANSI styling in CliRunner output on Linux but not on every macOS
     # terminal. Remove presentation codes before asserting the words users can read.
@@ -43,9 +43,8 @@ def test_help_describes_imported_label_blindness_as_unverified():
 
     assert result.exit_code == 0
     assert "img-001,images/001.png,calibration,accept,0.72,DINO V1,DreamBench++" in output
-    assert (
-        "cannot verify whether the labellers could see candidate scores" in output
-    )
+    assert "LensGuard records these verdicts as imported." in output
+    assert "cannot verify" not in output
 
 
 def test_rejected_import_removes_the_ledger_it_created(tmp_path):

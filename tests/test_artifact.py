@@ -12,7 +12,7 @@ import json
 
 import pytest
 
-from lensguard.core.artifact import ARTIFACT_VERSION, ArtifactError, Gate, write
+from lensguard.core.artifact import ARTIFACT_VERSION, GATE_FILENAME, ArtifactError, Gate, write
 
 
 def payload(**overrides) -> dict:
@@ -77,11 +77,18 @@ class TestLoad:
         with pytest.raises(ArtifactError, match="bake-off"):
             Gate.load(tmp_path / "nope.json")
 
-    def test_an_artifact_from_another_version_is_refused(self, tmp_path):
+    @pytest.mark.parametrize("version", [2, 999])
+    def test_an_artifact_from_another_version_is_refused(self, tmp_path, version):
         path = tmp_path / "old.json"
-        path.write_text(json.dumps(payload(artifact_version=999)), encoding="utf-8")
+        path.write_text(json.dumps(payload(artifact_version=version)), encoding="utf-8")
         with pytest.raises(ArtifactError, match="different version"):
             Gate.load(path)
+
+    def test_with_no_path_it_loads_the_gate_file(self, tmp_path, monkeypatch):
+        (tmp_path / "lensguard.json").write_text(json.dumps(payload(chosen=None)), encoding="utf-8")
+        (tmp_path / GATE_FILENAME).write_text(json.dumps(payload()), encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+        assert Gate.load().candidate == "dino"
 
     def test_malformed_json_names_the_file(self, tmp_path):
         path = tmp_path / "broken.json"
@@ -98,20 +105,19 @@ class TestLoad:
         path = tmp_path / "nothing.json"
         honesty = {"no_candidate_beat_chance": True}
         path.write_text(json.dumps(payload(chosen=None, honesty=honesty)), encoding="utf-8")
-        with pytest.raises(ArtifactError, match="no held-out J interval lies entirely above 0"):
+        with pytest.raises(ArtifactError, match="No held-out J interval lies entirely above 0"):
             Gate.load(path)
 
-    def test_tied_winners_refuse_to_load_and_say_why(self, tmp_path):
-        # 🔴 The old message said every candidate failed validation, which is false after a
-        # tie. The new one must also hold when a single winner overlaps a non-winner.
-        path = tmp_path / "tied.json"
+    def test_the_report_is_not_a_gate_and_says_where_one_comes_from(self, tmp_path):
+        # The report lists every candidate and chooses none. Loading it as a gate must say
+        # that a gate is created in Studio, not pick a candidate on the researcher's behalf.
+        path = tmp_path / "lensguard.json"
         honesty = {"no_candidate_beat_chance": False}
         path.write_text(json.dumps(payload(chosen=None, honesty=honesty)), encoding="utf-8")
         with pytest.raises(ArtifactError) as raised:
             Gate.load(path)
         message = str(raised.value)
-        assert "the leading candidate’s interval overlaps" in message
-        assert "failed validation" not in message
+        assert "Create one in Studio" in message and GATE_FILENAME in message
 
     def test_an_older_artifact_without_a_snapshot_still_loads(self, tmp_path):
         chosen = dict(payload()["chosen"])

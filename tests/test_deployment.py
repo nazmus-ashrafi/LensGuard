@@ -1,4 +1,4 @@
-"""Export decisions from a frozen report without making another measurement."""
+"""Export a researcher's gate from a frozen report without making another measurement."""
 
 import json
 from pathlib import Path
@@ -13,23 +13,28 @@ from lensguard.ledger import db, store
 from lensguard.server.app import create_app
 
 
-@pytest.fixture
-def frozen(tmp_path):
-    with db.open_ledger(tmp_path / db.DB_FILENAME) as conn:
-        store.set_project(conn, "overlap")
+def freeze(root: Path, separating: tuple[str, ...]) -> dict:
+    with db.open_ledger(root / db.DB_FILENAME) as conn:
+        store.set_project(conn, "gates")
         for i in range(48):
             sid = str(i)
             store.add_sample(conn, sid, "calibration" if i < 24 else "heldout", sid + ".jpg")
             accept = i % 2 == 0
             store.add_label(conn, sid, "accept" if accept else "reject",
                             provenance=store.STUDIO, scores_were_blind=True)
-            for name, value in [("lpips", 0.1 if accept else 0.9),
-                                ("dino", 0.9 if accept else 0.1), ("flat", 0.5)]:
+            values = {"lpips": 0.1 if accept else 0.9, "dino": 0.9 if accept else 0.1}
+            for name in ("lpips", "dino", "flat"):
+                value = values[name] if name in separating else 0.5
                 store.add_score(conn, sid, name, value, model_snapshot="snapshot")
         conn.commit()
-        report, _ = bakeoff.run(conn, tmp_path)
-    assert report["chosen"] is None
+        report, _ = bakeoff.run(conn, root)
+    assert "chosen" not in report
     return report
+
+
+@pytest.fixture
+def frozen(tmp_path):
+    return freeze(tmp_path, ("lpips", "dino"))
 
 
 def client_for(root: Path):
@@ -56,9 +61,10 @@ def test_export_preserves_the_report_and_pass_direction(frozen, tmp_path, name, 
     path = tmp_path / "lensguard-gate.json"
     raw = path.read_bytes()
     export = json.loads(raw)
+    assert set(export["selection"]) == {"mode", "selected_at"}
     assert export["selection"]["mode"] == "manual"
     assert export["run_id"] == frozen["run_id"]
-    assert export["honesty"]["selection_effect"] == frozen["honesty"]["selection_effect"]
+    assert export["honesty"] == frozen["honesty"] == {"no_candidate_beat_chance": False}
     assert "samples" not in export
     gate = Gate.load(path)
     assert gate.candidate == name and gate.model_snapshot == "snapshot"
@@ -83,15 +89,18 @@ def test_export_rejects_unqualified_stale_and_overridden_requests(frozen, tmp_pa
     assert not (tmp_path / "lensguard-gate.json").exists()
 
 
-def test_old_v2_exports_use_only_unambiguous_calibration_decisions(frozen):
+def test_a_row_without_a_recorded_direction_is_not_offered(frozen):
+    # The direction is read from the report, never inferred from saved decisions.
     for entry in frozen["leaderboard"]:
         del entry["higher_is_better"]
-    frozen["samples"] = [s for s in frozen["samples"] if s["split"] == "calibration"]
-    assert deployment.options(frozen) == {"lpips": False, "dino": True}
-    frozen["samples"][0]["gate"]["lpips"] = not frozen["samples"][0]["gate"]["lpips"]
-    assert deployment.options(frozen) == {"dino": True}
-    frozen["samples"] = []
     assert deployment.options(frozen) == {}
+
+
+def test_a_report_from_another_version_offers_no_gate(frozen, tmp_path):
+    frozen["artifact_version"] = 2
+    assert deployment.options(frozen) == {}
+    state = deployment.status(tmp_path, frozen)
+    assert not state["directions"] and "new project folder" in state["error"]
 
 
 def test_export_disallows_an_interval_touching_zero_or_partial_coverage(frozen):
@@ -115,13 +124,13 @@ def test_existing_file_is_verified_before_showing_the_tutorial(frozen, tmp_path)
     assert client.post("/api/gate", json=selection(frozen, "dino")).status_code == 409
 
 
-def test_automatic_gate_remains_the_only_export(frozen, tmp_path):
-    entry = frozen["leaderboard"][0]
-    frozen["chosen"] = {key: entry[key] for key in ("candidate", "threshold", "higher_is_better")}
-    root = tmp_path / "automatic"
-    root.mkdir()
-    artifact.write(root / "lensguard.json", frozen)
-    state = deployment.status(root, frozen)
-    assert state["selected"] == entry["candidate"] and not state["directions"]
+def test_a_single_clear_winner_is_offered_not_chosen(tmp_path):
+    # 🔴 LensGuard once froze a lone winner itself and then offered no gate to export.
+    report = freeze(tmp_path, ("dino",))
+    assert deployment.options(report) == {"dino": True}
+    state = deployment.status(tmp_path, report)
+    assert state["selected"] is None and state["directions"] == {"dino": True}
+    deployment.export(tmp_path, report, "dino")
+    assert Gate.load(tmp_path / artifact.GATE_FILENAME).candidate == "dino"
     with pytest.raises(artifact.ArtifactError, match="unavailable"):
-        deployment.export(root, frozen, "dino")
+        deployment.export(tmp_path, report, "lpips")

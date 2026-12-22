@@ -1,4 +1,8 @@
-"""A user-selected gate is a separate export of an existing calibration decision."""
+"""A gate is the researcher's explicit choice, exported from an existing evaluation.
+
+LensGuard chooses nothing itself. Any candidate whose held-out J interval lies entirely
+above zero can be exported, with the threshold it was fitted with on calibration.
+"""
 
 from __future__ import annotations
 
@@ -6,34 +10,14 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-from lensguard.core import artifact, leaderboard
+from lensguard.core import artifact
 
-FILENAME = "lensguard-gate.json"
-
-
-def _direction(report: dict, entry: dict) -> bool | None:
-    if "higher_is_better" in entry:
-        value = entry["higher_is_better"]
-        return value if isinstance(value, bool) else None
-
-    # Earlier v2 reports stored calibration decisions, but no per-row direction.
-    # Use only those decisions. Today's registry or YAML may have changed.
-    name = entry["candidate"]
-    possible = {True, False}
-    for sample in report.get("samples", []):
-        if sample["split"] != "calibration":
-            continue
-        score = sample.get(f"{name}_score")
-        passed = sample.get("gate", {}).get(name)
-        if score is None or not isinstance(passed, bool):
-            return None
-        possible = {d for d in possible if leaderboard.passes(score, entry["threshold"], d) == passed}
-    return possible.pop() if len(possible) == 1 else None
+FILENAME = artifact.GATE_FILENAME
 
 
 def options(report: dict) -> dict[str, bool]:
     """Return only complete candidates with a positive lower interval endpoint."""
-    if (report.get("artifact_version") != artifact.ARTIFACT_VERSION or report.get("chosen")
+    if (report.get("artifact_version") != artifact.ARTIFACT_VERSION
             or not report.get("run_id") or report["honesty"]["no_candidate_beat_chance"]):
         return {}
     directions = {}
@@ -42,8 +26,8 @@ def options(report: dict) -> dict[str, bool]:
         if (not entry["applicable"] or entry["coverage"] != report["corpus"]["total"]
                 or entry["threshold"] is None or low is None or low <= 0):
             continue
-        direction = _direction(report, entry)
-        if direction is not None:
+        direction = entry.get("higher_is_better")
+        if isinstance(direction, bool):
             directions[entry["candidate"]] = direction
     return directions
 
@@ -51,7 +35,7 @@ def options(report: dict) -> dict[str, bool]:
 def _export(report: dict, name: str, selected_at: str) -> dict:
     directions = options(report)
     if name not in directions:
-        raise artifact.ArtifactError("This candidate is unavailable for manual selection.")
+        raise artifact.ArtifactError("This candidate is unavailable as a gate.")
     entry = next(e for e in artifact.candidate_rows(report) if e["candidate"] == name)
     chosen = {
         "candidate": name, "higher_is_better": directions[name],
@@ -64,8 +48,7 @@ def _export(report: dict, name: str, selected_at: str) -> dict:
             "artifact_version", "run_id", "derived_at", "project", "corpus", "honesty",
             "inputs_hash", "interval_method", "lensguard_version",
         ) if key in report},
-        "selection": {"mode": "manual", "selected_at": selected_at,
-                      "overlaps": entry["ties_with"], "automatic_choice": None},
+        "selection": {"mode": "manual", "selected_at": selected_at},
         "score_provenance": {name: report.get("score_provenance", {}).get(name)},
         "chosen": chosen,
     }
@@ -83,13 +66,9 @@ def _read(path: Path) -> dict:
 def status(root: Path, report: dict) -> dict:
     """Describe only gates that can be loaded from this project's saved files."""
     state = {"directions": {}, "selected": None, "error": None}
-    if report.get("artifact_version") != artifact.ARTIFACT_VERSION:
-        return {**state, "error": "This historical report uses an older gate format."}
+    if problem := artifact.version_problem(report):
+        return {**state, "error": problem}
     try:
-        if report["chosen"]:
-            if _read(root / artifact.DEFAULT_FILENAME) != report:
-                raise artifact.ArtifactError("lensguard.json differs from the saved report.")
-            return {**state, "selected": report["chosen"]["candidate"]}
         path = root / FILENAME
         if not path.exists() and not path.is_symlink():
             return {**state, "directions": options(report)}

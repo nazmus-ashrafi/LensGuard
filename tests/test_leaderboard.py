@@ -292,9 +292,9 @@ class TestBuildRefusesIncompleteEvidence:
         [entry] = leaderboard.build(separable(), ho, ["good"], {"good": True})
         assert entry.applicable and entry.heldout.youden_j == 1.0
 
-    def test_ranking_is_by_held_out_not_calibration(self):
+    def test_entries_keep_the_configured_order_and_are_read_on_held_out(self):
         # `sharp` fits calibration perfectly but collapses on held-out; `steady` is
-        # mediocre on both. Ranking on calibration would put sharp first.
+        # mediocre on both. The report lists candidates as configured and ranks nothing.
         cal = rows(
             [(f"a{i}", "ACCEPT", {"sharp": 0.9, "steady": 0.7}) for i in range(10)]
             + [(f"r{i}", "REJECT", {"sharp": 0.1, "steady": 0.3}) for i in range(10)]
@@ -303,42 +303,9 @@ class TestBuildRefusesIncompleteEvidence:
             [(f"a{i}", "ACCEPT", {"sharp": 0.1, "steady": 0.7}) for i in range(10)]
             + [(f"r{i}", "REJECT", {"sharp": 0.9, "steady": 0.3}) for i in range(10)]
         )
-        ranked = leaderboard.build(cal, ho, ["sharp", "steady"], {"sharp": True, "steady": True})
-        assert ranked[0].candidate == "steady", (
-            "ranking on the split the thresholds were fitted to is the exact "
-            "self-deception the held-out split exists to prevent"
-        )
-
-
-class TestTiesAndHonesty:
-    def test_overlapping_intervals_are_marked_both_ways(self):
-        cal = rows(
-            [(f"a{i}", "ACCEPT", {"x": 0.9, "y": 0.85}) for i in range(10)]
-            + [(f"r{i}", "REJECT", {"x": 0.1, "y": 0.15}) for i in range(10)]
-        )
-        ranked = leaderboard.build(cal, cal, ["x", "y"], {"x": True, "y": True})
-        assert ranked[0].ties_with == [ranked[1].candidate]
-        assert ranked[1].ties_with == [ranked[0].candidate]
-
-    def test_selection_effect_is_disclosed_when_there_was_a_choice(self):
-        cal = rows(
-            [(f"a{i}", "ACCEPT", {"x": 0.9, "y": 0.8}) for i in range(10)]
-            + [(f"r{i}", "REJECT", {"x": 0.1, "y": 0.2}) for i in range(10)]
-        )
-        note = leaderboard.selection_effect(leaderboard.build(cal, cal, ["x", "y"], {"x": True, "y": True}))
-        assert note is not None
-        # Choosing the best of several results on the same images biases the winner's
-        # number upwards, but the true value can still lie above it: it is not a bound.
-        assert "highest J" in note and "overestimate" in note
-        assert "upper bound" not in note
-
-    def test_no_selection_effect_is_claimed_for_a_single_candidate(self):
-        cal = separable()
-        note = leaderboard.selection_effect(leaderboard.build(cal, cal, ["good"], {"good": True}))
-        assert note is None, (
-            "with one candidate there was no choice; a warning that fires when nothing "
-            "happened teaches users to ignore warnings"
-        )
+        entries = leaderboard.build(cal, ho, ["sharp", "steady"], {"sharp": True, "steady": True})
+        assert [e.candidate for e in entries] == ["sharp", "steady"]
+        assert entries[1].heldout.youden_j > entries[0].heldout.youden_j
 
 
 class TestMetricDirection:

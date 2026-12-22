@@ -26,7 +26,7 @@ import type { Performance, Roc, RocPoint } from "@/lib/api"
  *
  * **Youden's J is the vertical distance from the diagonal.** On these axes the chance line
  * is TPR = FPR, so J = TPR − FPR is height above it. The dashed marker draws that distance
- * at the chosen point, which turns the number in the table above into a length on screen.
+ * at the fitted point, which turns the number in the table above into a length on screen.
  *
  * **It is a staircase, not a curve.** At ~70 calibration samples with 11 accepts there are
  * about a dozen reachable operating points. Every vertex is real; nothing between them is
@@ -38,24 +38,24 @@ import type { Performance, Roc, RocPoint } from "@/lib/api"
  */
 
 const fmt = (v: number) => v.toFixed(2)
-type Hover = RocPoint | "chosen" | "heldout"
+type Hover = RocPoint | "fitted" | "heldout"
 
 function PointDetails({ point, roc, h }: { point: Hover; roc: Roc; h: Performance }) {
   if (point === "heldout") return (
     <>
-      <strong>Held-out · frozen threshold {roc.chosen.threshold}</strong>
+      <strong>Held-out · frozen threshold {roc.fitted.threshold}</strong>
       <p>Sensitivity {count(h.sensitivity, h.accepts)}/{h.accepts} · {pct(h.sensitivity)}</p>
       <p>Specificity {count(h.specificity, h.rejects)}/{h.rejects} · {pct(h.specificity)}</p>
       <p>J {signed(h.youden_j)} · 95% CI {signed(h.j_low)} to {signed(h.j_high)}</p>
     </>
   )
-  const chosen = point === "chosen"
-  const p = chosen ? roc.chosen : point
+  const fitted = point === "fitted"
+  const p = fitted ? roc.fitted : point
   if (p.fpr === null || p.tpr === null) return null
   return (
     <>
-      <strong>{chosen ? "Fitted threshold" : "Calibration threshold"} {p.threshold}</strong>
-      <p>Calibration J {signed(chosen ? p.tpr - p.fpr : point.youden_j)}</p>
+      <strong>{fitted ? "Fitted threshold" : "Calibration threshold"} {p.threshold}</strong>
+      <p>Calibration J {signed(fitted ? p.tpr - p.fpr : point.youden_j)}</p>
       <p>Accepts kept {pct(p.tpr)} · Rejects passed {pct(p.fpr)}</p>
     </>
   )
@@ -71,9 +71,9 @@ export function RocCurve({
   /** The held-out Performance, so the diamond's tooltip can show the counts and CI behind J. */
   heldoutPerf: Performance
 }) {
-  const { curve, chosen, heldout } = roc
+  const { curve, fitted, heldout } = roc
 
-  const hasChosen = chosen.fpr !== null && chosen.tpr !== null
+  const hasFitted = fitted.fpr !== null && fitted.tpr !== null
   const hasHeldout = heldout.fpr !== null && heldout.tpr !== null
 
   // Tag every mark with the kind of point it is, so the tooltip can say plainly whether a
@@ -81,8 +81,8 @@ export function RocCurve({
   // different data and were being read as if they were the same number.
   const curvePts = curve.map((p) => ({ ...p, kind: "calibration" as const }))
 
-  const chosenPoint = hasChosen
-    ? [{ fpr: chosen.fpr, tpr: chosen.tpr, threshold: chosen.threshold, kind: "chosen" as const }]
+  const fittedPoint = hasFitted
+    ? [{ fpr: fitted.fpr, tpr: fitted.tpr, threshold: fitted.threshold, kind: "fitted" as const }]
     : []
 
   // Recharts ErrorBar takes a span, so the asymmetric Wilson bounds become [below, above].
@@ -91,7 +91,7 @@ export function RocCurve({
         {
           fpr: heldout.fpr,
           tpr: heldout.tpr,
-          threshold: chosen.threshold, // held-out is read at the frozen threshold
+          threshold: fitted.threshold, // held-out is read at the frozen threshold
           kind: "heldout" as const,
           xErr: [
             (heldout.fpr ?? 0) - (heldout.fpr_low ?? heldout.fpr ?? 0),
@@ -113,7 +113,7 @@ export function RocCurve({
   // Several thresholds can have exactly the same false-positive rate. An x-axis
   // tooltip alone cannot identify which of those points the reader is inspecting.
   const [hover, setHover] = useState<Hover | null>(null)
-  const point = hover === "heldout" ? heldout : hover === "chosen" ? chosen : hover
+  const point = hover === "heldout" ? heldout : hover === "fitted" ? fitted : hover
 
   return (
     <div className="min-w-0 space-y-2">
@@ -177,11 +177,11 @@ export function RocCurve({
             />
 
             {/* Youden's J, drawn as the height it literally is. */}
-            {hasChosen && (
+            {hasFitted && (
               <ReferenceLine
                 segment={[
-                  { x: chosen.fpr as number, y: chosen.fpr as number },
-                  { x: chosen.fpr as number, y: chosen.tpr as number },
+                  { x: fitted.fpr as number, y: fitted.fpr as number },
+                  { x: fitted.fpr as number, y: fitted.tpr as number },
                 ]}
                 stroke="currentColor"
                 strokeWidth={2}
@@ -210,9 +210,9 @@ export function RocCurve({
 
             <Scatter
               zIndex={700}
-              data={chosenPoint}
+              data={fittedPoint}
               fill="var(--color-amber-500)"
-              onMouseEnter={() => setHover("chosen")} onMouseLeave={() => setHover(null)}
+              onMouseEnter={() => setHover("fitted")} onMouseLeave={() => setHover(null)}
               shape="star"
               legendType="none"
               isAnimationActive={false}

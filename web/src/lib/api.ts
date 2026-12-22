@@ -40,7 +40,7 @@ export interface Roc {
   /** The calibration staircase — every trade-off we swept before choosing one. */
   curve: RocPoint[]
   /** Where the fitted threshold landed on that curve. */
-  chosen: { fpr: number | null; tpr: number | null; threshold: number }
+  fitted: { fpr: number | null; tpr: number | null; threshold: number }
   /** Held-out is ONE point by construction, with an interval on each axis. */
   heldout: {
     fpr: number | null
@@ -65,7 +65,7 @@ export interface LeaderboardEntry {
   candidate: string
   threshold: number | null
   applicable: boolean
-  /** Why this candidate was not ranked. Never null when `applicable` is false. */
+  /** Why this candidate was not measured. Never null when `applicable` is false. */
   skipped_reason: string | null
   coverage: number
   total: number
@@ -73,8 +73,6 @@ export interface LeaderboardEntry {
   heldout: Performance
   /** null for a skipped candidate. */
   roc: Roc | null
-  /** Candidates whose intervals overlap this one's. */
-  ties_with: string[]
 }
 
 export interface Sample {
@@ -92,15 +90,6 @@ export interface Sample {
   ratings?: Record<string, number>
   /** `<candidate>_score` keys, absent when that candidate did not score this sample. */
   [key: string]: unknown
-}
-
-export interface HoldoutQuery {
-  id: number
-  run_id: string
-  inputs_hash: string
-  n_candidates: number
-  n_heldout: number
-  queried_at: string
 }
 
 /**
@@ -166,21 +155,12 @@ export interface Report {
     /** How the split was frozen. null for a ledger that took its split from a CSV. */
     split_freeze: SplitFreeze | null
   }
+  /** Every candidate, in the project's order. LensGuard ranks none and selects none. */
   leaderboard: LeaderboardEntry[]
-  chosen: {
-    higher_is_better: boolean
-    candidate: string
-    threshold: number
-    youden_j: number | null
-    j_low: number | null
-    j_high: number | null
-  } | null
   honesty: {
-    selection_effect: string | null
     no_candidate_beat_chance: boolean
   }
   samples: Sample[]
-  holdout_queries: HoldoutQuery[]
 }
 
 /**

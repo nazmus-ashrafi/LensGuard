@@ -6,7 +6,7 @@ import { GateActions } from "./GateActions"
 
 const directions = { dino: true, lpips: false }
 const report = {
-  run_id: "saved-run", chosen: null, honesty: { selection_effect: null },
+  run_id: "saved-run",
   deployment: { directions, selected: null, error: null },
   leaderboard: ["lpips", "dino", "excluded"].map(candidate => ({
     candidate, threshold: 0.5, heldout: {},
@@ -60,15 +60,19 @@ it("previews the workflow without writing or carrying a cancelled selection forw
   expect(request).not.toHaveBeenCalled()
 })
 
-it("uses the original file for automatic gates and offers no alternative export", async () => {
+it("lists eligible candidates in the project's order, not alphabetically", async () => {
   const user = userEvent.setup()
-  const automatic = {
-    ...report, chosen: { candidate: "dino", threshold: 0.5, higher_is_better: true,
-      youden_j: null, j_low: null, j_high: null },
-    deployment: { directions: {}, selected: "dino", error: null },
-  }
-  render(<GateActions report={automatic} root="/project" />)
+  render(<GateActions report={report} root="/project" />)
+  await user.click(screen.getByText("Select a gate"))
+  expect(screen.getAllByRole("radio").map(radio => radio.getAttribute("aria-label"))).toEqual(["lpips", "dino"])
+})
+
+it("shows a saved gate with its file and offers no second export", async () => {
+  const user = userEvent.setup()
+  const saved = { ...report, deployment: { directions, selected: "dino", error: null } } as Report
+  render(<GateActions report={saved} root="/project" />)
   expect(screen.queryByText("Select a gate")).toBeNull()
+  expect(screen.getByText("Selected gate")).toBeTruthy()
   await user.click(screen.getByText("How to use a gate"))
-  expect(screen.getByText(/Gate.load/, { selector: "code" }).textContent).toContain('"lensguard.json"')
+  expect(screen.getByText(/Gate.load/, { selector: "code" }).textContent).toContain('"lensguard-gate.json"')
 })

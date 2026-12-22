@@ -20,12 +20,9 @@ export function GateActions({ report, root }: { report: Report; root: string }) 
 
   if (!state) return null
   if (state.error) return <p className="text-sm">{state.error}</p>
-  const entries = report.leaderboard
-    .filter(e => Object.hasOwn(state.directions, e.candidate))
-    .sort((a, b) => a.candidate.localeCompare(b.candidate))
+  const entries = report.leaderboard.filter(e => Object.hasOwn(state.directions, e.candidate))
   const selected = report.leaderboard.find(e => e.candidate === state.selected)
-  const manual = !report.chosen
-  const filename = manual ? "lensguard-gate.json" : "lensguard.json"
+  const filename = "lensguard-gate.json"
   if (!entries.length && !selected) return <p className="text-sm">No verified gate is available.</p>
 
   function openSelect() {
@@ -54,7 +51,7 @@ export function GateActions({ report, root }: { report: Report; root: string }) 
     <div className="space-y-3 border-t border-border pt-3">
       {selected ? (
         <p className="text-sm">
-          <strong>{manual ? "Your selection" : "Automatic selection"}</strong> · {selected.candidate}
+          <strong>Selected gate</strong> · {selected.candidate}
           {" · "}<code>{filename}</code>
         </p>
       ) : (
@@ -77,7 +74,7 @@ export function GateActions({ report, root }: { report: Report; root: string }) 
               <DialogTitle>Select a gate</DialogTitle>
               <DialogDescription>
                 Choose a scorer you can use on future images. Consider runtime, cost and how
-                well its inputs fit your application. Choices are listed alphabetically.
+                well its inputs fit your application. Choices follow the project’s order.
               </DialogDescription>
               <RadioGroup aria-label="Eligible candidates" value={choice} onValueChange={name => {
                 setChoice(name)
@@ -98,7 +95,6 @@ export function GateActions({ report, root }: { report: Report; root: string }) 
               </RadioGroup>
               <p className="text-sm">This creates <code>{filename}</code> in the project folder.
                 The threshold stays fixed. Studio will not replace this file if you change your mind.</p>
-              {report.honesty.selection_effect && <p className="text-xs text-muted-foreground">{report.honesty.selection_effect}</p>}
               <label className="flex items-start gap-2 text-sm">
                 <input type="checkbox" className="mt-1" checked={confirmed} disabled={!choice || saving}
                   onChange={event => setConfirmed(event.target.checked)} />
@@ -114,7 +110,7 @@ export function GateActions({ report, root }: { report: Report; root: string }) 
             </>
           ) : (
             <GateGuide entry={selected} root={root} filename={filename}
-              higher={report.chosen?.higher_is_better ?? state.directions[selected?.candidate ?? ""]}
+              higher={state.directions[selected?.candidate ?? ""]}
               onSelect={openSelect} />
           )}
         </DialogContent>

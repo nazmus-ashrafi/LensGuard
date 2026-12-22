@@ -83,15 +83,6 @@ export function ReadingGuide({ entries }: { entries: LeaderboardEntry[] }) {
         <div className="space-y-4" aria-live="polite">
           <Agreement entry={entry} />
           <Decisions entry={entry} />
-          {entry.ties_with.length > 0 && (
-            <p className="break-words"><strong>Overlapping intervals</strong><br />
-              The interval for {entry.candidate} overlaps {entry.ties_with.length === 1 ? "the one" : "those"} for{" "}
-              {new Intl.ListFormat("en").format(entry.ties_with)}.{" "}
-              {entry.heldout.beats_chance
-                ? `This rules out automatic selection of ${entry.candidate}.`
-                : "The report leaves these candidates unranked relative to each other."}
-            </p>
-          )}
         </div>
         <DialogDescription className="border-t pt-3">
           In the report, select a candidate name to see its charts or a linked count to inspect the images.

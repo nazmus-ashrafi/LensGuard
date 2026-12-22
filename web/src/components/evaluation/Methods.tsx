@@ -1,6 +1,16 @@
 import { ChevronDown } from "lucide-react"
 import type { Report } from "@/lib/api"
 
+/** Claims blindness only when the ledger recorded it for every label. */
+function verdictSource({ label_provenance, all_labels_blind }: Report["corpus"]) {
+  if (label_provenance === "studio") {
+    return all_labels_blind ? "Collected in the Label screen, with scores hidden." : "Collected in the Label screen."
+  }
+  if (label_provenance === "imported") return "Imported from a file, not collected in the Label screen."
+  if (label_provenance === "mixed") return "Partly collected in the Label screen and partly imported from a file."
+  return null
+}
+
 export function Methods({ report }: { report: Report }) {
   const { methods, interval_method, lensguard_version, corpus } = report
   const versions = methods?.versions
@@ -12,6 +22,7 @@ export function Methods({ report }: { report: Report }) {
     ["scikit-learn", versions?.["scikit-learn"]],
   ]
   const split = corpus.split_freeze
+  const verdicts = verdictSource(corpus)
 
   return (
     <details className="group rounded-xl border bg-card text-sm">
@@ -25,6 +36,7 @@ export function Methods({ report }: { report: Report }) {
           <p className="col-span-full">This report did not record detailed methods or scientific library versions. Only saved details are shown.</p>
         )}
         <dl className="grid gap-x-5 gap-y-1 sm:grid-cols-[8rem_1fr] sm:gap-y-3 [&_dt]:font-medium [&_dt]:text-foreground [&_dd]:mb-2 sm:[&_dd]:mb-0 [&_dd]:max-w-prose [&_dd]:[overflow-wrap:anywhere]">
+          {verdicts && <><dt>Verdicts</dt><dd>{verdicts}</dd></>}
           {split && <>
             <dt>Frozen split</dt>
             <dd>Random seed {split.seed}. {split.group_by
@@ -40,9 +52,6 @@ export function Methods({ report }: { report: Report }) {
           {methods && <>
             <dt>Uncertainty</dt><dd>{methods.intervals}</dd>
             <dt>Selection</dt><dd>{methods.selection}</dd>
-          </>}
-          {!methods && report.honesty.selection_effect && <>
-            <dt>Selection</dt><dd>{report.honesty.selection_effect}</dd>
           </>}
         </dl>
         {software.some(([, value]) => value) && (

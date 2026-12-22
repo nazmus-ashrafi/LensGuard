@@ -18,16 +18,21 @@ from typer.testing import CliRunner
 from lensguard import Gate
 from lensguard.cli import bakeoff, inputs, main
 from lensguard.cli.main import app
+from lensguard.core import artifact, deployment
 from lensguard.ledger import db, store
 
 
 @pytest.fixture
 def project(tmp_path):
+    yield from make_project(tmp_path, ["good", "noise"])
+
+
+def make_project(tmp_path, order):
     """A tiny but genuinely separable corpus, labelled and split."""
     with db.open_ledger(tmp_path / "lensguard.db") as conn:
         store.set_project(conn, "test")
         store.record_inputs(conn, inputs.capture(
-            tmp_path, [], ["good", "noise"], workflow="imported", config=None,
+            tmp_path, [], order, workflow="imported", config=None,
         ))
         for i in range(12):
             split = "calibration" if i < 8 else "heldout"
@@ -57,7 +62,7 @@ def test_one_full_calibration_curve_per_candidate_and_no_heldout_sweep(project, 
     assert sweeps == [(8, False), (8, False)]
     for entry in report["leaderboard"]:
         roc = entry["roc"]
-        assert roc["chosen"]["threshold"] in [p["threshold"] for p in roc["curve"]]
+        assert roc["fitted"]["threshold"] in [p["threshold"] for p in roc["curve"]]
         assert roc["heldout"]["tpr"] == entry["heldout"]["sensitivity"]
 
 
@@ -68,16 +73,17 @@ def test_the_frozen_file_names_its_interval_method(project):
     )
 
 
-def test_stored_report_omits_old_advice_without_changing_it(project, capsys):
+def test_researcher_facing_warnings_are_not_printed(project, capsys):
+    # Verdict provenance and calibration behaviour are facts for Methods, not warnings
+    # that second-guess the researcher. Printing must not change the frozen report either.
     conn, root = project
     report = bakeoff.build_report(conn)
-    report["honesty"].update(majority_baseline=0.75, labels_to_separate="hundreds")
+    report["corpus"].update(label_provenance="imported", all_labels_blind=False)
     original = json.dumps(report)
-    main._print_report(report, status="unchanged", out=root / "lensguard.json", conn=conn)
-    out = capsys.readouterr().out
-    assert "majority class" not in out and "more labels" not in out
-    assert report["chosen"] is None and report["honesty"]["selection_effect"]
-    assert "highest J" not in out
+    main._print_report(report, status="frozen", out=root / "lensguard.json")
+    out = " ".join(capsys.readouterr().out.split())
+    for retired in ("verify", "score visible", "calibration image", "J = 0"):
+        assert retired not in out
     assert json.dumps(report) == original
 
 
@@ -85,12 +91,12 @@ def test_report_groups_only_identical_score_sources(project, capsys):
     conn, root = project
     conn.execute("UPDATE scores SET origin='imported', source='Lab A'")
     report = bakeoff.build_report(conn)
-    main._print_report(report, status="frozen", out=root / "lensguard.json", conn=conn)
+    main._print_report(report, status="frozen", out=root / "lensguard.json")
     assert capsys.readouterr().out.count("Imported · Lab A") == 1
 
     conn.execute("UPDATE scores SET source='Lab B' WHERE candidate='noise'")
     report = bakeoff.build_report(conn)
-    main._print_report(report, status="frozen", out=root / "lensguard.json", conn=conn)
+    main._print_report(report, status="frozen", out=root / "lensguard.json")
     lines = capsys.readouterr().out.splitlines()
     for candidate, source in (("good", "Lab A"), ("noise", "Lab B")):
         index = next(i for i, line in enumerate(lines) if line.startswith(f"  {candidate} "))
@@ -102,7 +108,7 @@ def test_long_candidate_names_keep_the_report_aligned(project, capsys):
     name = "ollama:qwen3.5:4b"
     conn.execute("UPDATE scores SET candidate=? WHERE candidate='good'", (name,))
     report = bakeoff.build_report(conn)
-    main._print_report(report, status="frozen", out=root / "lensguard.json", conn=conn)
+    main._print_report(report, status="frozen", out=root / "lensguard.json")
     lines = capsys.readouterr().out.splitlines()
     header = next(line for line in lines if "held-out J" in line)
     for metric in (name, "noise"):
@@ -120,62 +126,34 @@ def add_heldout_samples(conn, stop):
                         provenance=store.STUDIO, scores_were_blind=True)
 
 
-@pytest.mark.parametrize("compare", [True, False])
-def test_selection_warning_only_for_a_choice_between_candidates(project, capsys, compare):
+@pytest.mark.parametrize("stop", [20, 80])
+def test_the_report_lists_intervals_above_zero_and_chooses_nothing(project, capsys, stop):
+    # 🔴 One candidate clearly beats chance and the other does not. The report still
+    # chooses nothing: a gate is the researcher's explicit choice, made in Studio.
     conn, root = project
-    add_heldout_samples(conn, 80)
-    candidates = ["good", "noise"] if compare else ["good"]
-    report = bakeoff.build_report(conn, candidates)
-    assert report["chosen"]["candidate"] == "good"
-    for status in ("frozen", "unchanged"):
-        main._print_report(report, status=status, out=root / "lensguard.json", conn=conn)
-        out = capsys.readouterr().out
-        assert out.count("Selecting the highest J can overestimate performance.") == int(compare)
-
-
-def test_a_winner_that_cannot_be_separated_is_reported_not_crashed_on(project, capsys):
-    # 🔴 f1: a candidate beat chance but overlapped another, so `chosen` was None and the
-    # report raised a TypeError after the leaderboard had already been printed.
-    conn, root = project
-    # Twelve held-out images in all: four are too few for any candidate to beat chance.
-    add_heldout_samples(conn, 20)
+    add_heldout_samples(conn, stop)
     report = bakeoff.build_report(conn)
-    assert report["chosen"] is None and not report["honesty"]["no_candidate_beat_chance"]
-    main._print_report(report, status="frozen", out=root / "lensguard.json", conn=conn)
-    out = " ".join(capsys.readouterr().out.split())
-    assert "The interval for good overlaps the interval for noise." in out
-    assert "CI above 0" in out and "CI includes 0" in out
-    assert "ties " not in out and "no better than chance" not in out
-    assert "No automatic gate selected" in out
-    assert "✓" not in out
-    assert out.count("overlaps") == 1
-    assert "highest J" not in out
+    assert "chosen" not in report
+    assert report["honesty"] == {"no_candidate_beat_chance": False}
+    assert all("ties_with" not in row for row in report["leaderboard"])
     assert "overstate" in report["methods"]["selection"]
-    assert "rough estimate" not in out and "majority class" not in out
-    assert set(report["honesty"]) == {"selection_effect", "no_candidate_beat_chance"}
-
-
-def test_tied_winners_are_named_together():
-    def row(name, beats, ties):
-        return {
-            "candidate": name, "applicable": True, "ties_with": ties,
-            "heldout": {"youden_j": 0.5, "beats_chance": beats},
-        }
-
-    rows = [row("clip", True, ["dino", "lpips"]), row("dino", True, ["clip"]),
-            row("lpips", False, ["clip"])]
-    ending = " ".join(main._tie_ending(rows).split())
-    assert ending.startswith("The interval for clip overlaps the intervals for dino and lpips.")
+    for status in ("frozen", "unchanged"):
+        main._print_report(report, status=status, out=root / "lensguard.json")
+        out = " ".join(capsys.readouterr().out.split())
+        assert "CI above 0" in out and "CI includes 0" in out
+        assert "Held-out CI above 0: good. Create a gate in Studio" in out
+        for retired in ("✓", "overlap", "automatic", "highest J"):
+            assert retired not in out
 
 
 def test_no_gate_describes_observed_intervals(project, capsys):
     conn, root = project
     report = bakeoff.build_report(conn)
-    main._print_report(report, status="frozen", out=root / "lensguard.json", conn=conn)
+    main._print_report(report, status="frozen", out=root / "lensguard.json")
     text = " ".join(capsys.readouterr().out.split())
-    assert "No held-out J interval lies entirely above 0" in text
+    assert "No held-out CI lies above 0. Further evaluation requires a new project" in text
     assert "no better than chance" not in text
-    assert "rejected every calibration image" in text
+    assert "Create a gate" not in text
 
 
 def rows_of(conn):
@@ -425,6 +403,25 @@ class TestTheCachedRunGuard:
         assert seen and set(seen) == {root}
         assert (root / "lensguard.json").is_file()
 
+    def test_a_saved_result_from_another_version_is_refused_not_served(self, project, monkeypatch):
+        # Older projects are evaluated again in a new folder. Serving their stored result
+        # would print an ending, and offer a Studio gate, that this version cannot honour.
+        conn, root = project
+        bakeoff.run(conn, root)
+        run = store.latest_run(conn)
+        report = json.loads(run["metrics"])
+        report["artifact_version"] = 2
+        conn.execute("UPDATE runs SET metrics = ? WHERE run_id = ?", (json.dumps(report), run["run_id"]))
+        conn.commit()
+        with pytest.raises(RuntimeError, match="new project folder"):
+            bakeoff.run(conn, root)
+
+        monkeypatch.setattr("lensguard.server.run.serve", lambda *a, **kw: pytest.fail("opened"))
+        result = CliRunner().invoke(app, ["studio", str(root), "--no-browser"])
+        assert result.exit_code == 1
+        assert "new project folder" in " ".join(result.output.split())
+        assert len(store.holdout_queries(conn)) == 1
+
     def test_an_unchanged_rerun_is_served_from_cache(self, project):
         conn, tmp = project
         _, cached_first = bakeoff.run(conn, tmp)
@@ -505,10 +502,15 @@ class TestTheReport:
         assert report["samples"]
         assert all(field not in row for row in report["samples"])
 
-    def test_it_ranks_the_separating_candidate_first(self, project):
-        conn, tmp = project
-        report, _ = bakeoff.run(conn, tmp)
-        assert report["leaderboard"][0]["candidate"] == "good"
+    def test_candidates_keep_the_configured_order_not_their_rank(self, tmp_path):
+        # `noise` is configured first. Sorting by name or by held-out J would put `good` first.
+        for conn, tmp in make_project(tmp_path, ["noise", "good"]):
+            report, _ = bakeoff.run(conn, tmp)
+        assert [r["candidate"] for r in report["leaderboard"]] == ["noise", "good"]
+
+    def test_configured_order_comes_first_and_keeps_every_member(self):
+        order = bakeoff.configured_order(["lpips", "dino", "lpips"], {"dino", "lpips", "b", "a"})
+        assert order == ["lpips", "dino", "a", "b"]
 
     def test_a_useless_candidate_does_not_beat_chance(self, project):
         conn, tmp = project
@@ -516,12 +518,8 @@ class TestTheReport:
         noise = next(r for r in report["leaderboard"] if r["candidate"] == "noise")
         assert not noise["heldout"]["beats_chance"]
 
-    def test_indistinguishable_candidates_do_not_become_the_frozen_choice(self, tmp_path):
-        """🔴 A ranked row is not necessarily a statistically supported winner.
-
-        Two identical candidates both work, but choosing the first one would invent a
-        distinction the held-out evidence does not contain and freeze it for deployment.
-        """
+    def test_identical_candidates_are_both_reported_and_neither_is_chosen(self, tmp_path):
+        """Two identical candidates both work. The report lists both and chooses neither."""
         with db.open_ledger(tmp_path / "lensguard.db") as conn:
             store.set_project(conn, "tied")
             for i in range(80):
@@ -543,9 +541,9 @@ class TestTheReport:
             report = bakeoff.build_report(conn)
 
         assert report["honesty"]["no_candidate_beat_chance"] is False
-        assert report["chosen"] is None, (
-            "overlapping leaders must remain equally supported, not freeze the first row"
-        )
+        assert [r["candidate"] for r in report["leaderboard"]] == ["x", "y"]
+        assert all(r["heldout"]["beats_chance"] for r in report["leaderboard"])
+        assert "chosen" not in report
 
     def test_measurement_methods_are_frozen_with_the_run(self, project, monkeypatch):
         conn, tmp = project
@@ -571,7 +569,8 @@ class TestTheReport:
         out = tmp / "lensguard.json"
         bakeoff.run(conn, tmp)
         written = json.loads(out.read_text(encoding="utf-8"))
-        assert written["artifact_version"] == 2
+        assert written["artifact_version"] == 3
+        assert "chosen" not in written
         assert written["lensguard_version"] == version("lensguard")
         assert written["inputs_hash"] == store.latest_run(conn)["inputs_hash"]
         assert written["inputs_hash"] == store.holdout_queries(conn)[0]["inputs_hash"]
@@ -619,9 +618,6 @@ class TestTheReport:
             report = bakeoff.build_report(conn, ["clip"])
 
         assert report["leaderboard"][0]["model_snapshot"] == candidate.model_snapshot
-        assert report["chosen"]["model_snapshot"] == candidate.model_snapshot
-        assert "enforceable" not in report["chosen"]
-        assert "caveat" not in report["chosen"]
 
 
 class TestRefusals:
@@ -811,8 +807,7 @@ class TestDirectionComesFromTheRegistryAndTheConfig:
 
         `n` is a parameter because the honesty machinery is real: at 20 samples the Wilson
         interval on a 3-of-3 held-out split still touches zero, so nothing "beats chance"
-        and there is no `chosen` candidate to inspect. That is correct behaviour, not a
-        fixture problem — the artifact test just needs a corpus big enough to have a winner.
+        and no gate could be created. That is correct behaviour, not a fixture problem.
         """
         with db.open_ledger(tmp_path / "lensguard.db") as conn:
             store.set_project(conn, "inverted")
@@ -886,8 +881,14 @@ class TestDirectionComesFromTheRegistryAndTheConfig:
         assert imported.exit_code == 0, imported.output
         result = runner.invoke(app, ["bake-off", str(tmp_path), "--yes"])
         assert result.exit_code == 0, result.output
+        assert f"Held-out CI above 0: {metric}." in result.output
+        assert not (tmp_path / artifact.GATE_FILENAME).exists()
 
-        gate = Gate.load(tmp_path / "lensguard.json")
+        # The researcher creates the gate, as the Studio does through the API.
+        with db.open_ledger(tmp_path / "lensguard.db") as conn:
+            report = json.loads(store.latest_run(conn)["metrics"])
+        deployment.export(tmp_path, report, metric)
+        gate = Gate.load(tmp_path / artifact.GATE_FILENAME)
         assert gate.candidate == metric
         assert gate.higher_is_better is False
         assert gate.threshold == pytest.approx(0.5)
@@ -895,10 +896,11 @@ class TestDirectionComesFromTheRegistryAndTheConfig:
         assert gate.check({metric: gate.threshold}) == "passed"
         assert gate.check({metric: 0.9}) == "failed"
 
-    def test_the_frozen_artifact_carries_the_direction_it_used(self, tmp_path):
+    def test_the_frozen_report_carries_the_direction_it_used(self, tmp_path):
         report = self._inverted_ledger(tmp_path, "lpips", n=80)
-        assert report["chosen"]["higher_is_better"] is False, (
-            "a consumer loading this artifact must not enforce the gate backwards"
+        entry = next(e for e in report["leaderboard"] if e["candidate"] == "lpips")
+        assert entry["higher_is_better"] is False, (
+            "a gate exported from this report must not be enforced backwards"
         )
 
     def test_declared_directions_reads_the_project_config(self, tmp_path):

@@ -39,8 +39,8 @@ def _roc(ax, entry, colors):
     roc = entry.get("roc")
     if not roc or not roc["curve"]:
         raise ValueError("This report has no saved calibration curve.")
-    points, chosen, held = roc["curve"], roc["chosen"], roc["heldout"]
-    if any(p.get(k) is None for p in (chosen, held) for k in ("fpr", "tpr")) or any(
+    points, fitted, held = roc["curve"], roc["fitted"], roc["heldout"]
+    if any(p.get(k) is None for p in (fitted, held) for k in ("fpr", "tpr")) or any(
         held.get(k) is None for k in ("fpr_low", "fpr_high", "tpr_low", "tpr_high")
     ):
         raise ValueError("The report lacks a saved ROC point or its uncertainty bounds.")
@@ -54,7 +54,7 @@ def _roc(ax, entry, colors):
         label="Calibration",
     )
     ax.plot([0, 1], [0, 1], "--", color=colors.ink, lw=0.8, alpha=0.65, label="Chance")
-    x, y = chosen["fpr"], chosen["tpr"]
+    x, y = fitted["fpr"], fitted["tpr"]
     ax.vlines(x, x, y, color=colors.accent, linestyle=":")
     ax.plot(x, y, "*", color=colors.accent, ms=12, label="Fitted cutoff", zorder=4)
     x, y = held["fpr"], held["tpr"]

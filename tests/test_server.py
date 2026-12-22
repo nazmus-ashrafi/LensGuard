@@ -122,46 +122,27 @@ class TestReport:
 
         assert report["demo"] is True
 
-    def test_the_holdout_counter_travels_with_the_numbers(self, client):
-        report = client.get("/api/report").json()
-        assert len(report["holdout_queries"]) == 1, (
-            "the count belongs where the numbers it qualifies are read, not in a footnote"
-        )
-
-    def test_old_runs_show_only_individual_candidates_without_rewriting_history(self, project):
+    def test_a_report_from_another_version_is_refused_without_rewriting_it(self, project):
         with db.open_ledger(project / db.DB_FILENAME) as conn:
             run = store.latest_run(conn)
             report = json.loads(run["metrics"])
-            report["artifact_version"] = 1
-            report.pop("methods", None)
-            report["leaderboard"].append({"candidate": "all of them", "composite": True})
+            report["artifact_version"] = 2
             original = json.dumps(report)
             conn.execute("UPDATE runs SET metrics = ? WHERE run_id = ?", (original, run["run_id"]))
             conn.commit()
 
-        shown = local_client(create_app(project)).get("/api/report").json()
-        assert "methods" not in shown
-        assert [r["candidate"] for r in shown["leaderboard"]] == ["good"]
+        client = local_client(create_app(project))
+        shown = client.get("/api/report")
+        assert shown.status_code == 409
+        assert "new project folder" in shown.json()["detail"]
+        figure = client.get("/api/figure", params={
+            "run_id": run["run_id"], "candidate": "good", "chart": "roc",
+            "style": "studio", "format": "svg",
+        })
+        assert figure.status_code == 409
         with db.open_ledger(project / db.DB_FILENAME) as conn:
             assert store.latest_run(conn)["metrics"] == original
             assert len(store.holdout_queries(conn)) == 1
-
-    def test_retired_advice_is_hidden_without_rewriting_a_saved_report(self, project):
-        with db.open_ledger(project / db.DB_FILENAME) as conn:
-            run = store.latest_run(conn)
-            report = json.loads(run["metrics"])
-            report["honesty"].update(labels_to_separate=6_850, majority_baseline=0.75)
-            conn.execute(
-                "UPDATE runs SET metrics = ? WHERE run_id = ?",
-                (json.dumps(report), run["run_id"]),
-            )
-            conn.commit()
-
-        shown = local_client(create_app(project)).get("/api/report").json()
-        assert "labels_to_separate" not in shown["honesty"]
-        assert "majority_baseline" not in shown["honesty"]
-        with db.open_ledger(project / db.DB_FILENAME) as conn:
-            assert json.loads(store.latest_run(conn)["metrics"]) == report
 
     def test_reading_the_report_never_runs_a_bakeoff(self, client, project):
         """Opening or refreshing the Studio must not touch the held-out split.
@@ -608,7 +589,8 @@ class TestFigureExport:
             assert b"<svg" in response.content and b"<image" not in response.content
             assert b"good" in response.content
         assert (project / "lensguard.json").read_bytes() == before
-        assert len(client.get("/api/report").json()["holdout_queries"]) == 1
+        with db.open_ledger(project / db.DB_FILENAME) as conn:
+            assert len(store.holdout_queries(conn)) == 1
 
     @pytest.mark.parametrize("chart", ["matrix", "separation"])
     def test_incomplete_sample_list_cannot_be_presented_as_complete(self, client, project,

@@ -322,7 +322,7 @@ def directions(candidates: list[str], overrides: dict[str, bool] | None = None) 
     which way it points.
 
     For an unregistered distance metric, declare `higher_is_better: false` explicitly.
-    The frozen file records the direction of the chosen candidate for `Gate.check()`.
+    A gate file records its candidate's direction for `Gate.check()`.
     """
     resolved = {}
     for name in candidates:

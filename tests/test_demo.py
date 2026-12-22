@@ -18,6 +18,7 @@ import pytest
 from lensguard import demo
 from lensguard.cli import bakeoff, importer
 from lensguard.config import settings
+from lensguard.core import deployment
 from lensguard.demo import CORPUS
 from lensguard.ledger import db, store
 
@@ -52,18 +53,17 @@ def test_packaged_demo_reproduces_the_finding(tmp_path):
     assert summary["samples"] == 150
     assert status == "frozen"
 
-    # The finding the demo exists to show: three metrics work, but the evidence cannot
-    # separate them. The first leaderboard row must not silently become a frozen choice.
-    assert report["chosen"] is None
+    # The finding the demo exists to show: three metrics beat chance. The report lists
+    # them in order, ranks none and leaves the choice of a gate to the researcher.
+    assert "chosen" not in report
     assert report["honesty"]["no_candidate_beat_chance"] is False
+    assert [e["candidate"] for e in report["leaderboard"]] == ["clipi", "dino", "dinov2"]
+    assert deployment.options(report) == {"clipi": True, "dino": True, "dinov2": True}
 
     board = {e["candidate"]: e for e in report["leaderboard"] if e.get("applicable")}
     assert board["clipi"]["heldout"]["youden_j"] == pytest.approx(0.5714, abs=1e-3)
     for name in ("clipi", "dino", "dinov2"):
         assert board[name]["heldout"]["beats_chance"] is True
-    # The honesty machinery on display: the three identity metrics cannot be separated at
-    # this sample size, so it refuses to rank them.
-    assert set(board["clipi"]["ties_with"]) == {"dino", "dinov2"}
 
 
 def _tarball(tmp_path, *, omitted_legal=None):
@@ -320,6 +320,43 @@ def test_prepare_demo_builds_the_report_even_when_images_fail(tmp_path, monkeypa
     main._prepare_demo()
     with db.open_ledger(project / "lensguard.db") as conn:
         assert store.counts(conn)["samples"] == 150
+
+
+def test_a_demo_frozen_by_another_version_is_derived_again(tmp_path, monkeypatch):
+    # The demo lives in LensGuard's own cache. An upgrade must not leave it on a report
+    # this version refuses to show.
+    import json
+    import shutil
+
+    from lensguard.cli import main
+    from lensguard.core import artifact
+
+    project = tmp_path / "demo"
+    monkeypatch.setattr(demo, "demo_project_dir", lambda: project)
+
+    def offline_ensure():
+        project.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(demo.CORPUS, project / "corpus.csv")
+        raise demo.DemoError("network down")
+
+    monkeypatch.setattr(demo, "ensure_demo_project", offline_ensure)
+    main._prepare_demo()
+    with db.open_ledger(project / "lensguard.db") as conn:
+        run = store.latest_run(conn)
+        report = json.loads(run["metrics"])
+        report["artifact_version"] = 2
+        conn.execute("UPDATE runs SET metrics = ? WHERE run_id = ?", (json.dumps(report), run["run_id"]))
+        conn.commit()
+    (project / artifact.GATE_FILENAME).write_text("{}", encoding="utf-8")
+
+    main._prepare_demo()
+
+    with db.open_ledger(project / "lensguard.db") as conn:
+        assert store.counts(conn)["samples"] == 150
+        rebuilt = json.loads(store.latest_run(conn)["metrics"])
+    assert rebuilt["artifact_version"] == artifact.ARTIFACT_VERSION
+    assert not (project / artifact.GATE_FILENAME).exists()
+    assert (project / "corpus.csv").is_file()
 
 
 def test_demo_command_is_registered():

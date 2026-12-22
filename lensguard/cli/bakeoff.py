@@ -59,8 +59,7 @@ def inputs_hash(
     if manifest is not None:
         material["manifest"] = manifest
         material["heldout"] = sorted(r["sample_id"] for r in heldout)
-    # Ledgers that predate source tracking must retain their original cache key.
-    if score_provenance and any(p["origin"] != "unknown" for p in score_provenance.values()):
+    if score_provenance:
         material["score_provenance"] = score_provenance
     blob = json.dumps(material, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(blob.encode()).hexdigest()
@@ -98,7 +97,7 @@ def _roc(entry: leaderboard.Entry) -> dict | None:
     return {
         "curve": curve,
         # Where the fitted threshold sits on the curve above.
-        "chosen": {
+        "fitted": {
             "fpr": None if cal.specificity is None else 1 - cal.specificity,
             "tpr": cal.sensitivity,
             "threshold": entry.threshold,
@@ -157,8 +156,9 @@ def _measurement_methods() -> dict:
         ),
         "selection": (
             "A candidate beat chance only if its entire J interval was above zero. "
-            "Overlap with any other eligible candidate blocked automatic selection. "
-            "Choosing the highest held-out J tends to overstate its performance."
+            "LensGuard listed every candidate in the configured order and selected none. "
+            "A gate is the researcher's choice, and choosing the highest held-out J tends "
+            "to overstate that candidate's performance."
         ),
     }
 
@@ -190,10 +190,6 @@ def build_report(
         if e.applicable and e.heldout.youden_j is not None
     ]
     winners = [e for e in usable if e.heldout.beats_chance]
-    # A leading row is not a supported choice when its interval overlaps another
-    # candidate's. Freezing the first row anyway would turn arbitrary sort order into a
-    # deployable gate, contradicting the refusal to rank inside the noise band.
-    chosen = winners[0] if winners and not winners[0].ties_with else None
     counts = store.counts(conn)
 
     return {
@@ -231,29 +227,10 @@ def build_report(
                 "calibration": _performance_dict(e.calibration),
                 "heldout": _performance_dict(e.heldout),
                 "roc": _roc(e),
-                "ties_with": e.ties_with,
             }
             for e in entries
         ],
-        "chosen": (
-            {
-                "candidate": chosen.candidate,
-                "model_snapshot": score_snapshots.get(chosen.candidate),
-                "threshold": chosen.threshold,
-                # Frozen with the threshold: without it, `Gate.check()` in a user's own
-                # pipeline would evaluate a distance backwards and pass exactly the images
-                # it should block.
-                "higher_is_better": directions[chosen.candidate],
-                "youden_j": chosen.heldout.youden_j,
-                "j_low": chosen.heldout.j_low,
-                "j_high": chosen.heldout.j_high,
-            }
-            if chosen else None
-        ),
-        "honesty": {
-            "selection_effect": leaderboard.selection_effect(entries),
-            "no_candidate_beat_chance": not winners,
-        },
+        "honesty": {"no_candidate_beat_chance": not winners},
         "samples": [
             {
                 "sample_id": r["sample_id"],
@@ -324,6 +301,15 @@ def declared_directions(project_root: Path, manifest: dict | None = None) -> dic
         overrides={c["name"]: c["higher_is_better"] for c in declarations
                    if "higher_is_better" in c},
     )
+
+
+def configured_order(order: list[str], members: set[str]) -> list[str]:
+    """`members` in the order the researcher configured them, then any others by name.
+
+    The report lists candidates in this order and ranks nothing.
+    """
+    ordered = [name for name in dict.fromkeys(order) if name in members]
+    return ordered + sorted(members - set(ordered))
 
 
 ExportStatus = Literal["frozen", "restored", "unchanged"]
@@ -414,9 +400,10 @@ def run(conn: sqlite3.Connection, project_root: Path) -> tuple[dict, ExportStatu
     # on a corpus with no reference images simply vanish, and an absence reads as "we did
     # not try it".
     if manifest and manifest["workflow"] == "imported":
-        names = sorted(set(scored) | set(manifest["candidates"]))
+        names = configured_order([*directions, *manifest["candidates"]],
+                                 set(scored) | set(manifest["candidates"]))
     else:
-        names = sorted(set(scored) | set(directions))
+        names = configured_order(list(directions), set(scored) | set(directions))
     # 🔴 With no scores, every downstream step still "succeeds": the leaderboard is empty,
     # nothing beat chance, and the report announced "No candidate beat chance on held-out
     # data — that is a finding, not a failure" over candidates that were never measured.
@@ -441,6 +428,8 @@ def run(conn: sqlite3.Connection, project_root: Path) -> tuple[dict, ExportStatu
     cached = store.find_run(conn, digest)
     if cached is not None:
         report = json.loads(cached["metrics"])
+        if problem := artifact.version_problem(report):
+            raise RuntimeError(f"This project's saved result cannot be used. {problem}")
         return report, "restored" if artifact.recover(out, report) else "unchanged"
 
     if store.holdout_queries(conn):

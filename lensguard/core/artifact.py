@@ -1,8 +1,9 @@
 """Read and write `lensguard.json` — the frozen result and its provenance.
 
-A threshold without provenance is a magic number. This file records which candidate was
-chosen, from how many labels, on what split, with what interval, and when — so that six
-weeks later the number can still be attributed to the evidence that produced it.
+A threshold without provenance is a magic number. `lensguard.json` records every
+candidate's threshold, held-out J and interval, from how many labels and on what split.
+A gate is a separate file, `lensguard-gate.json`, written only when the researcher
+chooses one, so that a deployed threshold can still be attributed to its evidence.
 
 **Immutable by construction.** A new derivation is a new file, never an edit to this one.
 A missing export can be recovered from the ledger without repeating the evaluation.
@@ -16,8 +17,9 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
 
-ARTIFACT_VERSION = 2
+ARTIFACT_VERSION = 3
 DEFAULT_FILENAME = "lensguard.json"
+GATE_FILENAME = "lensguard-gate.json"
 
 
 def candidate_rows(report: dict) -> list[dict]:
@@ -25,32 +27,34 @@ def candidate_rows(report: dict) -> list[dict]:
     return [row for row in report["leaderboard"] if not row.get("composite")]
 
 
-def _why_no_gate(data: dict) -> str:
-    """The reason the report gives for freezing no gate, so the error does not guess one."""
-    beat_chance_none = (data.get("honesty") or {}).get("no_candidate_beat_chance")
-    if beat_chance_none is True:
-        return "no held-out J interval lies entirely above 0, so there is no gate to enforce."
-    if beat_chance_none is False:
-        return (
-            "the leading candidate’s interval overlaps another "
-            "candidate’s interval. LensGuard froze no gate under its overlap rule."
-        )
-    return "the file names no chosen candidate, so there is no gate to enforce."
-
-
 class ArtifactError(Exception):
     """The artifact is missing, unreadable, or from an incompatible version."""
 
 
+def version_problem(data: dict) -> str | None:
+    """Why this build cannot read a saved result, or None.
+
+    Projects frozen by another version are evaluated again in a new folder, never adapted.
+    """
+    version = data.get("artifact_version")
+    if version == ARTIFACT_VERSION:
+        return None
+    return (
+        f"It was written by a different version of LensGuard (artifact_version {version!r}, "
+        f"this build expects {ARTIFACT_VERSION}). Evaluate the corpus again in a new project "
+        "folder."
+    )
+
+
 @dataclass(frozen=True)
 class Gate:
-    """The frozen decision, loadable in a user's own pipeline.
+    """A gate the researcher selected in the Studio, loadable in another pipeline.
 
     Scores passed to `Gate.check()` must come from the model snapshot recorded
     in the file. The caller is responsible for matching that snapshot.
 
         from lensguard import Gate
-        gate = Gate.load("lensguard.json")
+        gate = Gate.load("lensguard-gate.json")
         if gate.check(scores) == "failed":
             route_to_human_review(image)
     """
@@ -69,28 +73,27 @@ class Gate:
     derived_at: str
 
     @classmethod
-    def load(cls, path: str | Path = DEFAULT_FILENAME) -> Gate:
+    def load(cls, path: str | Path = GATE_FILENAME) -> Gate:
         path = Path(path)
         if not path.exists():
             raise ArtifactError(
-                f"no artifact at {path}. Run `lensguard bake-off` to produce one."
+                f"no gate at {path}. Create one in Studio after `lensguard bake-off`."
             )
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
             raise ArtifactError(f"{path} is not valid JSON: {exc}") from None
 
-        version = data.get("artifact_version")
-        if version != ARTIFACT_VERSION:
-            raise ArtifactError(
-                f"{path} was written by a different version of lensguard "
-                f"(artifact_version {version!r}, this build expects {ARTIFACT_VERSION}). "
-                "Re-run `lensguard bake-off` rather than editing the file."
-            )
+        if problem := version_problem(data):
+            raise ArtifactError(f"{path} cannot be loaded. {problem} Do not edit the file.")
 
         chosen = data.get("chosen")
         if not chosen:
-            raise ArtifactError(f"{path} records no gate: {_why_no_gate(data)}")
+            if (data.get("honesty") or {}).get("no_candidate_beat_chance"):
+                reason = "No held-out J interval lies entirely above 0, so no gate can be created."
+            else:
+                reason = f"Create one in Studio. It is saved as {GATE_FILENAME}."
+            raise ArtifactError(f"{path} records no gate. {reason}")
         if not isinstance(chosen.get("higher_is_better"), bool):
             raise ArtifactError(f"{path} must record higher_is_better as true or false.")
         return cls(
