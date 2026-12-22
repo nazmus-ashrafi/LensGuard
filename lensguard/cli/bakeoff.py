@@ -65,6 +65,19 @@ def inputs_hash(
     return hashlib.sha256(blob.encode()).hexdigest()
 
 
+def split_sha256(rows: list[dict], files: dict[str, str]) -> str | None:
+    """One code for the images on one side of the split, or None if any was not recorded.
+
+    `files` holds each file's digest from `prepare` or `import`. The code is built from these
+    and not from the names, because unrelated corpora often number their images alike, and one
+    seed then splits them alike. `_measurement_methods` states the recipe for the reader.
+    """
+    digests = [files.get(r["image"]) for r in rows]
+    if None in digests:
+        return None
+    return hashlib.sha256("".join(f"{d}\n" for d in sorted(digests)).encode()).hexdigest()
+
+
 def _performance_dict(p: leaderboard.Performance) -> dict:
     return {
         "n": p.n,
@@ -133,6 +146,12 @@ def _measurement_methods() -> dict:
             "python": platform.python_version(),
             **{name: version(name) for name in ("numpy", "scipy", "scikit-learn")},
         },
+        "split": (
+            "split_sha256 identifies the images on each side of the split. LensGuard sorted the "
+            "SHA-256 digests of the image files, one per sample and each followed by a newline, "
+            "and took the SHA-256 of that text. File names, prompts, references and verdicts are "
+            "not part of it. It is null if the image files were not recorded."
+        ),
         "calibration": (
             "LensGuard tested every distinct decision on the calibration images, including "
             "passing all or none. It used scikit-learn roc_curve with drop_intermediate=False "
@@ -177,7 +196,8 @@ def build_report(
     they point.
     """
     provenance = store.score_provenance(conn)
-    specs = (store.input_manifest(conn) or {}).get("judges", {})
+    manifest = store.input_manifest(conn) or {}
+    specs = manifest.get("judges", {})
     score_snapshots = store.score_snapshots(conn)
     calibration = store.rows_for_split(conn, "calibration")
     heldout = store.rows_for_split(conn, "heldout")
@@ -191,6 +211,8 @@ def build_report(
     ]
     winners = [e for e in usable if e.heldout.beats_chance]
     counts = store.counts(conn)
+    codes = {split: split_sha256(rows, manifest.get("files", {}))
+             for split, rows in (("calibration", calibration), ("heldout", heldout))}
 
     return {
         "artifact_version": artifact.ARTIFACT_VERSION,
@@ -213,6 +235,9 @@ def build_report(
             # later can see what it was grouped by. None for an imported ledger, which
             # took its split from the CSV and never froze one here.
             "split_freeze": store.split_freeze(conn),
+            # Two reports with equal codes used the same images. `inputs_hash` cannot show
+            # that, because it also changes with the verdicts, the scores and the candidates.
+            "split_sha256": codes if all(codes.values()) else None,
         },
         "leaderboard": [
             {

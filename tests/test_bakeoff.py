@@ -8,6 +8,7 @@ more fitting data. Both failures corrupt the one number this product exists to p
 
 from __future__ import annotations
 
+import hashlib
 import json
 from importlib.metadata import version
 
@@ -20,6 +21,7 @@ from lensguard.cli import bakeoff, inputs, main
 from lensguard.cli.main import app
 from lensguard.core import artifact, deployment
 from lensguard.ledger import db, store
+from tests.test_prepare import build
 
 
 @pytest.fixture
@@ -663,6 +665,114 @@ class TestTheReport:
         assert report["leaderboard"][0]["model_snapshot"] == candidate.model_snapshot
 
 
+class TestSplitCodes:
+    """Equal codes mean the same images, whatever their names, their verdicts or the metrics."""
+
+    def evaluate(self, root, names, *, shade=0, metric="mymetric", verdicts=("accept", "reject")):
+        """Prepare, label and evaluate one different picture per name, with supplied scores."""
+        root.mkdir()
+        build(root, {name: f"prompt {i}" for i, name in enumerate(names)})
+        for i, name in enumerate(names):
+            Image.new("RGB", (4, 4), (i, shade, 0)).save(root / "images" / name)
+        (root / "scores.csv").write_text(
+            "filename,score\n" + "".join(f"{name},{i}\n" for i, name in enumerate(names)),
+            encoding="utf-8",
+        )
+        (root / "lensguard.yaml").write_text(
+            "images: images\nmetadata: metadata.csv\ncandidates:\n"
+            f"  - name: {metric}\n    scores: scores.csv\n    higher_is_better: true\n",
+            encoding="utf-8",
+        )
+        result = CliRunner().invoke(app, ["prepare", str(root)])
+        assert result.exit_code == 0, result.output
+        with db.open_ledger(root / db.DB_FILENAME) as conn, conn:
+            ids = conn.execute("SELECT sample_id FROM samples ORDER BY split, sample_id").fetchall()
+            for i, row in enumerate(ids):
+                store.add_label(conn, row["sample_id"], verdicts[i % 2],
+                                provenance=store.STUDIO, scores_were_blind=True)
+        return self.bake_off(root)
+
+    def import_and_evaluate(self, root):
+        (root / "images").mkdir(parents=True)
+        rows = ["sample_id,image,split,verdict,dino_score,dino_score_snapshot,dino_score_source"]
+        for i in range(12):
+            Image.new("RGB", (4, 4), (i, 0, 0)).save(root / "images" / f"{i}.png")
+            split, verdict = "calibration" if i < 8 else "heldout", "accept" if i % 2 else "reject"
+            rows.append(f"s{i},images/{i}.png,{split},{verdict},0.{i:02d},v1,Lab")
+        (root / "corpus.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+        result = CliRunner().invoke(app, ["import", str(root / "corpus.csv")])
+        assert result.exit_code == 0, result.output
+        return self.bake_off(root)
+
+    def bake_off(self, root):
+        result = CliRunner().invoke(app, ["bake-off", str(root), "--yes"])
+        assert result.exit_code == 0, result.output
+        return json.loads((root / artifact.DEFAULT_FILENAME).read_text(encoding="utf-8"))
+
+    @pytest.mark.parametrize("workflow", ["prepared", "imported"])
+    def test_they_can_be_recomputed_from_the_report_and_the_image_files(self, tmp_path, workflow):
+        root = tmp_path / "project"
+        report = (self.import_and_evaluate(root) if workflow == "imported"
+                  else self.evaluate(root, [f"{i}.png" for i in range(12)]))
+        expected = {}
+        for split in store.SPLITS:
+            digests = sorted(hashlib.sha256((root / s["image"]).read_bytes()).hexdigest()
+                             for s in report["samples"] if s["split"] == split)
+            text = "".join(f"{digest}\n" for digest in digests)
+            expected[split] = hashlib.sha256(text.encode()).hexdigest()
+        assert report["corpus"]["split_sha256"] == expected
+        assert expected["calibration"] != expected["heldout"]
+        assert "split_sha256" in report["methods"]["split"]
+
+    def test_names_verdicts_and_metrics_do_not_change_them(self, tmp_path):
+        one = self.evaluate(tmp_path / "one", [f"a{i:02d}.png" for i in range(12)])
+        two = self.evaluate(tmp_path / "two", [f"b{i:02d}.png" for i in range(12)],
+                            metric="other", verdicts=("reject", "accept"))
+        assert one["corpus"]["split_sha256"] == two["corpus"]["split_sha256"]
+        assert one["inputs_hash"] != two["inputs_hash"]
+
+    def test_other_pictures_under_the_same_names_have_other_codes(self, tmp_path):
+        """Numbered names and one seed give unrelated corpora the same split by name."""
+        names = [f"{i:05d}.png" for i in range(12)]
+        one, two = (self.evaluate(tmp_path / str(shade), names, shade=shade) for shade in (0, 1))
+        assert [(s["sample_id"], s["split"]) for s in one["samples"]] == [
+            (s["sample_id"], s["split"]) for s in two["samples"]]
+        for split in store.SPLITS:
+            assert one["corpus"]["split_sha256"][split] != two["corpus"]["split_sha256"][split]
+
+    def test_the_order_of_the_images_does_not_count_but_their_side_does(self):
+        files = {f"{i}.png": hashlib.sha256(bytes([i])).hexdigest() for i in range(12)}
+        rows = [{"image": name} for name in files]
+        calibration, heldout = rows[:8], rows[8:]
+        code = bakeoff.split_sha256(calibration, files)
+        assert bakeoff.split_sha256(calibration[::-1], files) == code
+        moved = calibration.pop()
+        assert bakeoff.split_sha256(calibration, files) != code
+        assert bakeoff.split_sha256([*heldout, moved], files) != bakeoff.split_sha256(heldout, files)
+
+    @pytest.mark.parametrize("manifest", [True, False])
+    def test_images_that_were_never_recorded_have_none(self, project, manifest):
+        """This manifest names no image. The packaged demo has no manifest at all."""
+        conn, _ = project
+        if not manifest:
+            conn.execute("UPDATE project SET input_manifest = NULL")
+        assert bakeoff.build_report(conn)["corpus"]["split_sha256"] is None
+
+    def test_a_report_saved_without_them_is_not_rewritten(self, project):
+        conn, root = project
+        report, _ = bakeoff.run(conn, root)
+        report["corpus"].pop("split_sha256", None)
+        conn.execute("UPDATE runs SET metrics = ?", (json.dumps(report),))
+        conn.commit()
+        out = root / artifact.DEFAULT_FILENAME
+        out.unlink()
+        artifact.write(out, report)
+        saved = out.read_bytes()
+        again, status = bakeoff.run(conn, root)
+        assert status == "unchanged" and "split_sha256" not in again["corpus"]
+        assert out.read_bytes() == saved
+
+
 class TestRefusals:
     def test_no_calibration_labels_is_an_error_not_an_empty_report(self, tmp_path):
         with db.open_ledger(tmp_path / "lensguard.db") as conn:
@@ -932,6 +1042,8 @@ class TestDirectionComesFromTheRegistryAndTheConfig:
         with db.open_ledger(tmp_path / "lensguard.db") as conn:
             report = json.loads(store.latest_run(conn)["metrics"])
         deployment.export(tmp_path, report, metric)
+        saved = json.loads((tmp_path / artifact.GATE_FILENAME).read_text(encoding="utf-8"))
+        assert all(saved["corpus"]["split_sha256"].values())
         gate = Gate.load(tmp_path / artifact.GATE_FILENAME)
         assert gate.candidate == metric
         assert gate.higher_is_better is False
