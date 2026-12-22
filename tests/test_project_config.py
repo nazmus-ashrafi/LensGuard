@@ -72,6 +72,15 @@ class TestTheNineLineFile:
         assert clip.higher_is_better is True
 
 
+def test_a_candidate_can_read_its_scores_from_a_file():
+    config = cfg.parse({"images": "./images", "candidates": [
+        {"name": "mymetric", "scores": "./scores/m.csv", "higher_is_better": False},
+    ]})
+    [candidate] = config.candidate_list
+    assert candidate.scores == Path("scores/m.csv")
+    assert candidate.higher_is_better is False
+
+
 def test_image_project_paths_are_relative_to_the_project(tmp_path):
     path = write(tmp_path, """
 images: ./images

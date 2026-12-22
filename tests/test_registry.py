@@ -170,6 +170,17 @@ class TestUnknownCandidates:
             )
 
 
+class TestSuppliedScores:
+    def test_the_file_and_its_digest_identify_the_scores(self):
+        candidate = registry.supplied("mymetric", "scores/m.csv", "ab" * 32, higher_is_better=False)
+        assert candidate.model_snapshot == "scores/m.csv@" + "ab" * 32
+        assert candidate.higher_is_better is False
+        assert candidate.needs == () and candidate.can_score({})
+        candidate.prefetch()  # no weights to fetch
+        # Availability checks and weight fetches look names up here, so they never see it.
+        assert registry.get("mymetric") is None
+
+
 class TestPrefetch:
     def test_a_candidate_with_no_weights_is_a_no_op(self):
         # A judge downloads nothing here: Ollama pulls its own models, and an API has none.

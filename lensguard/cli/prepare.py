@@ -7,10 +7,10 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath
 
 from lensguard.candidates import judges, registry
-from lensguard.cli import inputs
+from lensguard.cli import inputs, supplied
 from lensguard.core import split as splitter
 from lensguard.ledger import store
-from lensguard.project import Project
+from lensguard.project import Candidate, Project
 
 IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp"})
 PROBLEMS_FILENAME = "image-problems.txt"
@@ -209,15 +209,26 @@ def check_candidates(config: Project) -> None:
 
     With no candidates, bake-off has nothing to score, and adding one afterwards changes
     the frozen experiment. A reversed direction for a built-in metric fits every threshold
-    the wrong way round without raising any error. The override exists for imported scores,
-    whose direction only their author knows.
+    the wrong way round without raising any error. The override exists for imported and
+    supplied scores, whose direction only their author knows. A name listed twice reaches
+    the report once, and two scores files under one name could not both be stored.
     """
     if not config.candidate_list:
         raise PrepareError(
             "lensguard.yaml lists no candidates. Add at least one now: the list cannot "
             "change after the split is frozen. Nothing has been frozen."
         )
+    seen = set()
     for candidate in config.candidate_list:
+        if candidate.name in seen:
+            raise PrepareError(
+                f"{candidate.name} is listed more than once in lensguard.yaml. Each candidate "
+                "needs its own name. Nothing has been frozen."
+            )
+        seen.add(candidate.name)
+        if candidate.scores is not None:
+            _check_supplied_declaration(candidate)
+            continue
         if candidate.name not in registry.names():
             continue
         if "higher_is_better" not in candidate.model_fields_set:
@@ -231,6 +242,65 @@ def check_candidates(config: Project) -> None:
                 f"`higher_is_better: {declared}` would reverse its threshold. Remove that "
                 "line from lensguard.yaml. Nothing has been frozen."
             )
+
+
+def _check_supplied_declaration(candidate: Candidate) -> None:
+    """A scores file needs a name of its own and a declared direction, with no default.
+
+    A built-in or judge name would be scored by LensGuard as well as read from the file.
+    Without a declared direction, a distance would have every threshold fitted backwards.
+    """
+    path = candidate.scores.as_posix()
+    if not candidate.name.strip():
+        raise PrepareError(f"The scores in {path} need a candidate name. Nothing has been frozen.")
+    if candidate.name in registry.names() or ":" in candidate.name:
+        raise PrepareError(
+            f"`{candidate.name}` names a built-in metric or a local judge. Give the scores in "
+            f"{path} a different name. Nothing has been frozen."
+        )
+    if "higher_is_better" not in candidate.model_fields_set:
+        raise PrepareError(
+            f"{candidate.name} reads its scores from {path}. Add `higher_is_better: true` if "
+            "higher scores are better, or `higher_is_better: false` if lower scores are "
+            "better. Nothing has been frozen."
+        )
+
+
+def _check_supplied_scores(
+    root: Path, candidates: list[registry.Candidate], images: list[Path], rows: list[Row]
+) -> None:
+    """Refuse a scores file that leaves a selected image without exactly one score.
+
+    Rows for images the sample leaves out are allowed, because a metric is often run over
+    the whole folder. A filename that is not in the folder means the file describes other
+    images, so it is refused.
+    """
+    folder = {image.name for image in images}
+    selected = {Path(row.image).name for row in rows}
+    problems = []
+    for candidate in candidates:
+        try:
+            scores = supplied.read(root, candidate.scores)
+        except supplied.SuppliedError as exc:
+            raise PrepareError(f"{exc} Nothing has been frozen.") from exc
+        unknown = sorted(set(scores) - folder)
+        if unknown:
+            names = "filename that is" if len(unknown) == 1 else "filenames that are"
+            problems.append(f"{candidate.scores} lists {len(unknown)} {names} not in the "
+                            f"image folder ({_examples(unknown)}).")
+        missing = sorted(selected - set(scores))
+        if missing:
+            images_word = "image" if len(missing) == 1 else "images"
+            problems.append(f"{candidate.scores} has no score for {len(missing)} selected "
+                            f"{images_word} ({_examples(missing)}).")
+    if problems:
+        raise PrepareError(
+            "Cannot prepare this project. Nothing has been frozen.\n" + "\n".join(problems)
+        )
+
+
+def _examples(names: list[str]) -> str:
+    return ", ".join(names[:3]) + (", …" if len(names) > 3 else "")
 
 
 def _check_group_column(group_by: str, source: Path, metadata: dict[str, dict[str, str]]) -> None:
@@ -376,6 +446,7 @@ def prepare(
     files = [name for row in rows for name in (row.image, row.reference) if name]
     if config.metadata:
         files.append(config.metadata.as_posix())
+    files.extend(c.scores.as_posix() for c in config.candidate_list if c.scores is not None)
     names = [c.name for c in config.candidate_list]
     if config.verdicts is not None:
         if not names:
@@ -391,6 +462,13 @@ def prepare(
             name = config.verdicts.as_posix()
             if inputs.digest(project_root, name) != manifest["files"][name]:
                 raise PrepareError(f"{name} changed during preparation.")
+        from_files = supplied.candidates(manifest)
+        _check_supplied_scores(project_root, list(from_files.values()), images,
+                               [by_id[sample_id] for sample_id, _ in keys])
+        for candidate in from_files.values():
+            # The bytes checked must be the bytes frozen.
+            if inputs.digest(project_root, candidate.scores) != candidate.scores_sha256:
+                raise PrepareError(f"{candidate.scores} changed during preparation.")
     except inputs.InputError as exc:
         raise PrepareError(str(exc)) from exc
 
@@ -408,7 +486,7 @@ def prepare(
         manifest["judges"] = specs
     store.record_inputs(conn, manifest)
     for name in names:
-        candidate = registry.configured(name, specs)
+        candidate = from_files.get(name) or registry.configured(name, specs)
         if candidate is not None:
             store.record_prepared(conn, name, candidate.model_snapshot or "")
     store.record_split_freeze(
@@ -435,4 +513,5 @@ def prepare(
         "grouped": assignment.grouped,
         "group_by": grouped_by,
         "seed": seed,
+        "supplied": {name: candidate.scores for name, candidate in from_files.items()},
     }

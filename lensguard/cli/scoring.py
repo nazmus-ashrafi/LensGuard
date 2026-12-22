@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from lensguard.candidates import judges, registry
+from lensguard.cli import inputs, supplied
 from lensguard.ledger import store
 
 
@@ -54,11 +55,15 @@ def check_sources(conn: sqlite3.Connection, candidates: list[str]) -> None:
         existing = store.score_provenance(conn)
     except ValueError as exc:
         raise ScoringError(str(exc)) from exc
+    from_files = supplied.candidates(store.input_manifest(conn))
     for name in candidates:
-        if name in existing and existing[name]["origin"] != store.LENSGUARD:
-            reason = "imported scores" if existing[name]["origin"] == store.IMPORTED else (
-                "scores of unknown origin"
-            )
+        expected = store.SUPPLIED if name in from_files else store.LENSGUARD
+        if name in existing and existing[name]["origin"] != expected:
+            reason = {
+                store.IMPORTED: "imported scores",
+                store.LENSGUARD: "scores computed by LensGuard",
+                store.SUPPLIED: "scores read from a file",
+            }.get(existing[name]["origin"], "scores of unknown origin")
             raise ScoringError(
                 f"{name!r} already has {reason}. "
                 "Remove the matching local candidate from lensguard.yaml or import "
@@ -85,10 +90,12 @@ def score_corpus(
     """
     check_sources(conn, candidates)
     results: list[CandidateResult] = []
-    specs = (store.input_manifest(conn) or {}).get("judges", {})
+    manifest = store.input_manifest(conn)
+    specs = (manifest or {}).get("judges", {})
+    from_files = supplied.candidates(manifest)
 
     for name in candidates:
-        candidate = registry.configured(name, specs)
+        candidate = from_files.get(name) or registry.configured(name, specs)
         if candidate is None:
             raise ScoringError(
                 f"{name!r} is not a candidate this version knows how to run. "
@@ -105,8 +112,31 @@ def score_corpus(
             on_start(candidate, len(pending))
 
         started = time.monotonic()
+        values = None
+        if candidate.scores:
+            # Prepare checked one score per sample. Bake-off compared every digest when it
+            # began, but slower candidates can run for minutes before this read.
+            try:
+                values = supplied.read(project_root, candidate.scores,
+                                       sha256=candidate.scores_sha256)
+            except supplied.SuppliedError as exc:
+                raise ScoringError(f"{exc}\n{inputs.CHANGED_EXPERIMENT}") from exc
         scored = skipped = 0
         for completed, sample in enumerate(pending, start=1):
+            if values is not None:
+                store.add_score(
+                    conn,
+                    sample["sample_id"],
+                    name,
+                    values[Path(sample["image"]).name],
+                    model_snapshot=candidate.model_snapshot,
+                    origin=store.SUPPLIED,
+                    source=candidate.scores,
+                )
+                scored += 1
+                if on_progress:
+                    on_progress(candidate, completed, len(pending))
+                continue
             if not candidate.can_score(sample):
                 # Not a scoring failure: a text metric cannot judge an image with no prompt.
                 # `prepare` refuses such corpora; for an older project, the count and its

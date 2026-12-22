@@ -67,6 +67,10 @@ class Candidate:
     # Availability must be checkable without importing the optional scoring stack.
     implemented: bool = True
     judge: dict | None = None
+    # A file of scores the researcher supplied, by project-relative path and SHA-256. Its
+    # scores are read, never computed, so the file's digest identifies them.
+    scores: str = ""
+    scores_sha256: str = ""
 
     @property
     def needs_prompt(self) -> bool:
@@ -79,6 +83,8 @@ class Candidate:
     @property
     def model_snapshot(self) -> str | None:
         """The exact checkpoint identity stored with scores and frozen artifacts."""
+        if self.scores:
+            return f"{self.scores}@{self.scores_sha256}"
         if not self.model_id:
             return None
         return (
@@ -290,6 +296,21 @@ def get(name: str) -> Candidate | None:
         needs=(NEEDS_PROMPT,),
         cost=cost,
         speed="slow",
+    )
+
+
+def supplied(name: str, scores: str, sha256: str, *, higher_is_better: bool) -> Candidate:
+    """A candidate whose scores arrive in a file frozen at `prepare`.
+
+    `get` does not know the name, so availability checks and weight fetches never see it.
+    """
+    return Candidate(
+        name=name,
+        measures=f"Scores supplied in {scores}.",
+        misses="LensGuard cannot recompute these scores. The file's digest identifies them.",
+        higher_is_better=higher_is_better,
+        scores=scores,
+        scores_sha256=sha256,
     )
 
 

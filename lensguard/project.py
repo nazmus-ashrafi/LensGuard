@@ -35,6 +35,9 @@ class Candidate(BaseModel):
     higher_is_better: bool = True
     judge_prompt: str | None = None
     images: list[str] | None = None
+    # A CSV of this candidate's own scores (filename,score). `prepare` freezes it with the
+    # split, so the scores cannot be shaped after anyone has seen a verdict.
+    scores: Path | None = None
     measures: str = ""
     misses: str = ""
 

@@ -161,6 +161,11 @@ def _manifest(path: Path, rows: list[dict], candidates: dict[str, str]) -> dict:
                 "lensguard.yaml specifies verdicts. Use lensguard prepare for native scoring "
                 "or import the pre-scored CSV in a separate project."
             )
+        if config and any(c.scores is not None for c in config.candidate_list):
+            raise CorpusError(
+                "lensguard.yaml declares a scores file, which lensguard prepare freezes with "
+                "the split. Import the pre-scored CSV in a separate project."
+            )
         manifest = inputs.capture(
             root, [path.name], list(candidates), workflow="imported",
             config=config,

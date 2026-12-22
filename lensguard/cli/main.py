@@ -88,6 +88,10 @@ candidates:
   #   judge_prompt: |
   #     Rate how well the output preserves the subject in the reference.
   #     1 means a different subject and 5 means the same subject.
+  # Optional scores of another metric, frozen at prepare. CSV columns: filename,score.
+  # - name: mymetric
+  #   scores: ./mymetric.csv
+  #   higher_is_better: true
 """
 
 
@@ -226,6 +230,8 @@ def prepare_project(
     from lensguard.candidates import judges  # noqa: PLC0415
 
     names = [c.name for c in config.candidate_list]
+    # Supplied scores are read from their file, so there is nothing to install or download.
+    computed = [c.name for c in config.candidate_list if c.scores is None]
     if any(name.startswith("ollama:") for name in names):
         typer.echo("  Checking local Ollama model names, versions and vision support")
     try:
@@ -233,7 +239,7 @@ def prepare_project(
     except judges.JudgeError as exc:
         typer.secho(f"✗ {exc}", fg=typer.colors.RED)
         raise typer.Exit(1) from None
-    if names and not _report_availability(names):
+    if computed and not _report_availability(computed):
         raise typer.Exit(1)
 
     with db.open_ledger(ledger_path) as conn:
@@ -251,7 +257,8 @@ def prepare_project(
             except RuntimeError as exc:
                 typer.secho(f"✗ {exc}", fg=typer.colors.RED)
                 raise typer.Exit(1) from None
-            typer.echo("  Next: lensguard bake-off to compute scores locally.\n")
+            local = " to compute scores locally" if computed else ""
+            typer.echo(f"  Next: lensguard bake-off{local}.\n")
 
 
 def _report_availability(names: list[str]) -> bool:
@@ -336,6 +343,8 @@ def _print_prepare(summary: dict, ledger_path: Path) -> None:
         typer.echo(f"  Imported and locked {summary['sampled']} verdicts after freezing the split.")
     else:
         typer.echo("     Locked in the ledger before labelling — it cannot be reshaped later.")
+    for name, path in summary["supplied"].items():
+        typer.echo(f"  🔒 Scores frozen: {name} ({path}). A changed file stops bake-off.")
 
     if summary["grouped"]:
         # No interval exists yet. The caveat that intervals count individual images is
@@ -443,9 +452,13 @@ def _score_corpus(conn, project_root: Path) -> bool:  # noqa: ANN001 - sqlite3.C
 
     def started(candidate, pending: int) -> None:
         if pending == 0:
-            typer.secho(
-                f"  {candidate.name:<20} already scored — nothing to recompute",
-                fg=typer.colors.BRIGHT_BLACK,
+            done = (f"already read from {candidate.scores}" if candidate.scores
+                    else "already scored — nothing to recompute")
+            typer.secho(f"  {candidate.name:<20} {done}", fg=typer.colors.BRIGHT_BLACK)
+            return
+        if candidate.scores:
+            typer.echo(
+                f"  {candidate.name:<20} reading {pending} supplied scores from {candidate.scores}"
             )
             return
         # Named before the work starts (so a long pass is legible while it runs, not only
@@ -520,7 +533,9 @@ def _confirm_evaluation(conn, yes: bool) -> None:
 
     manifest = store.input_manifest(conn)
     if manifest and manifest["config"].get("verdicts"):
-        typer.echo("Imported verdicts are locked. LensGuard will compute the scores locally.")
+        computed = any("scores" not in c for c in manifest["config"]["candidates"])
+        local = " LensGuard will compute the scores locally." if computed else ""
+        typer.echo(f"Imported verdicts are locked.{local}")
     else:
         typer.echo("Scoring locks verdicts.")
     typer.echo("Held-out data can be evaluated only once.")
@@ -667,6 +682,8 @@ def _score_credit(report: dict, candidate: str) -> str:
         return "Computed by LensGuard"
     if info.get("origin") == store.IMPORTED:
         return f"Imported · {info['source']}" if info.get("source") else "Imported"
+    if info.get("origin") == store.SUPPLIED:
+        return f"Supplied · {info['source']}"
     return "Source unknown"
 
 

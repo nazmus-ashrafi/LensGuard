@@ -683,6 +683,12 @@ class TestMistakesFoundOnlyAfterLabellingAreRefusedFirst:
         assert "would reverse" in result.output
         assert not (tmp_path / "lensguard.db").exists()
 
+    def test_a_candidate_listed_twice_is_refused(self, tmp_path, monkeypatch):
+        result = self._prepare_cli(tmp_path, monkeypatch, "candidates:\n  - dino\n  - dino\n")
+        assert result.exit_code == 1, result.output
+        assert "dino is listed more than once" in result.output
+        assert not (tmp_path / "lensguard.db").exists()
+
     def test_a_matching_builtin_direction_is_accepted(self, tmp_path, monkeypatch):
         build(tmp_path, {f"s{i}.png": f"prompt {i}" for i in range(6)})
         (tmp_path / "lensguard.yaml").write_text(
