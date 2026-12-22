@@ -254,6 +254,16 @@ class TestTheImg2ImgLock:
         listing = (tmp_path / prepare.PROBLEMS_FILENAME).read_text(encoding="utf-8")
         assert listing.count("no reference image") == 3
 
+    def test_a_second_failed_run_replaces_the_list(self, tmp_path, conn):
+        build(tmp_path, {f"s{i}.png": f"prompt {i}" for i in range(3)}, references=False)
+        with pytest.raises(prepare.PrepareError):
+            prepare.prepare(conn, config(), project_root=tmp_path)
+        (tmp_path / "images" / "s0.png").unlink()  # the problems change between runs
+        with pytest.raises(prepare.PrepareError, match=r"(?s)Nothing has been frozen.*Full list saved"):
+            prepare.prepare(conn, config(), project_root=tmp_path)
+        listing = (tmp_path / prepare.PROBLEMS_FILENAME).read_text(encoding="utf-8")
+        assert "Output image s0.png is missing." in listing
+
     def test_a_valid_img2img_corpus_stores_the_reference(self, tmp_path, conn):
         duck_corpus(tmp_path, prompts=4)
         prepare.prepare(conn, config(), project_root=tmp_path)
@@ -636,3 +646,97 @@ def test_ollama_project_freezes_the_rubric_and_model(tmp_path, conn, monkeypatch
     monkeypatch.setattr(judges, "_request", lambda *_: pytest.fail("historical model call"))
     assert runner.invoke(main.app, args).exit_code == 0
     assert len(store.holdout_queries(conn)) == 1
+
+
+class TestMistakesFoundOnlyAfterLabellingAreRefusedFirst:
+    """Declarations that would otherwise fail after every verdict is in, or never fail at all.
+
+    Each is refused before the split is frozen, when correcting it costs nothing.
+    """
+
+    def _prepare_cli(self, tmp_path, monkeypatch, candidates_yaml):
+        build(tmp_path, {f"s{i}.png": f"prompt {i}" for i in range(6)})
+        (tmp_path / "lensguard.yaml").write_text(
+            "images: ./images\nmetadata: ./metadata.csv\n" + candidates_yaml, encoding="utf-8"
+        )
+        # The declarations are checked before any model is fetched.
+        monkeypatch.setattr(
+            main, "_report_availability",
+            lambda names: pytest.fail("models were checked before the declarations"),
+        )
+        return CliRunner().invoke(main.app, ["prepare", str(tmp_path)])
+
+    def test_a_config_without_candidates_is_refused(self, tmp_path, monkeypatch):
+        result = self._prepare_cli(tmp_path, monkeypatch, "")
+        assert result.exit_code == 1, result.output
+        assert "lists no candidates" in result.output
+        assert not (tmp_path / "lensguard.db").exists()
+
+    @pytest.mark.parametrize(("name", "declared"), [("lpips", "true"), ("dino", "false")])
+    def test_a_reversed_builtin_direction_is_refused(self, tmp_path, monkeypatch, name, declared):
+        result = self._prepare_cli(
+            tmp_path, monkeypatch,
+            f"candidates:\n  - name: {name}\n    higher_is_better: {declared}\n",
+        )
+        assert result.exit_code == 1, result.output
+        assert f"higher_is_better: {declared}" in result.output
+        assert "would reverse" in result.output
+        assert not (tmp_path / "lensguard.db").exists()
+
+    def test_a_matching_builtin_direction_is_accepted(self, tmp_path, monkeypatch):
+        build(tmp_path, {f"s{i}.png": f"prompt {i}" for i in range(6)})
+        (tmp_path / "lensguard.yaml").write_text(
+            "images: ./images\nmetadata: ./metadata.csv\n"
+            "candidates:\n  - name: lpips\n    higher_is_better: false\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(main, "_report_availability", lambda names: True)
+        result = CliRunner().invoke(main.app, ["prepare", str(tmp_path)])
+        assert result.exit_code == 0, result.output
+        assert "Split frozen" in result.output
+
+    def _subject_corpus(self, tmp_path, subjects):
+        (tmp_path / "images").mkdir()
+        (tmp_path / "refs").mkdir()
+        rows = ["filename,prompt,reference,subject"]
+        for i, subject in enumerate(subjects):
+            for folder in ("images", "refs"):
+                Image.new("RGB", (4, 4)).save(tmp_path / folder / f"s{i}.png")
+            rows.append(f"s{i}.png,prompt {i},refs/s{i}.png,{subject}")
+        (tmp_path / "metadata.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+    def test_a_group_by_column_missing_from_the_metadata_is_refused(self, tmp_path, conn):
+        self._subject_corpus(tmp_path, ["a", "a", "b", "b", "c", "c"])
+        with pytest.raises(
+            prepare.PrepareError,
+            match=r"`subjects`.*no such column\. Columns: filename, prompt, reference, subject",
+        ):
+            prepare.prepare(conn, config(split={"group_by": "subjects"}), project_root=tmp_path)
+        assert store.counts(conn)["samples"] == 0
+
+    def test_a_blank_group_value_is_refused(self, tmp_path, conn):
+        self._subject_corpus(tmp_path, ["a", "a", "", "b", "c", "c"])
+        with pytest.raises(prepare.PrepareError, match=r"`subject` is blank for 1 image \(s2\.png\)"):
+            prepare.prepare(conn, config(split={"group_by": "subject"}), project_root=tmp_path)
+        assert store.counts(conn)["samples"] == 0
+
+    def test_metadata_saved_with_a_byte_order_mark_is_read(self, tmp_path, conn):
+        build(tmp_path, {f"s{i}.png": f"prompt {i}" for i in range(6)})
+        path = tmp_path / "metadata.csv"
+        path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())  # Excel's "CSV UTF-8"
+        summary = prepare.prepare(conn, config(), project_root=tmp_path)
+        assert summary["sampled"] == 6
+
+
+def test_prepare_reports_grouping_without_the_interval_caveat(tmp_path, monkeypatch):
+    """No interval exists at prepare. The caveat appears beside the intervals instead."""
+    duck_corpus(tmp_path, prompts=4)
+    (tmp_path / "lensguard.yaml").write_text(
+        "images: ./images\nmetadata: ./metadata.csv\ncandidates:\n  - dino\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(main, "_report_availability", lambda names: True)
+    result = CliRunner().invoke(main.app, ["prepare", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    assert "Grouped by prompt: 12 images in 4 groups." in result.output
+    assert "Each group stays on one side of the split." in result.output
+    assert "too narrow" not in result.output

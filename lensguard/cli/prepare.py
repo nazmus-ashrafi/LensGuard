@@ -67,7 +67,9 @@ def read_metadata(path: Path, problems: list[str]) -> dict[str, dict[str, str]]:
     if not path.exists():
         raise PrepareError(f"no metadata file at {path}.")
 
-    with path.open(newline="", encoding="utf-8") as fh:
+    # utf-8-sig: Excel's "CSV UTF-8" starts the file with a byte-order mark, which plain
+    # utf-8 would read as part of the first column's name.
+    with path.open(newline="", encoding="utf-8-sig") as fh:
         reader = csv.DictReader(fh)
         fieldnames = reader.fieldnames or []
         key = next((c for c in ("filename", "image") if c in fieldnames), None)
@@ -191,13 +193,66 @@ def _validate_images(root: Path, images: list[Path], metadata: dict, problems: l
         listing = root / PROBLEMS_FILENAME
         detail = "\n".join(problems)
         try:
-            with listing.open("x", encoding="utf-8") as report:
+            # Replaced on every failed run, so the list always matches the latest attempt.
+            with listing.open("w", encoding="utf-8") as report:
                 report.write(detail + "\n")
         except OSError as exc:
             raise PrepareError(f"{detail}\nCould not write {listing}: {exc}") from exc
         raise PrepareError(
             f"Cannot prepare this image-to-image project. Nothing has been frozen.\n{detail}\n"
             f"Full list saved to {listing}"
+        )
+
+
+def check_candidates(config: Project) -> None:
+    """Refuse candidate declarations whose consequences appear only after labelling.
+
+    With no candidates, bake-off has nothing to score, and adding one afterwards changes
+    the frozen experiment. A reversed direction for a built-in metric fits every threshold
+    the wrong way round without raising any error. The override exists for imported scores,
+    whose direction only their author knows.
+    """
+    if not config.candidate_list:
+        raise PrepareError(
+            "lensguard.yaml lists no candidates. Add at least one now: the list cannot "
+            "change after the split is frozen. Nothing has been frozen."
+        )
+    for candidate in config.candidate_list:
+        if candidate.name not in registry.names():
+            continue
+        if "higher_is_better" not in candidate.model_fields_set:
+            continue
+        builtin = registry.get(candidate.name)
+        if candidate.higher_is_better != builtin.higher_is_better:
+            better = "higher" if builtin.higher_is_better else "lower"
+            declared = str(candidate.higher_is_better).lower()
+            raise PrepareError(
+                f"{candidate.name} is built in, and {better} scores are better. "
+                f"`higher_is_better: {declared}` would reverse its threshold. Remove that "
+                "line from lensguard.yaml. Nothing has been frozen."
+            )
+
+
+def _check_group_column(group_by: str, source: Path, metadata: dict[str, dict[str, str]]) -> None:
+    """Refuse a grouping column that would leave images ungrouped without any message.
+
+    A missing column or a blank value gives each affected image a group of its own, so
+    related images could fall on both sides of the split while the ledger still records
+    the declared grouping.
+    """
+    columns = list(next(iter(metadata.values())))
+    if group_by not in columns:
+        raise PrepareError(
+            f"split.group_by names `{group_by}`, but {source.name} has no such column. "
+            f"Columns: {', '.join(columns)}. Nothing has been frozen."
+        )
+    blank = sorted(name for name, row in metadata.items() if not row[group_by])
+    if blank:
+        examples = ", ".join(blank[:3]) + (", …" if len(blank) > 3 else "")
+        images = "image" if len(blank) == 1 else "images"
+        raise PrepareError(
+            f"split.group_by `{group_by}` is blank for {len(blank)} {images} ({examples}). "
+            "Give every row a value. Nothing has been frozen."
         )
 
 
@@ -290,6 +345,8 @@ def prepare(
 
     _validate_images(project_root, images, metadata, problems)
     group_by = config.split_config.group_by
+    if group_by:
+        _check_group_column(group_by, config.metadata, metadata)
     rows = link(images, metadata, project_root=project_root, group_by=group_by)
     by_id = {row.sample_id: row for row in rows}
 

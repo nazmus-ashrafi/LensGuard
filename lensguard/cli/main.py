@@ -198,6 +198,12 @@ def prepare_project(
         typer.secho(f"✗ {exc}", fg=typer.colors.RED)
         raise typer.Exit(1) from None
 
+    try:
+        prepare.check_candidates(config)
+    except prepare.PrepareError as exc:
+        typer.secho(f"✗ {exc}", fg=typer.colors.RED)
+        raise typer.Exit(1) from None
+
     from lensguard.candidates import judges  # noqa: PLC0415
 
     names = [c.name for c in config.candidate_list]
@@ -314,13 +320,12 @@ def _print_prepare(summary: dict, ledger_path: Path) -> None:
         typer.echo("     Locked in the ledger before labelling — it cannot be reshaped later.")
 
     if summary["grouped"]:
-        # The honest disclosure the grouping buys. The interval maths still uses the image
-        # count, so saying nothing here would let the report overstate its own precision.
+        # No interval exists yet. The caveat that intervals count individual images is
+        # stated where the intervals appear: the bake-off summary and the report.
         typer.secho(
             f"\n  ⓘ Grouped by {summary['group_by']}: {summary['sampled']} images in "
             f"{summary['groups']} groups.\n"
-            "    Each group stays on one side of the split. Intervals count images and\n"
-            "    may be too narrow if images within a group are correlated.",
+            "    Each group stays on one side of the split.",
             fg=typer.colors.BRIGHT_BLACK,
         )
 
