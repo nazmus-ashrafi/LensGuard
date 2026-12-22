@@ -291,6 +291,40 @@ describe("image navigation", () => {
     expect(writes).toEqual([])
   })
 
+  it("inspects original dimensions at display scale without recording a verdict", async () => {
+    vi.stubGlobal("devicePixelRatio", 2)
+    render(<Label />)
+    await onFirstImage()
+    const reference = screen.getByAltText("Reference")
+    Object.defineProperties(reference, { naturalWidth: { value: 1600 }, naturalHeight: { value: 900 } })
+    fireEvent.load(reference)
+    expect(screen.getByText("1600 × 900")).toBeDefined()
+    await userEvent.click(screen.getByRole("button", { name: "Enlarge Reference" }))
+    const image = screen.getByRole("img", { name: "Reference" })
+    await userEvent.click(screen.getByRole("button", { name: "100%" }))
+    expect(image.style.width).toBe("800px")
+    const box = screen.getByRole("region", { name: "Reference inspection area" })
+    const surface = image.parentElement!
+    surface.setPointerCapture = vi.fn()
+    surface.hasPointerCapture = () => true
+    await userEvent.pointer([
+      { keys: "[MouseLeft>]", target: image, coords: { clientX: 140, clientY: 120 } },
+      { target: image, coords: { clientX: 110, clientY: 80 } },
+      { keys: "[/MouseLeft]" },
+    ])
+    expect([box.scrollLeft, box.scrollTop]).toEqual([30, 40])
+    await userEvent.click(screen.getByRole("button", { name: "Zoom in" }))
+    expect(parseFloat(image.style.width)).toBeGreaterThan(800)
+    await userEvent.click(screen.getByRole("button", { name: "Zoom out" }))
+    expect(image.style.width).toBe("800px")
+    await userEvent.keyboard("ar{ArrowRight}")
+    await userEvent.click(screen.getByRole("button", { name: "Fit" }))
+    expect(image.style.width).toBe("")
+    await userEvent.keyboard("{Escape}")
+    expect(writes).toEqual([])
+    expect(screen.getByText("a rubber duck on snow")).toBeDefined()
+  })
+
   it("keeps verdict shortcuts inactive in the queue, help and zoom dialogs", async () => {
     render(<Label />)
     await onFirstImage()
