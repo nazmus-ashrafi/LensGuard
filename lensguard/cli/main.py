@@ -560,6 +560,9 @@ def bake_off(
                 if store.workflow(conn) == "prepared" and not _score_corpus(conn, directory):
                     raise typer.Exit(1)
             report, status = bakeoff.run(conn, directory)
+        except typer.Exit:
+            # Click's Exit is a RuntimeError, and its reason has already been printed.
+            raise
         except (RuntimeError, artifact.ArtifactError, OSError) as exc:
             typer.secho(f"✗ {exc}", fg=typer.colors.RED)
             raise typer.Exit(1) from None

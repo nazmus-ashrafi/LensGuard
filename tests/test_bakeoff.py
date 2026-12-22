@@ -306,6 +306,31 @@ class TestConfirmation:
         assert len(store.holdout_queries(conn)) == 1
 
 
+class TestScoringStops:
+    def test_a_pass_that_cannot_finish_adds_no_message_of_its_own(self, tmp_path, monkeypatch):
+        from lensguard.cli import prepare
+        from tests.test_prepare import config, duck_corpus
+
+        duck_corpus(tmp_path, prompts=12, per_prompt=1)
+        (tmp_path / "lensguard.yaml").write_text("images: images\nmetadata: metadata.csv\n", encoding="utf-8")
+        with db.open_ledger(tmp_path / db.DB_FILENAME) as conn:
+            prepare.prepare(conn, config(), project_root=tmp_path)
+            for split in store.SPLITS:
+                rows = conn.execute("SELECT sample_id FROM samples WHERE split = ?", (split,))
+                for i, row in enumerate(rows.fetchall()):
+                    store.add_label(conn, row["sample_id"], "accept" if i % 2 else "reject",
+                                    provenance=store.STUDIO, scores_were_blind=True)
+            conn.commit()
+        # `_score_corpus` has already printed its reason when it returns False.
+        monkeypatch.setattr(main, "_score_corpus", lambda *_: False)
+        result = CliRunner().invoke(app, ["bake-off", str(tmp_path), "--yes"])
+        assert result.exit_code == 1
+        assert "✗" not in result.output
+        with db.open_ledger(tmp_path / db.DB_FILENAME) as conn:
+            assert not store.holdout_queries(conn)
+        assert not (tmp_path / "lensguard.json").exists()
+
+
 class TestStudioOffer:
     @pytest.mark.parametrize("answer", ["y", ""])
     def test_open_saved_report_after_confirmation(self, project, monkeypatch, answer):
