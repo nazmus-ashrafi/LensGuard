@@ -498,6 +498,9 @@ def prepare(
     except inputs.InputError as exc:
         raise PrepareError(str(exc)) from exc
 
+    # Imported verdicts are locked, so nobody labels those images in any order.
+    order = [] if labels else splitter.labelling_order(assignment.split_of, seed=seed)
+    position = {sample_id: i for i, sample_id in enumerate(order)}
     for sample_id, assigned in sorted(assignment.split_of.items()):
         row = by_id[sample_id]
         store.add_sample(
@@ -506,6 +509,7 @@ def prepare(
             reference=row.reference,
             metadata=row.metadata or None,
             group_key=assignment.group_of.get(sample_id),
+            label_position=position.get(sample_id),
         )
     store.set_project(conn, config.project)
     if specs:

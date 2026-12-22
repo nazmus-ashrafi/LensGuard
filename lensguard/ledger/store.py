@@ -81,14 +81,15 @@ def add_sample(
     reference: str | None = None,
     metadata: dict[str, str] | None = None,
     group_key: str | None = None,
+    label_position: int | None = None,
 ) -> None:
     if split not in SPLITS:
         raise ValueError(f"unknown split {split!r}; expected one of {SPLITS}")
     conn.execute(
         "INSERT INTO samples (sample_id, split, image, prompt, reference, metadata, "
-        "group_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "group_key, label_position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (sample_id, split, image, prompt, reference,
-         json.dumps(metadata) if metadata else None, group_key, _now()),
+         json.dumps(metadata) if metadata else None, group_key, label_position, _now()),
     )
 
 
@@ -260,13 +261,21 @@ def latest_labels(conn: sqlite3.Connection) -> dict[str, sqlite3.Row]:
 
 
 # Restrict the blind list at the query boundary. The latest verdict may be NULL
-# when an older ledger contains a retraction.
+# when an older ledger contains a retraction. Places are counted from 0 over the whole
+# project, in the order drawn at `prepare`, or by sample_id where none was drawn.
 _LABEL_ROWS = """
     SELECT s.sample_id, s.image, (
         SELECT verdict FROM labels WHERE sample_id = s.sample_id
         ORDER BY label_id DESC LIMIT 1
-    ) AS verdict FROM samples s
+    ) AS verdict, ROW_NUMBER() OVER (ORDER BY s.label_position, s.sample_id) - 1 AS place
+    FROM samples s
 """
+
+
+def label_order(conn: sqlite3.Connection) -> str | None:
+    """'random' when the labelling order was drawn at `prepare`, None when there was no draw."""
+    drawn = conn.execute("SELECT 1 FROM samples WHERE label_position IS NOT NULL LIMIT 1")
+    return "random" if drawn.fetchone() else None
 
 
 def label_counts(conn: sqlite3.Connection) -> dict:
@@ -282,16 +291,19 @@ def next_label_index(conn: sqlite3.Connection, after: str | None = None) -> int:
     Once complete, keep the last decision visible for review.
     """
     row = conn.execute(
-        f"SELECT sample_id FROM ({_LABEL_ROWS}) WHERE verdict IS NULL "
-        "ORDER BY sample_id > ? DESC, sample_id LIMIT 1", (after,)
+        f"SELECT place FROM ({_LABEL_ROWS}) WHERE sample_id = ?", (after,)
     ).fetchone()
-    target = row["sample_id"] if row else after
-    return conn.execute("SELECT COUNT(*) FROM samples WHERE sample_id < ?", (target,)).fetchone()[0]
+    current = row["place"] if row else None
+    gap = conn.execute(
+        f"SELECT place FROM ({_LABEL_ROWS}) WHERE verdict IS NULL "
+        "ORDER BY place > ? DESC, place LIMIT 1", (current,)
+    ).fetchone()
+    return gap["place"] if gap else (current or 0)
 
 
 def label_page(conn: sqlite3.Connection, offset: int, size: int) -> list[sqlite3.Row]:
     return conn.execute(
-        _LABEL_ROWS + " ORDER BY s.sample_id LIMIT ? OFFSET ?", (size, offset)
+        _LABEL_ROWS + " ORDER BY place LIMIT ? OFFSET ?", (size, offset)
     ).fetchall()
 
 

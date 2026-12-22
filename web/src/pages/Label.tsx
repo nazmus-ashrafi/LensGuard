@@ -139,6 +139,7 @@ function Session({ data }: { data: LabelQueue }) {
             <EyeOff size={16} /> Blind labelling
             <Help title="blind labelling">
               <p>Candidate scores are not shown during labelling. This keeps human judgements independent.</p>
+              {state.label_order === "random" && <p>Images appear in a random order, drawn once when the project was prepared.</p>}
               <p>{state.counts.verdicts.accept ?? 0} accepted · {state.counts.verdicts.reject ?? 0} rejected</p>
             </Help>
           </span>

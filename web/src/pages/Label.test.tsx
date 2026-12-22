@@ -32,6 +32,7 @@ const QUEUE: LabelQueue = {
   counts: { samples: 3, labelled: 0, verdicts: {} },
   locked: false,
   lock_reason: null,
+  label_order: null,
 }
 
 const NEXT_IMAGE: LabelQueue = {
@@ -92,6 +93,20 @@ describe("blind labelling", () => {
     // a zero — would anchor a verdict just as effectively as a real number.
     const rest = (document.body.textContent ?? "").replace(notice!.textContent ?? "", "")
     expect(rest).not.toMatch(/\d\.\d{2,}/)
+  })
+
+  it("explains a random order only for a project that has one", async () => {
+    for (const [label_order, sentences] of [["random", 1], [null, 0]] as const) {
+      mockServer({ ...QUEUE, label_order })
+      const { unmount } = render(<Label />)
+      await onFirstImage()
+      await userEvent.click(screen.getByRole("button", { name: "About blind labelling" }))
+      screen.getByText(/Candidate scores are not shown/)
+      expect(screen.queryAllByText(
+        "Images appear in a random order, drawn once when the project was prepared.",
+      )).toHaveLength(sentences)
+      unmount()
+    }
   })
 
   it("requests only the labelling queue — never the corpus or the report", async () => {

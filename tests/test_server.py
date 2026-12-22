@@ -605,3 +605,39 @@ class TestFigureExport:
         response = client.get("/api/figure", params={**params, "chart": chart, "split": "all"})
         assert response.status_code == 422
         assert "incomplete" in response.json()["detail"]
+
+
+class TestTheRandomOrder:
+    ORDER = ["u3", "u0", "u4", "u1", "u2"]
+
+    @pytest.fixture
+    def shuffled(self, tmp_path, monkeypatch):
+        from lensguard.config import settings
+
+        monkeypatch.setattr(settings, "label_page_size", 2)
+        with db.open_ledger(tmp_path / db.DB_FILENAME) as conn:
+            store.set_project(conn, "shuffled")
+            for sid in sorted(self.ORDER):
+                store.add_sample(conn, sid, "calibration", f"images/{sid}.png",
+                                 label_position=self.ORDER.index(sid))
+            conn.commit()
+        return tmp_path
+
+    def test_each_image_comes_up_once_across_pages_and_a_restart(self, shuffled):
+        client = local_client(create_app(shuffled))
+        page = client.get("/api/label/queue").json()
+        seen = []
+        for position in range(5):
+            assert page["index"] == position
+            assert page["label_order"] == "random"
+            seen.append(page["sample"]["sample_id"])
+            page = client.post(f"/api/labels/{seen[-1]}", json={"verdict": "accept"}).json()
+            if position == 2:
+                client = local_client(create_app(shuffled))
+                page = client.get("/api/label/queue").json()
+        assert seen == self.ORDER
+        listed = [client.get(f"/api/label/queue?index={i}").json()["images"] for i in (0, 2, 4)]
+        assert [image["sample_id"] for images in listed for image in images] == self.ORDER
+
+    def test_a_project_without_a_random_order_does_not_claim_one(self, labelling):
+        assert labelling.get("/api/label/queue").json()["label_order"] is None

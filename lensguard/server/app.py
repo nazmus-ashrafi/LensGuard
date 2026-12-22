@@ -235,6 +235,7 @@ def create_app(project_root: Path, *, screen: Literal["label", "report"] = "repo
         return {
             "locked": reason is not None,
             "lock_reason": reason,
+            "label_order": store.label_order(conn),
             "counts": counts,
             "page_size": size,
             "index": index,

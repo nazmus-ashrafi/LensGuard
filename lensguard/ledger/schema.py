@@ -234,6 +234,15 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
             "ALTER TABLE scores_rebuilt RENAME TO scores",
         ],
     ),
+    (
+        12,
+        [
+            # An image's place in the labelling queue: a random order, drawn once at `prepare`.
+            # NULL where none was drawn (a project prepared earlier, or imported verdicts), and
+            # that queue stays in sample_id order.
+            "ALTER TABLE samples ADD COLUMN label_position INTEGER",
+        ],
+    ),
 ]
 
 LATEST_VERSION = MIGRATIONS[-1][0]

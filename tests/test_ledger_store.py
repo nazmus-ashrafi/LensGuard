@@ -289,3 +289,55 @@ class TestTheSplitFreezeRecord:
         store.add_sample(conn, "s1", "calibration", "a.png", group_key="a duck on snow")
         row = conn.execute("SELECT group_key FROM samples WHERE sample_id='s1'").fetchone()
         assert row["group_key"] == "a duck on snow"
+
+
+class TestTheLabellingQueue:
+    """The order drawn at `prepare` is the order people see, whatever happens in between."""
+
+    ORDER = ["s3", "s0", "s4", "s2", "s1"]
+
+    @pytest.fixture
+    def queue(self, conn):
+        for sid in sorted(self.ORDER):
+            store.add_sample(conn, sid, "calibration", f"images/{sid}.png",
+                             label_position=self.ORDER.index(sid))
+        return conn
+
+    def shown(self, conn):
+        return [row["sample_id"] for row in store.label_page(conn, 0, 10)]
+
+    def label(self, conn, sid, verdict="accept"):
+        store.add_label(conn, sid, verdict, provenance=store.STUDIO, scores_were_blind=True)
+
+    def test_it_follows_the_saved_positions(self, queue):
+        assert store.label_order(queue) == "random"
+        assert self.shown(queue) == self.ORDER
+        assert [row["sample_id"] for row in store.label_page(queue, 2, 2)] == ["s4", "s2"]
+
+    def test_labelling_from_start_to_finish_shows_each_image_once(self, queue):
+        seen, after = [], None
+        for _ in self.ORDER:
+            after = self.shown(queue)[store.next_label_index(queue, after)]
+            seen.append(after)
+            self.label(queue, after)
+        assert seen == self.ORDER
+        assert store.next_label_index(queue, after) == 4, "the last decision stays visible"
+
+    def test_a_correction_keeps_the_order_and_the_place(self, queue):
+        for sid in ("s3", "s0", "s4"):
+            self.label(queue, sid)
+        self.label(queue, "s0", "reject")
+        assert self.shown(queue) == self.ORDER
+        assert store.next_label_index(queue, "s0") == 3
+
+    def test_a_gap_left_behind_comes_up_after_the_end(self, queue):
+        self.label(queue, "s1")
+        assert store.next_label_index(queue, "s1") == 0
+
+    def test_a_project_without_positions_keeps_file_name_order(self, conn):
+        for sid in self.ORDER:
+            sample(conn, sid)
+        assert store.label_order(conn) is None
+        assert self.shown(conn) == sorted(self.ORDER)
+        self.label(conn, "s1")
+        assert store.next_label_index(conn, "s1") == 2

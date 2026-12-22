@@ -153,6 +153,8 @@ export interface Report {
     /** Who collected the verdicts. null when nothing is labelled yet. */
     label_provenance: LabelProvenance
     all_labels_blind: boolean
+    /** "random" when `prepare` drew the labelling order. Absent from reports frozen earlier. */
+    label_order?: "random" | null
     /** How the split was frozen. null for a ledger that took its split from a CSV. */
     split_freeze: SplitFreeze | null
   }
@@ -288,6 +290,8 @@ export interface LabelQueue {
   counts: LabelCounts
   locked: boolean
   lock_reason: string | null
+  /** null for a project without a drawn order, whose queue follows the file names. */
+  label_order: "random" | null
 }
 
 export const getLabelQueue = (index?: number) =>

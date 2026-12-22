@@ -185,3 +185,36 @@ class TestSampling:
         for unit, group in units:
             sides.setdefault(group, set()).add(result.split_of[unit])
         assert all(len(s) == 1 for s in sides.values())
+
+
+class TestTheLabellingOrder:
+    """The order people see: random, and tied neither to the file names nor to the split."""
+
+    IDS = [f"s{i:03d}" for i in range(100)]
+
+    def test_it_shows_every_image_once(self):
+        order = split.labelling_order(self.IDS, seed=42)
+        assert sorted(order) == self.IDS
+        assert order != self.IDS
+
+    def test_the_seed_decides_it_and_the_input_order_does_not(self):
+        order = split.labelling_order(self.IDS, seed=42)
+        assert split.labelling_order(reversed(self.IDS), seed=42) == order
+        assert split.labelling_order(self.IDS, seed=43) != order
+
+    def test_held_out_images_are_not_gathered_at_the_front(self):
+        """🔴 Shuffling with the split's own seed would show every held-out image first.
+
+        `assign` shuffles the same sorted ids with that seed and holds out the first of them, so
+        any drift during labelling would separate held-out from calibration images.
+        """
+        early = []
+        for seed in range(200):
+            split_of = split.assign(
+                [(sid, None) for sid in self.IDS], heldout_fraction=0.3, seed=seed
+            ).split_of
+            first = split.labelling_order(self.IDS, seed=seed)[:30]
+            early.append(sum(split_of[sid] == split.HELDOUT for sid in first))
+        # 30 of the 100 are held out, so chance puts 9 of them among the first 30.
+        assert 8.5 < sum(early) / len(early) < 9.5
+        assert max(early) < 20

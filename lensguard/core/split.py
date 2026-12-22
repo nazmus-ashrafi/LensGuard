@@ -200,3 +200,19 @@ def sample(
     # Returned in the input's sorted order rather than draw order: the split that follows
     # sorts anyway, and a stable order makes the result diffable between runs.
     return [(unit, key) for unit, key in pairs if unit in keep]
+
+
+def labelling_order(units: Iterable[str], *, seed: int) -> list[str]:
+    """The order in which images are shown for labelling, drawn once at `prepare`.
+
+    File names often follow a pattern, one photograph or one model after another, and a
+    person's standard moves while labelling. In file order that movement settles on particular
+    images and reads as a difference between them.
+
+    🔴 The order has a random stream of its own. `assign` shuffles the same sorted ids with
+    `Random(seed)` and holds out the first of them, so sharing that stream would show every
+    held-out image first.
+    """
+    order = sorted(units)
+    random.Random(f"label order {seed}").shuffle(order)
+    return order

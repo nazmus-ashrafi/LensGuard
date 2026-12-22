@@ -13,13 +13,16 @@ function suppliedFiles({ leaderboard, score_provenance }: Report) {
 
 /** Claims blindness only when the ledger recorded it for every label, and states its limit. */
 function verdictSource(report: Report) {
-  const { label_provenance, all_labels_blind } = report.corpus
+  const { label_provenance, all_labels_blind, label_order } = report.corpus
   if (label_provenance === "studio") {
-    if (!all_labels_blind) return "Collected in the Label screen."
-    const files = suppliedFiles(report)
+    const conditions = [
+      label_order === "random" && "in a random order",
+      all_labels_blind && "with scores hidden",
+    ].filter(Boolean).join(" and ")
+    const files = all_labels_blind ? suppliedFiles(report) : []
     const limit = files.length === 0 ? "" : ` The scores supplied in ${new Intl.ListFormat("en").format(files)} ` +
       "existed during labelling, so LensGuard cannot verify that they were not seen."
-    return `Collected in the Label screen, with scores hidden.${limit}`
+    return `Collected in the Label screen${conditions && `, ${conditions}`}.${limit}`
   }
   if (label_provenance === "imported") return "Imported from a file, not collected in the Label screen."
   if (label_provenance === "mixed") return "Partly collected in the Label screen and partly imported from a file."

@@ -22,6 +22,7 @@ from typer.testing import CliRunner
 
 from lensguard.cli import main, prepare
 from lensguard.config import settings
+from lensguard.core import split as splitter
 from lensguard.ledger import db, store
 from lensguard.project import parse
 from lensguard.server.app import create_app
@@ -1001,3 +1002,34 @@ def test_after_a_refused_prepare_every_command_asks_for_prepare(tmp_path, monkey
     assert "This project is not prepared. Run `lensguard prepare`" in result.output
     Image.new("RGB", (4, 4)).save(tmp_path / "images" / "0.png")
     assert runner.invoke(main.app, ["prepare", str(tmp_path)]).exit_code == 0
+
+
+class TestTheLabellingOrder:
+    """Drawn once, beside the split, for a project whose verdicts are still to be given."""
+
+    def order(self, conn):
+        rows = conn.execute("SELECT sample_id, label_position FROM samples").fetchall()
+        assert sorted(row["label_position"] for row in rows) == list(range(len(rows)))
+        return [row["sample_id"] for row in sorted(rows, key=lambda row: row["label_position"])]
+
+    def test_a_new_project_saves_one_random_position_per_image(self, tmp_path, conn):
+        duck_corpus(tmp_path, prompts=10)
+        prepare.prepare(conn, config(split={"seed": 7}), project_root=tmp_path)
+        order = self.order(conn)
+        assert order != sorted(order)
+        assert order == splitter.labelling_order(order, seed=7)
+        assert store.label_order(conn) == "random"
+
+    def test_drawing_it_leaves_the_split_alone(self, tmp_path, conn):
+        duck_corpus(tmp_path, prompts=10)
+        prepare.prepare(conn, config(split={"seed": 7}), project_root=tmp_path)
+        rows = conn.execute("SELECT sample_id, split, group_key FROM samples").fetchall()
+        expected = splitter.assign([(row["sample_id"], row["group_key"]) for row in rows],
+                                   heldout_fraction=0.3, seed=7, group_by="prompt")
+        assert {row["sample_id"]: row["split"] for row in rows} == expected.split_of
+
+    def test_imported_verdicts_need_no_order(self, tmp_path, conn):
+        verdict_project(tmp_path)
+        prepare.prepare(conn, main.config_file.load(tmp_path / "lensguard.yaml"),
+                        project_root=tmp_path)
+        assert store.label_order(conn) is None

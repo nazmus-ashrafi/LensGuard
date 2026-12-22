@@ -71,3 +71,24 @@ it("adds nothing when no scores were supplied or no blindness is claimed", () =>
   renderPanel(imported)
   expect(verdictSource()).toBe("Imported from a file, not collected in the Label screen.")
 })
+
+it("states a random order only when the project recorded one", () => {
+  const sentence = (corpus: Partial<Report["corpus"]>) => {
+    const { unmount } = renderPanel({
+      ...report,
+      corpus: { ...report.corpus, ...corpus },
+      score_provenance: { clip: { origin: "lensguard", source: null } },
+    } as Report)
+    const text = verdictSource()
+    unmount()
+    return text
+  }
+  expect(sentence({ label_order: "random" })).toBe(
+    "Collected in the Label screen, in a random order and with scores hidden.",
+  )
+  expect(sentence({ label_order: null })).toBe("Collected in the Label screen, with scores hidden.")
+  expect(sentence({ label_order: "random", all_labels_blind: false })).toBe(
+    "Collected in the Label screen, in a random order.",
+  )
+  expect(sentence({ all_labels_blind: false })).toBe("Collected in the Label screen.")
+})

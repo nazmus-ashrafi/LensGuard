@@ -14,7 +14,7 @@ import sqlite3
 
 import pytest
 
-from lensguard.ledger import db
+from lensguard.ledger import db, store
 from lensguard.ledger.schema import LATEST_VERSION
 
 
@@ -323,3 +323,29 @@ class TestTheSchemaEnforcesWhatItClaims:
         ledger.execute("INSERT INTO project (id, name, created_at) VALUES (1,'demo','2026-01-01')")
         with pytest.raises(sqlite3.IntegrityError):
             ledger.execute("INSERT INTO project (id, name, created_at) VALUES (2,'other','2026-01-01')")
+
+
+def test_a_project_prepared_before_the_random_order_keeps_its_queue(tmp_path, monkeypatch):
+    path = tmp_path / db.DB_FILENAME
+    rows = "SELECT sample_id, split, image, created_at FROM samples ORDER BY rowid"
+    with monkeypatch.context() as old:
+        old.setattr(db, "MIGRATIONS", [m for m in db.MIGRATIONS if m[0] <= 11])
+        with db.open_ledger(path) as conn:
+            for sid in ("b", "a", "c"):
+                conn.execute(
+                    "INSERT INTO samples (sample_id, split, image, created_at) "
+                    "VALUES (?, 'calibration', 'images/x.png', '2026-01-01')", (sid,),
+                )
+            conn.execute(
+                "INSERT INTO labels (sample_id, verdict, scores_were_blind, provenance, created_at) "
+                "VALUES ('a', 'accept', 1, 'studio', '2026-01-02')"
+            )
+            conn.commit()
+            before = [tuple(row) for row in conn.execute(rows)]
+
+    with db.open_ledger(path) as conn:
+        assert db.user_version(conn) == LATEST_VERSION >= 12
+        assert [tuple(row) for row in conn.execute(rows)] == before
+        assert store.label_order(conn) is None
+        assert [row["sample_id"] for row in store.label_page(conn, 0, 10)] == ["a", "b", "c"]
+        assert store.next_label_index(conn) == 1

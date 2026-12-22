@@ -207,6 +207,8 @@ def build_report(
             "verdicts": counts["verdicts"],
             "label_provenance": counts["label_provenance"],
             "all_labels_blind": counts["all_labels_blind"],
+            # "random" when `prepare` drew the labelling order, None when no order was drawn.
+            "label_order": store.label_order(conn),
             # How the split was frozen, carried into the artifact so a reader six weeks
             # later can see what it was grouped by. None for an imported ledger, which
             # took its split from the CSV and never froze one here.

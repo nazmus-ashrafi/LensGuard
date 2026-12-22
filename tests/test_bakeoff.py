@@ -621,6 +621,12 @@ class TestTheReport:
         report, _ = bakeoff.run(conn, tmp)
         assert report["corpus"]["all_labels_blind"] is False
 
+    def test_the_labelling_order_is_carried_into_the_report(self, project):
+        conn, _ = project
+        assert bakeoff.build_report(conn)["corpus"]["label_order"] is None
+        conn.execute("UPDATE samples SET label_position = rowid - 1")
+        assert bakeoff.build_report(conn)["corpus"]["label_order"] == "random"
+
     def test_a_builtin_model_snapshot_is_frozen_beside_its_result(self, tmp_path):
         from lensguard.candidates import registry
 
