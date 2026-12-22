@@ -127,8 +127,7 @@ function Conclusion({ r }: { r: FrozenReport }) {
       <h2 className="text-2xl leading-tight font-bold tracking-tight lg:max-w-[15rem]">
         {headline}{" "}
         {tied && <Help title="overlapping intervals">
-          <p>The interval for {leader.candidate} overlaps {names}. LensGuard leaves these candidates unranked under its overlap rule.</p>
-          {r.honesty.labels_to_separate && <p>If the observed gap persists, a rough estimate is {r.honesty.labels_to_separate} more labels in a new project for non-overlapping intervals. The gap may change or disappear.</p>}
+          <p>Overlapping intervals do not establish that candidates perform equally. Additional independent images may help distinguish them.</p>
         </Help>}
       </h2>
       <div className="space-y-1.5 border-t pt-4 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
@@ -140,8 +139,8 @@ function Conclusion({ r }: { r: FrozenReport }) {
         ) : (
           <p>LensGuard froze no gate. Further evaluation requires a new project with fresh held-out images.</p>
         )}
-        {(r.honesty.selection_effect || measured.length > 1) && <p className="text-sm text-muted-foreground">
-          Choosing the highest held-out J tends to overstate the selected candidate’s performance on new images.
+        {r.chosen && r.honesty.selection_effect && <p className="text-sm text-muted-foreground">
+          {r.honesty.selection_effect}
         </p>}
       </div>
     </section>
@@ -155,7 +154,6 @@ function Results({ r }: { r: FrozenReport }) {
         <h2 className="text-xl font-semibold tracking-tight">Held-out results</h2>
         <Help title="held-out results">
           <p>LensGuard fits each threshold on calibration images and measures agreement on held-out images. Youden’s J is sensitivity + specificity − 1. The chance benchmark is J = 0.</p>
-          {r.honesty.majority_baseline !== null && <p>A rule that always returns the majority class would agree with {pct(r.honesty.majority_baseline)} of the verdicts. J is reported instead of accuracy because accuracy credits such a rule.</p>}
         </Help>
         <span className="ml-auto flex items-center gap-2 text-sm text-muted-foreground">
           <span className="size-2.5 rounded-full bg-foreground" /> Youden’s J
@@ -283,10 +281,9 @@ function Candidate({ e, r, project }: { e: LeaderboardEntry; r: FrozenReport; pr
 
 function ReportContent({ report: r, project }: { report: FrozenReport; project: Project }) {
   const usable = r.leaderboard.filter(e => e.applicable)
-  const guide = usable.find(e => outcome(e.heldout) !== outcomes.missing) ?? usable[0]
   return (
     <div className="space-y-6">
-      {guide && <HeaderActions><ReadingGuide entry={guide} /></HeaderActions>}
+      {usable.length > 0 && <HeaderActions><ReadingGuide entries={usable} /></HeaderActions>}
       <div className="space-y-2">
         <h1 className="text-3xl font-bold tracking-tight">{r.project ?? project.name ?? "Report"}</h1>
         <p className="text-muted-foreground">{r.corpus.labelled} labelled images · {r.corpus.calibration} calibration · {r.corpus.heldout} held-out · Frozen {r.derived_at.slice(0, 10)}</p>

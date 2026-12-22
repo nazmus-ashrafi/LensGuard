@@ -4,17 +4,17 @@ export const outcomes = {
   positive: {
     label: "Beats chance", colour: "text-emerald-700 dark:text-emerald-300",
     edge: "border-l-emerald-500", band: "bg-emerald-500",
-    help: "The entire 95% confidence interval for J is above zero.",
+    help: "The bar stays above zero, so this candidate beats chance.",
   },
   uncertain: {
     label: "Inconclusive", colour: "text-foreground",
     edge: "border-l-silver-edge", band: "bg-primary",
-    help: "The interval includes zero. These results do not establish whether the candidate beats chance.",
+    help: "The bar includes zero, so the result is inconclusive.",
   },
   negative: {
     label: "Below chance", colour: "text-red-700 dark:text-red-300",
     edge: "border-l-red-400", band: "bg-red-400",
-    help: "The entire interval is below zero.",
+    help: "The bar stays below zero, so this candidate performs below chance.",
   },
   missing: {
     label: "CI unavailable", colour: "text-muted-foreground",

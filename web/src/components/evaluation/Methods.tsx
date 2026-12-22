@@ -41,6 +41,9 @@ export function Methods({ report }: { report: Report }) {
             <dt>Uncertainty</dt><dd>{methods.intervals}</dd>
             <dt>Selection</dt><dd>{methods.selection}</dd>
           </>}
+          {!methods && report.honesty.selection_effect && <>
+            <dt>Selection</dt><dd>{report.honesty.selection_effect}</dd>
+          </>}
         </dl>
         {software.some(([, value]) => value) && (
           <div className="rounded-lg bg-muted/50 p-4">

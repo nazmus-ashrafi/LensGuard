@@ -177,8 +177,6 @@ export interface Report {
   } | null
   honesty: {
     selection_effect: string | null
-    labels_to_separate: string | null
-    majority_baseline: number | null
     no_candidate_beat_chance: boolean
   }
   samples: Sample[]
