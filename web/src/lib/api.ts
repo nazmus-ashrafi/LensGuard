@@ -111,7 +111,7 @@ export interface SplitFreeze {
 }
 
 export type ScoreProvenance = Record<string, {
-  /** "supplied": read from a file the project froze at prepare, before any verdict. */
+  /** "supplied": read from a file the project froze at prepare. */
   origin: "imported" | "lensguard" | "supplied" | "unknown"
   source: string | null
 }>

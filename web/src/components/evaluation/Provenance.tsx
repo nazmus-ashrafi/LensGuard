@@ -1,5 +1,6 @@
 import { ChevronDown } from "lucide-react"
-import type { Report } from "@/lib/api"
+import { ScoreBadge } from "@/components/ScoreBadge"
+import type { LeaderboardEntry, Report } from "@/lib/api"
 
 /** Files of scores that existed while verdicts were given, outside the ledger the Label screen reads. */
 function suppliedFiles({ leaderboard, score_provenance }: Report) {
@@ -26,24 +27,17 @@ function verdictSource(report: Report) {
 }
 
 /**
- * A snapshot reads "repo@revision", or "file@sha256" for supplied scores; a short revision is
- * enough to tell versions apart. Split at the last "@", since a file path may contain one.
+ * What produced the scores, beside the badge that states their source. A snapshot reads
+ * "repo@revision", or "file@sha256" for supplied scores, whose badge already names the file. A short
+ * revision is enough to tell versions apart. Split at the last "@", since a file path may contain one.
  */
-function snapshotText(snapshot: string) {
+function scoreVersion(report: Report, { candidate, model_snapshot: snapshot }: LeaderboardEntry) {
+  const origin = report.score_provenance?.[candidate]?.origin
+  if (!snapshot || (origin !== "lensguard" && origin !== "supplied")) return null
   const at = snapshot.lastIndexOf("@")
-  return at < 0 ? snapshot : `${snapshot.slice(0, at)} @${snapshot.slice(at + 1, at + 8)}`
-}
-
-function scoreOrigin(report: Report, candidate: string, snapshot?: string | null) {
-  const entry = report.score_provenance?.[candidate]
-  if (entry?.origin === "lensguard") {
-    return [candidate, "computed by LensGuard", snapshot && snapshotText(snapshot)].filter(Boolean).join(" · ")
-  }
-  if (entry?.origin === "supplied") {
-    return [candidate, "supplied", snapshot ? snapshotText(snapshot) : entry.source].filter(Boolean).join(" · ")
-  }
-  if (entry?.origin === "imported") return [candidate, "imported", entry.source].filter(Boolean).join(" · ")
-  return `${candidate} · source not recorded`
+  if (at < 0) return snapshot
+  const revision = `@${snapshot.slice(at + 1, at + 8)}`
+  return origin === "supplied" ? revision : `${snapshot.slice(0, at)} ${revision}`
 }
 
 /**
@@ -72,21 +66,29 @@ export function Provenance({ report }: { report: Report }) {
         <ChevronDown aria-hidden className="ml-auto size-4 shrink-0 group-open:rotate-180" />
       </summary>
       <div className="grid items-start gap-5 border-t p-4 leading-relaxed text-muted-foreground lg:grid-cols-[1fr_16rem]">
-        <dl className="grid gap-x-5 gap-y-1 sm:grid-cols-[8rem_1fr] sm:gap-y-3 [&_dt]:font-medium [&_dt]:text-foreground [&_dd]:mb-2 sm:[&_dd]:mb-0 [&_dd]:max-w-prose [&_dd]:[overflow-wrap:anywhere]">
-          {verdicts && <><dt>Verdicts</dt><dd>{verdicts}</dd></>}
+        <dl className="grid gap-x-5 gap-y-1 sm:grid-cols-[8rem_1fr] sm:items-baseline sm:gap-y-3 [&_dt]:font-medium [&_dt]:text-foreground [&_dd]:mb-2 sm:[&_dd]:mb-0 [&_dd]:[overflow-wrap:anywhere]">
+          {verdicts && <><dt>Verdicts</dt><dd className="max-w-prose">{verdicts}</dd></>}
           {split && <>
             <dt>Frozen split</dt>
-            <dd>Random seed {split.seed}. {split.grouped
+            <dd className="max-w-prose">Random seed {split.seed}. {split.grouped
               ? `Grouped by ${split.group_by}: ${split.units} images in ${split.groups} groups.`
               : "Images were split individually."}</dd>
           </>}
           {report.leaderboard.length > 0 && <>
             <dt>Scores</dt>
-            <dd>{report.leaderboard.map((e) => (
-              <span key={e.candidate} data-testid="score-origin" className="block">
-                {scoreOrigin(report, e.candidate, e.model_snapshot)}
-              </span>
-            ))}</dd>
+            <dd className="grid grid-cols-[fit-content(50%)_1fr] items-baseline gap-x-3">{report.leaderboard.map((e) => {
+              const version = scoreVersion(report, e)
+              return (
+                <div key={e.candidate} data-testid="score-origin" className="contents">
+                  <span>{e.candidate}</span>
+                  {/* The version wraps below its badge when the two do not fit on one line. */}
+                  <div className="flex flex-wrap items-baseline gap-x-2">
+                    <ScoreBadge candidate={e.candidate} />
+                    {version && <span>{version}</span>}
+                  </div>
+                </div>
+              )
+            })}</dd>
           </>}
         </dl>
         {software.some(([, value]) => value) && (

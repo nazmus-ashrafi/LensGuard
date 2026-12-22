@@ -26,7 +26,7 @@ IMPORTED = "imported"
 PROVENANCES = (STUDIO, IMPORTED)
 
 # Where a score came from, beside IMPORTED: computed here, or read from a file the project
-# declared and froze at `prepare`, before any verdict existed.
+# declared and froze at `prepare`.
 LENSGUARD = "lensguard"
 SUPPLIED = "supplied"
 

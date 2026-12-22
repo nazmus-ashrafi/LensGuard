@@ -1,8 +1,8 @@
 """Scores of a researcher's own metric, supplied in a file and frozen at prepare.
 
 A candidate in lensguard.yaml can name a CSV of its scores in place of a metric LensGuard
-runs. `prepare` checks the file and records its SHA-256 with the split, before any verdict
-exists, and `bake-off` reads it after labelling. LensGuard runs no code from the file's
+runs. `prepare` checks the file and records its SHA-256 with the split, before any
+labelling, and `bake-off` reads it afterwards. LensGuard runs no code from the file's
 author and cannot recompute the scores. The digest identifies them.
 """
 

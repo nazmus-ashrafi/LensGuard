@@ -1,5 +1,7 @@
 import { render, screen } from "@testing-library/react"
 import { expect, it } from "vitest"
+import { ScoreSourceProvider } from "@/components/ScoreBadge"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import type { Report } from "@/lib/api"
 import { Provenance } from "./Provenance"
 
@@ -11,6 +13,7 @@ const report = {
     { candidate: "lpips", model_snapshot: "lpips/alex" },
     { candidate: "mymetric", model_snapshot: `mymetric.csv@3f2a9c1${"0".repeat(57)}` },
     { candidate: "other", model_snapshot: `runs@2/other.csv@b4e1d07${"0".repeat(57)}` },
+    { candidate: "unrecorded", model_snapshot: null },
   ],
   score_provenance: {
     clip: { origin: "lensguard", source: null },
@@ -21,22 +24,38 @@ const report = {
   },
 } as unknown as Report
 
-it("states where each candidate's scores came from, in the project's order", () => {
-  render(<Provenance report={report} />)
-  const lines = screen.getAllByTestId("score-origin").map((line) => line.textContent)
-  expect(lines).toEqual([
-    "clip · computed by LensGuard · openai/clip-vit-base-patch32 @3d74acf",
-    "clipi · imported · DreamBench++",
-    "lpips · computed by LensGuard · lpips/alex",
-    "mymetric · supplied · mymetric.csv @3f2a9c1",
-    "other · supplied · runs@2/other.csv @b4e1d07",
+/** Inside the providers that the Report page and the layout supply. */
+const renderPanel = (shown: Report) => render(
+  <TooltipProvider>
+    <ScoreSourceProvider value={shown.score_provenance ?? {}}>
+      <Provenance report={shown} />
+    </ScoreSourceProvider>
+  </TooltipProvider>,
+)
+
+it("marks each candidate's score source with the badge used in the results, in the project's order", () => {
+  renderPanel(report)
+  const rows = screen.getAllByTestId("score-origin").map((row) => {
+    const [name, source] = row.children
+    return [name, ...source.children]
+  })
+  expect(rows.map((row) => row.map((part) => part.textContent))).toEqual([
+    ["clip", "Computed by LensGuard", "openai/clip-vit-base-patch32 @3d74acf"],
+    ["clipi", "Imported from DreamBench++"],
+    ["lpips", "Computed by LensGuard", "lpips/alex"],
+    // The badge names the file, so only its version follows.
+    ["mymetric", "Supplied in mymetric.csv", "@3f2a9c1"],
+    ["other", "Supplied in runs@2/other.csv", "@b4e1d07"],
+    ["unrecorded", "Source unknown"],
   ])
+  const colours = rows.map(([, badge]) => badge.className.match(/ bg-(\w+)/)?.[1])
+  expect(colours).toEqual(["blue", "violet", "blue", "teal", "teal", "muted"])
 })
 
 const verdictSource = () => screen.getByText("Verdicts").nextElementSibling?.textContent
 
 it("qualifies hidden scores when supplied scores existed during labelling", () => {
-  render(<Provenance report={report} />)
+  renderPanel(report)
   expect(verdictSource()).toBe(
     "Collected in the Label screen, with scores hidden. The scores supplied in mymetric.csv and " +
     "runs@2/other.csv existed during labelling, so LensGuard cannot verify that they were not seen.",
@@ -45,10 +64,10 @@ it("qualifies hidden scores when supplied scores existed during labelling", () =
 
 it("adds nothing when no scores were supplied or no blindness is claimed", () => {
   const computed = { ...report, score_provenance: { clip: { origin: "lensguard", source: null } } } as Report
-  const { unmount } = render(<Provenance report={computed} />)
+  const { unmount } = renderPanel(computed)
   expect(verdictSource()).toBe("Collected in the Label screen, with scores hidden.")
   unmount()
   const imported = { ...report, corpus: { ...report.corpus, label_provenance: "imported" } } as Report
-  render(<Provenance report={imported} />)
+  renderPanel(imported)
   expect(verdictSource()).toBe("Imported from a file, not collected in the Label screen.")
 })
