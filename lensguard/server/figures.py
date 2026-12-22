@@ -123,7 +123,9 @@ def _separation(ax, entry, samples, colors):
         yticks=[0, 1],
         yticklabels=["Rejected", "Accepted"],
         ylim=(-0.6, 1.6),
-        xlabel=f"Score  ·  Cutoff {cutoff}  ·  Calibration (n = {len(samples)})",
+        # Two lines and four decimals, as in the Studio: one long line overran the
+        # 3.5 in publication width and was cut off at "(n =".
+        xlabel=f"Score\nCutoff {cutoff:.4f}  ·  Calibration (n = {len(samples)})",
     )
 
 
