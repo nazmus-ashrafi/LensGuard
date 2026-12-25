@@ -13,15 +13,15 @@ runner = CliRunner()
 
 
 def test_file_source_reaches_the_ledger_and_conflicts_allow_retry(tmp_path):
-    for name in ("a.png", "b.png"):
-        (tmp_path / name).write_bytes(b"image")
+    for name in ("a.png", "b.png", "c.png", "d.png"):
+        (tmp_path / name).write_bytes(name.encode())
     path = tmp_path / "scores.csv"
     path.write_text(
         "sample_id,split,image,verdict,dino_score,dino_score_source,dino_score_snapshot\n"
         "a,calibration,a.png,accept,0.9,Lab A,v1\n"
         "b,heldout,b.png,reject,0.1,,v1\n"
-        "c,calibration,b.png,reject,0.2,,v1\n"
-        "d,heldout,a.png,accept,0.8,,v1\n", encoding="utf-8"
+        "c,calibration,c.png,reject,0.2,,v1\n"
+        "d,heldout,d.png,accept,0.8,,v1\n", encoding="utf-8"
     )
     ledger = tmp_path / "lensguard.db"
     args = ["import", str(path), "--source"]
@@ -63,15 +63,15 @@ def test_rejected_import_removes_the_ledger_it_created(tmp_path):
 
 def test_a_good_import_keeps_its_ledger(tmp_path):
     """The cleanup must fire only on failure — a successful import keeps its ledger."""
-    for name in ("a.png", "b.png"):
-        (tmp_path / name).write_bytes(b"image")
+    for name in ("a.png", "b.png", "c.png", "d.png"):
+        (tmp_path / name).write_bytes(name.encode())
     good_csv = tmp_path / "corpus.csv"
     good_csv.write_text(
         "sample_id,split,image,verdict,clip_score,clip_score_snapshot,clip_score_source\n"
         "a,calibration,a.png,accept,0.9,v1,self\n"
         "b,heldout,b.png,reject,0.1,v1,self\n"
-        "c,calibration,b.png,reject,0.2,v1,self\n"
-        "d,heldout,a.png,accept,0.8,v1,self\n",
+        "c,calibration,c.png,reject,0.2,v1,self\n"
+        "d,heldout,d.png,accept,0.8,v1,self\n",
         encoding="utf-8",
     )
     ledger = tmp_path / "lensguard.db"
@@ -110,12 +110,13 @@ def test_missing_ledger_names_both_entry_points(tmp_path, command):
 ])
 def test_invalid_rows_name_the_field_and_allow_retry(tmp_path, field, value):
     csv = tmp_path / "scores.csv"
-    (tmp_path / "a.png").write_bytes(b"image")
+    for name in ("a.png", "b.png", "c.png", "d.png"):
+        (tmp_path / name).write_bytes(name.encode())
     header = "sample_id,image,split,verdict,dino_score,dino_score_snapshot,dino_score_source"
     first = "a,a.png,calibration,accept,0.8,v1,self"
-    last = "b,a.png,heldout,reject,0.2,v1,self"
+    last = "b,b.png,heldout,reject,0.2,v1,self"
     # After the row under test, so its row number stays 3: each split needs both verdicts.
-    balance = ["c,a.png,calibration,reject,0.3,v1,self", "d,a.png,heldout,accept,0.7,v1,self"]
+    balance = ["c,c.png,calibration,reject,0.3,v1,self", "d,d.png,heldout,accept,0.7,v1,self"]
     bad = last.split(",")
     bad[header.split(",").index(field)] = value
     csv.write_text("\n".join([header, first, ",".join(bad), *balance]), encoding="utf-8")
@@ -126,6 +127,41 @@ def test_invalid_rows_name_the_field_and_allow_retry(tmp_path, field, value):
     assert not (tmp_path / db.DB_FILENAME).exists()
     csv.write_text("\n".join([header, first, last, *balance]), encoding="utf-8")
     assert runner.invoke(app, ["import", str(csv)]).exit_code == 0
+
+
+def write_four(tmp_path, *, last="d.png", references=("", "", "", "")):
+    """Four scored images, one per split and verdict. Two copies stand beside them."""
+    for name in ("a", "b", "c", "d", "r", "s", "t"):
+        (tmp_path / f"{name}.png").write_bytes(name.encode())
+    (tmp_path / "copy-of-a.png").write_bytes(b"a")
+    (tmp_path / "copy-of-r.png").write_bytes(b"r")
+    rows = [("a", "calibration", "a.png", "accept"), ("b", "calibration", "b.png", "reject"),
+            ("c", "heldout", "c.png", "accept"), ("d", "heldout", last, "reject")]
+    path = tmp_path / "scores.csv"
+    path.write_text(
+        "sample_id,split,image,verdict,reference,x_score,x_score_snapshot,x_score_source\n" + "".join(
+            f"{','.join(row)},{reference},0.5,v1,self\n" for row, reference in zip(rows, references, strict=True)
+        ), encoding="utf-8")
+    return runner.invoke(app, ["import", str(path)])
+
+
+@pytest.mark.parametrize("last", ["a.png", "copy-of-a.png"])
+def test_an_output_image_on_both_sides_is_refused(tmp_path, last):
+    """🔴 By name or by content. A threshold would be tested on an image it was fitted on."""
+    result = write_four(tmp_path, last=last)
+    assert result.exit_code == 1
+    assert "1 output image is in both calibration and held-out, for example in rows 2 and 5" in result.output
+    assert not (tmp_path / db.DB_FILENAME).exists()
+
+
+@pytest.mark.parametrize(("references", "line"), [
+    (("r.png", "s.png", "copy-of-r.png", "t.png"), "on both sides of the split: 1 of 3"),
+    (("r.png", "r.png", "s.png", "t.png"), None),
+])
+def test_a_reference_image_on_both_sides_is_only_counted(tmp_path, references, line):
+    result = write_four(tmp_path, references=references)
+    assert result.exit_code == 0, result.output
+    assert line in result.output if line else "both sides" not in result.output
 
 
 def test_completeness_precedes_declaration_consistency(tmp_path):

@@ -440,6 +440,9 @@ def import_corpus(
     typer.echo("  splits: " + "  ".join(
         f"{k} {v}" for k, v in sorted(counts["splits"].items())
     ))
+    shared, references = summary["shared_references"]
+    if shared:
+        typer.echo(f"  ⓘ Reference images on both sides of the split: {shared} of {references}")
     total = summary["samples"]
     if summary["candidates"]:
         typer.echo("\n  scored:")

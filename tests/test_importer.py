@@ -21,16 +21,13 @@ def ledger(tmp_path):
 
 
 def _write(tmp_path, header: str, *rows: str):
-    for name in ("a.png", "b.png", "images/a.png", "images/b.png", "ref/a.png"):
-        image = tmp_path / name
-        image.parent.mkdir(exist_ok=True)
-        image.write_bytes(b"image")
     csv_path = tmp_path / "corpus.csv"
     fields = header.split(",")
     data = [row.split(",") for row in rows]
     if len(data) == 1:
         other = data[0].copy()
         other[:2] = ["b", "heldout"]
+        other[fields.index("image")] = "b.png"
         data.append(other)
     # Each split needs both verdicts; pad with rows the tests do not look at.
     sid, split, verdict = (fields.index(k) for k in ("sample_id", "split", "verdict"))
@@ -39,9 +36,15 @@ def _write(tmp_path, header: str, *rows: str):
             if not any(r[split] == side and r[verdict] == wanted for r in data):
                 pad = data[0].copy()
                 pad[sid], pad[split], pad[verdict] = f"pad-{side}-{wanted}", side, wanted
+                pad[fields.index("image")] = f"{pad[sid]}.png"
                 for column in importer.candidate_columns(fields).values():
                     pad[fields.index(column)] = pad[fields.index(column)] or "0.5"
                 data.append(pad)
+    # Every image differs in content: one output image cannot be on both sides of the split.
+    for name in {row[fields.index(k)] for k in ("image", "reference") if k in fields for row in data}:
+        image = tmp_path / name
+        image.parent.mkdir(exist_ok=True)
+        image.write_bytes(name.encode())
     for column in importer.candidate_columns(fields).values():
         for suffix, default in (("source", "self"), ("snapshot", "v1")):
             key = f"{column}_{suffix}"

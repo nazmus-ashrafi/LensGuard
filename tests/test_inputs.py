@@ -79,11 +79,11 @@ def test_imported_files_are_fixed(tmp_path, name, monkeypatch):
         "sample_id,split,image,reference,verdict,x_score,x_score_snapshot,x_score_source\n"
         "a,calibration,a.png,ref.png,accept,0.8,v1,self\n"
         "b,heldout,b.png,ref.png,reject,0.2,v1,self\n"
-        "c,calibration,b.png,ref.png,reject,0.3,v1,self\n"
-        "d,heldout,a.png,ref.png,accept,0.7,v1,self\n", encoding="utf-8"
+        "c,calibration,c.png,ref.png,reject,0.3,v1,self\n"
+        "d,heldout,d.png,ref.png,accept,0.7,v1,self\n", encoding="utf-8"
     )
-    for image in ("a.png", "b.png", "ref.png"):
-        (tmp_path / image).write_bytes(b"original")
+    for image in ("a.png", "b.png", "c.png", "d.png", "ref.png"):
+        (tmp_path / image).write_bytes(image.encode())
     result = CliRunner().invoke(main.app, ["import", str(csv)])
     assert result.exit_code == 0, result.output
     (tmp_path / name).write_bytes(b"changed")
@@ -95,12 +95,13 @@ def write_scores(root):
     csv.write_text(
         "sample_id,image,split,verdict,x_score,x_score_snapshot,x_score_source\n"
         + "".join(
-            f"{i},pair.png,{'calibration' if i < 8 else 'heldout'},"
+            f"{i},pair{i}.png,{'calibration' if i < 8 else 'heldout'},"
             f"{'accept' if i % 2 else 'reject'},{0.8 if i % 2 else 0.2},v1,self\n"
             for i in range(12)
         ), encoding="utf-8"
     )
-    (root / "pair.png").write_bytes(b"image")
+    for i in range(12):
+        (root / f"pair{i}.png").write_bytes(str(i).encode())
     return csv
 
 

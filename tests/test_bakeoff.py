@@ -1021,14 +1021,15 @@ class TestDirectionComesFromTheRegistryAndTheConfig:
         )
         images = tmp_path / "images"
         images.mkdir()
-        Image.new("RGB", (1, 1)).save(images / "sample.png")
+        for shade, split in enumerate(("calibration", "heldout")):
+            Image.new("RGB", (1, 1), (shade, 0, 0)).save(images / f"{split}.png")
         csv = tmp_path / "scores.csv"
         column = f"{metric}_score"
         rows = [f"sample_id,image,split,verdict,{column},{column}_snapshot,{column}_source"]
         for i in range(80):
             split = "calibration" if i < 50 else "heldout"
             verdict, distance = ("accept", 0.1) if i % 2 else ("reject", 0.9)
-            rows.append(f"s{i},images/sample.png,{split},{verdict},{distance},v1,fixture")
+            rows.append(f"s{i},images/{split}.png,{split},{verdict},{distance},v1,fixture")
         csv.write_text("\n".join(rows), encoding="utf-8")
         runner = CliRunner()
         imported = runner.invoke(app, ["import", str(csv)])

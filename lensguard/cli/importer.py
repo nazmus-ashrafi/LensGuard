@@ -184,6 +184,31 @@ def _manifest(path: Path, rows: list[dict], candidates: dict[str, str]) -> dict:
     return manifest
 
 
+def _check_both_sides(rows: list[dict], files: dict[str, str]) -> tuple[int, int]:
+    """Refuse an output image listed on both sides of the split.
+
+    The threshold would be tested on an image it was fitted on. Files are compared by content,
+    so a copy under another name counts as the same image. A reference image on both sides is
+    only counted, because published datasets share some. Returns that count and the total.
+    """
+    both = {}
+    for field in ("image", "reference"):
+        sides: dict[str, dict[str, int]] = {}
+        for line, row in enumerate(rows, 2):
+            if row.get(field):
+                sides.setdefault(files[row[field]], {}).setdefault(row["split"], line)
+        both[field] = [lines for lines in sides.values() if len(lines) > 1]
+    if both["image"]:
+        lines, count = sorted(both["image"][0].values()), len(both["image"])
+        images = "1 output image is" if count == 1 else f"{count} output images are"
+        raise CorpusError(
+            f"{images} in both calibration and held-out, for example in rows {lines[0]} and "
+            f"{lines[1]}. A threshold must be tested on images it was not fitted on. Keep each "
+            "output image in one split."
+        )
+    return len(both["reference"]), len(sides)
+
+
 def load(
     conn: sqlite3.Connection, csv_path: Path, *, project: str, source: str | None = None
 ) -> dict:
@@ -208,6 +233,7 @@ def _load(conn, csv_path: Path, project: str, source: str | None, *, packaged: b
     default = (source or "").strip()
     _validate_rows(rows, candidates, default)
     manifest = None if packaged else _manifest(csv_path, rows, candidates)
+    shared = _check_both_sides(rows, manifest["files"]) if manifest else (0, 0)
     declarations = _score_declarations(rows, candidates, default)
     reserved = RESERVED | set(candidates.values()) | {
         f"{column}_{field}" for column in candidates.values() for field in ("source", "snapshot")
@@ -245,4 +271,5 @@ def _load(conn, csv_path: Path, project: str, source: str | None, *, packaged: b
         "labelled": len(rows),
         "candidates": scores_written,
         "counts": store.counts(conn),
+        "shared_references": shared,
     }
