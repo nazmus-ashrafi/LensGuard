@@ -125,7 +125,43 @@ class TestTheFreeze:
         assert splits[0] == splits[1]
 
 
+def paired_corpus(tmp_path, pairs: list[tuple[int, str]]):
+    """Outputs with the given (reference content, prompt).
+
+    Every reference file has its own name, so only its content shows that two are the same.
+    """
+    build(tmp_path, {f"s{i:02d}.png": prompt for i, (_, prompt) in enumerate(pairs)})
+    for i, (content, _) in enumerate(pairs):
+        Image.new("RGB", (4, 4), (content, 0, 0)).save(tmp_path / "refs" / f"s{i:02d}.png")
+
+
+def on_both_sides(conn, values: list) -> int:
+    sides: dict = {}
+    for row in conn.execute("SELECT sample_id, split FROM samples"):
+        sides.setdefault(values[int(row["sample_id"][1:])], set()).add(row["split"])
+    return sum(len(s) > 1 for s in sides.values())
+
+
 class TestGroupingIsOnByDefault:
+    def test_outputs_of_one_reference_image_land_on_the_same_side(self, tmp_path, conn):
+        """🔴 The same leak through the reference image, with nothing declared.
+
+        Twelve photographs with the same five prompts. Grouping by prompt would put every
+        photograph on both sides.
+        """
+        pairs = [(photo, f"edit {prompt}") for photo in range(12) for prompt in range(5)]
+        paired_corpus(tmp_path, pairs)
+        summary = prepare.prepare(conn, config(), project_root=tmp_path)
+        assert (summary["group_by"], summary["groups"]) == ("reference", 12)
+        assert on_both_sides(conn, [photo for photo, _ in pairs]) == 0
+
+    def test_prompts_stay_whole_when_no_reference_image_repeats(self, tmp_path, conn):
+        pairs = [(photo, f"edit {photo // 3}") for photo in range(60)]
+        paired_corpus(tmp_path, pairs)
+        summary = prepare.prepare(conn, config(), project_root=tmp_path)
+        assert (summary["group_by"], summary["groups"]) == ("prompt", 20)
+        assert on_both_sides(conn, [prompt for _, prompt in pairs]) == 0
+
     def test_images_sharing_a_prompt_land_on_the_same_side(self, tmp_path, conn):
         """🔴 The prompt leak, in the default flow.
 

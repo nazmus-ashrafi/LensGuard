@@ -328,16 +328,22 @@ def _check_group_column(group_by: str, source: Path, metadata: dict[str, dict[st
         )
 
 
-def _default_group_key(row: Row) -> str | None:
-    """With no declared grouping column, group by prompt where there is one.
+def _default_groups(rows: list[Row], root: Path) -> tuple[str, dict[str, str | None]]:
+    """With no declared grouping column, what keeps images on one side of the split.
 
-    This is a default with teeth, so it is worth saying why it is on rather than off.
-    Text-to-image corpora repeat prompts — a typical one has ~3 renders per prompt — and
-    a per-image split there leaks silently. Defaulting to *no* grouping would make the
-    dangerous case the quiet one. A corpus with unique prompts is unaffected: every row
-    becomes its own group and the split is per-image anyway.
+    A reference image used for several outputs comes first. Those outputs show the same
+    content, so a threshold would be tested on scenes it was fitted on. Files are compared by
+    content, so a copy under another name counts as the same reference image. Where no
+    reference image repeats, images with the same prompt stay together.
+
+    This is a default with teeth, because the leak is silent. A corpus in which every
+    reference image and prompt is different is unaffected: each image is its own group.
     """
-    return row.prompt
+    content = {name: inputs.digest(root, name) for name in {row.reference for row in rows}}
+    references = {row.sample_id: content[row.reference] for row in rows}
+    if 1 < len(set(references.values())) < len(rows):
+        return "reference", references
+    return "prompt", {row.sample_id: row.prompt for row in rows}
 
 
 def _check_candidate_inputs(config: Project, rows: list[Row], specs: dict) -> None:
@@ -446,11 +452,9 @@ def prepare(
     rows = link(images, metadata, project_root=project_root, group_by=group_by)
     by_id = {row.sample_id: row for row in rows}
 
-    keys = [
-        (row.sample_id, row.group_key if group_by else _default_group_key(row))
-        for row in rows
-    ]
-    grouped_by = group_by or ("prompt" if any(k for _, k in keys) else None)
+    default, shared = (None, {}) if group_by else _default_groups(rows, project_root)
+    keys = [(row.sample_id, row.group_key if group_by else shared[row.sample_id]) for row in rows]
+    grouped_by = group_by or (default if any(k for _, k in keys) else None)
 
     seed = config.split_config.seed
     if config.sample is not None:

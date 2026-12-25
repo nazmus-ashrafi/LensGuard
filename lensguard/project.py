@@ -51,7 +51,8 @@ class Split(BaseModel):
     seed: int = 42
     # The column whose value must never appear in both halves. Our own corpus samples
     # ~150 images across ~47 prompts, so a per-image split puts the same prompt on both
-    # sides and J inflates silently. Declared here; enforced by `prepare`.
+    # sides and J inflates silently. Declared here; enforced by `prepare`. Without it,
+    # `prepare` keeps a repeated reference image on one side, or else a repeated prompt.
     group_by: str | None = None
 
 
