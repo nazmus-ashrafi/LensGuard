@@ -267,3 +267,67 @@ class TestSiglipJoinsTheLineup:
         results = scoring.score_corpus(conn, ["clip", "siglip"], project_root=root)
         assert [r.candidate for r in results] == ["clip", "siglip"]
         assert store.coverage(conn) == {"clip": 6, "siglip": 6}
+
+
+class TestAMetricSeesThePictureAPersonSaw:
+    """Browsers turn a photograph as its EXIF orientation says; the stored pixels are not turned."""
+
+    @staticmethod
+    def _stored(path, **options):
+        """Four coloured quarters, so every turn and mirror image differs."""
+        from PIL import Image
+
+        image = Image.new("RGB", (32, 16), "red")
+        for box, colour in (((16, 0), "green"), ((0, 8), "blue"), ((16, 8), "white")):
+            image.paste(Image.new("RGB", (16, 8), colour), box)
+        image.save(path, **options)
+        return image
+
+    @staticmethod
+    def _exif(orientation):
+        from PIL import Image
+
+        exif = Image.Exif()
+        exif[0x0112] = orientation
+        return exif
+
+    @pytest.mark.parametrize("orientation", range(1, 9))
+    def test_the_picture_is_turned_as_its_exif_says(self, tmp_path, orientation):
+        from PIL import Image, ImageOps
+
+        path = tmp_path / "photo.png"
+        self._stored(path, exif=self._exif(orientation))
+        with Image.open(path) as image:
+            expected = ImageOps.exif_transpose(image).convert("RGB")
+        seen = scoring._open(path)
+        assert (seen.size, seen.tobytes()) == (expected.size, expected.tobytes())
+
+    def test_a_jpeg_is_turned(self, tmp_path):
+        self._stored(tmp_path / "photo.jpg", exif=self._exif(6))
+        assert scoring._open(tmp_path / "photo.jpg").size == (16, 32)
+
+    @pytest.mark.parametrize(("name", "options"), [
+        ("photo.webp", {"lossless": True, "exif": 6}),
+        ("photo.jpg", {"xmp": b'<x:xmpmeta xmlns:x="adobe:ns:meta/" tiff:Orientation="6"/>'}),
+        ("photo.jpg", {"exif": b"Exif\0\0not a header"}),
+        ("photo.jpg", {"exif": b"Exif\0\0II*\0"}),  # cut off inside the header
+        ("photo.jpg", {"exif": 9}),
+    ])
+    def test_a_note_that_browsers_ignore_is_ignored(self, tmp_path, name, options):
+        if isinstance(options.get("exif"), int):
+            options = {**options, "exif": self._exif(options["exif"])}
+        self._stored(tmp_path / name, **options)
+        assert scoring._open(tmp_path / name).size == (32, 16)
+
+    def test_other_damaged_exif_does_not_stop_the_scoring(self, tmp_path):
+        """Pillow's own exif_transpose raises here, after all the labelling is done."""
+        from PIL import Image, ImageOps
+
+        exif = self._exif(6)
+        exif[0x011A] = 72.0
+        # The resolution, stored as a fraction (type 5), is now declared to be text (type 2).
+        damaged = exif.tobytes().replace(b"\x01\x1a\x00\x05", b"\x01\x1a\x00\x02")
+        self._stored(tmp_path / "photo.jpg", exif=damaged)
+        with Image.open(tmp_path / "photo.jpg") as image, pytest.raises(TypeError):
+            ImageOps.exif_transpose(image)
+        assert scoring._open(tmp_path / "photo.jpg").size == (16, 32)
