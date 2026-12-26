@@ -334,7 +334,8 @@ def _default_groups(rows: list[Row], root: Path) -> tuple[str, dict[str, str | N
     A reference image used for several outputs comes first. Those outputs show the same
     content, so a threshold would be tested on scenes it was fitted on. Files are compared by
     content, so a copy under another name counts as the same reference image. Where no
-    reference image repeats, images with the same prompt stay together.
+    reference image repeats, images with the same prompt stay together. The choice looks at
+    every image, before `sample` draws from them. The summary counts prompts it separates.
 
     This is a default with teeth, because the leak is silent. A corpus in which every
     reference image and prompt is different is unaffected: each image is its own group.
@@ -344,6 +345,16 @@ def _default_groups(rows: list[Row], root: Path) -> tuple[str, dict[str, str | N
     if 1 < len(set(references.values())) < len(rows):
         return "reference", references
     return "prompt", {row.sample_id: row.prompt for row in rows}
+
+
+def _prompts_on_both_sides(split_of: dict[str, str], by_id: dict[str, Row]) -> tuple[int, int]:
+    """How many repeated prompts the split separated, and how many repeat at all."""
+    sides: dict[str, list[str]] = {}
+    for sample_id, side in split_of.items():
+        if prompt := by_id[sample_id].prompt:
+            sides.setdefault(prompt, []).append(side)
+    repeated = [found for found in sides.values() if len(found) > 1]
+    return sum(len(set(found)) > 1 for found in repeated), len(repeated)
 
 
 def _check_candidate_inputs(config: Project, rows: list[Row], specs: dict) -> None:
@@ -559,6 +570,7 @@ def prepare(
         "groups": assignment.groups,
         "grouped": assignment.grouped,
         "group_by": grouped_by,
+        "shared_prompts": _prompts_on_both_sides(assignment.split_of, by_id),
         "seed": seed,
         "supplied": {name: candidate.scores for name, candidate in from_files.items()},
     }

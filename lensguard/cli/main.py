@@ -387,6 +387,9 @@ def _print_prepare(summary: dict, ledger_path: Path) -> None:
             "    Each group stays on one side of the split.",
             fg=typer.colors.BRIGHT_BLACK,
         )
+    shared, repeated = summary["shared_prompts"]
+    if shared:
+        typer.echo(f"\n  ⓘ Repeated prompts on both sides of the split: {shared} of {repeated}")
 
     typer.echo(f"\n  Ledger → {ledger_path}")
     if not summary["imported_verdicts"]:

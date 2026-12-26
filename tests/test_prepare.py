@@ -788,6 +788,36 @@ def test_prepare_reports_grouping_without_the_interval_caveat(tmp_path, monkeypa
     assert "Grouped by prompt: 12 images in 4 groups." in result.output
     assert "Each group stays on one side of the split." in result.output
     assert "too narrow" not in result.output
+    assert "both sides" not in result.output
+
+
+# One reference image is used twice. Every sixth image has a prompt that no other image has.
+ONE_REPEATED_REFERENCE = [(max(i, 1), f"edit {i % 5}" if i % 6 else f"own {i}") for i in range(40)]
+# Each reference image has three outputs, but `sample: 20` draws one output from each.
+EVERY_EDIT_OF_EVERY_REFERENCE = [(photo, f"edit {edit}") for photo in range(20) for edit in range(3)]
+
+
+@pytest.mark.parametrize(("pairs", "sample"), [
+    (ONE_REPEATED_REFERENCE, ""), (EVERY_EDIT_OF_EVERY_REFERENCE, "sample: 20\n"),
+])
+def test_prepare_counts_repeated_prompts_on_both_sides(tmp_path, monkeypatch, pairs, sample):
+    """🔴 Reference images decide the groups here, so the split can separate equal prompts."""
+    paired_corpus(tmp_path, pairs)
+    (tmp_path / "lensguard.yaml").write_text(
+        f"images: ./images\nmetadata: ./metadata.csv\n{sample}candidates: [dino]\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(main, "_report_availability", lambda names: True)
+    result = CliRunner().invoke(main.app, ["prepare", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+
+    sides: dict[str, list[str]] = {}
+    with db.open_ledger(tmp_path / db.DB_FILENAME) as conn:
+        for row in conn.execute("SELECT prompt, split FROM samples"):
+            sides.setdefault(row["prompt"], []).append(row["split"])
+    repeated = [set(found) for found in sides.values() if len(found) > 1]
+    both = sum(len(found) == 2 for found in repeated)
+    assert both > 0
+    assert f"Repeated prompts on both sides of the split: {both} of {len(repeated)}\n" in result.output
 
 
 class TestTooSmallToBeatChance:
