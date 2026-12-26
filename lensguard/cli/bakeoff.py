@@ -18,7 +18,7 @@ import platform
 import sqlite3
 import uuid
 from datetime import UTC, datetime
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Literal
 
@@ -139,6 +139,30 @@ def rating_rule(threshold: float) -> str:
     return f"Accept {accepted[0]}/5 or higher"
 
 
+def _scoring_environment() -> dict[str, str | None]:
+    """The libraries behind the built-in metrics and the device they run on.
+
+    Either can change the last digits of a score. Read when the result is created, so None
+    means that the library was not installed, or torch could not be loaded, at that moment.
+    """
+    found: dict[str, str | None] = {}
+    for name in ("torch", "torchvision", "transformers", "lpips", "pillow"):
+        try:
+            found[name] = version(name)
+        except PackageNotFoundError:
+            found[name] = None
+    found["device"] = None
+    if found["torch"]:
+        try:
+            from lensguard.candidates import metrics  # noqa: PLC0415, needs the optional torch
+
+            found["device"] = metrics._device()
+        except (ImportError, OSError):
+            # The scores exist already, so a broken torch must not cost the result.
+            pass
+    return found
+
+
 def _measurement_methods() -> dict:
     """Record the measurement environment once, alongside the results it produced."""
     return {
@@ -211,13 +235,17 @@ def build_report(
     ]
     winners = [e for e in usable if e.heldout.beats_chance]
     counts = store.counts(conn)
+    methods = _measurement_methods()
+    if any(provenance.get(name, {}).get("origin") == store.LENSGUARD
+           for name in names if name in registry.names()):
+        methods["scoring"] = _scoring_environment()
     codes = {split: split_sha256(rows, manifest.get("files", {}))
              for split, rows in (("calibration", calibration), ("heldout", heldout))}
 
     return {
         "artifact_version": artifact.ARTIFACT_VERSION,
         "interval_method": leaderboard.INTERVAL_METHOD,
-        "methods": _measurement_methods(),
+        "methods": methods,
         "score_provenance": provenance,
         "derived_at": datetime.now(UTC).isoformat(),
         "project": store.project_name(conn),

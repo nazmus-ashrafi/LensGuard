@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from importlib.metadata import version
+import sys
+from importlib.metadata import PackageNotFoundError, version
 
 import pytest
 from PIL import Image
@@ -628,6 +629,59 @@ class TestTheReport:
         assert bakeoff.build_report(conn)["corpus"]["label_order"] is None
         conn.execute("UPDATE samples SET label_position = rowid - 1")
         assert bakeoff.build_report(conn)["corpus"]["label_order"] == "random"
+
+    @staticmethod
+    def _methods(tmp_path, name="clip", origin=store.LENSGUARD, source=None):
+        with db.open_ledger(tmp_path / "lensguard.db") as conn:
+            store.set_project(conn, "environment")
+            for i in range(8):
+                store.add_sample(conn, f"s{i}", "calibration" if i < 4 else "heldout", "i.png")
+                store.add_score(conn, f"s{i}", name, i % 2, origin=origin, source=source)
+                store.add_label(conn, f"s{i}", ("reject", "accept")[i % 2],
+                                provenance=store.STUDIO, scores_were_blind=True)
+            return bakeoff.build_report(conn, [name], overrides={name: True})["methods"]
+
+    def test_the_libraries_that_computed_the_scores_are_recorded(self, tmp_path, monkeypatch):
+        def installed(name):
+            if name in ("torch", "lpips"):
+                raise PackageNotFoundError(name)
+            return f"{name} 1.2"
+
+        monkeypatch.setattr(bakeoff, "version", installed)
+        assert self._methods(tmp_path)["scoring"] == {
+            "torch": None, "torchvision": "torchvision 1.2", "transformers": "transformers 1.2",
+            "lpips": None, "pillow": "pillow 1.2", "device": None,
+        }
+
+    @pytest.mark.parametrize("error", [ImportError, OSError])
+    def test_a_torch_that_cannot_load_does_not_stop_the_report(self, tmp_path, monkeypatch, error):
+        """Every score exists already, so the result does not need a working torch."""
+        class Broken:
+            def find_spec(self, name, path=None, target=None):
+                if name == "lensguard.candidates.metrics":
+                    raise error("missing native library")
+
+        monkeypatch.setattr(bakeoff, "version", lambda name: "1.2")
+        monkeypatch.delitem(sys.modules, "lensguard.candidates.metrics", raising=False)
+        monkeypatch.delattr("lensguard.candidates.metrics", raising=False)
+        monkeypatch.setattr(sys, "meta_path", [Broken(), *sys.meta_path])
+        scoring = self._methods(tmp_path)["scoring"]
+        assert (scoring["torch"], scoring["device"]) == ("1.2", None)
+
+    def test_the_processor_that_computed_the_scores_is_recorded(self, tmp_path, monkeypatch):
+        pytest.importorskip("torch")
+        from lensguard.config import settings
+
+        monkeypatch.setattr(settings, "device", "cuda:1")
+        scoring = self._methods(tmp_path)["scoring"]
+        assert scoring["device"] == "cuda:1"
+        assert scoring["torch"] == version("torch")
+
+    @pytest.mark.parametrize("score", [
+        ("clip", store.IMPORTED, "Lab"), ("ollama:vision", store.LENSGUARD),
+    ])
+    def test_no_libraries_are_named_for_scores_they_did_not_compute(self, tmp_path, score):
+        assert "scoring" not in self._methods(tmp_path, *score)
 
     def test_a_builtin_model_snapshot_is_frozen_beside_its_result(self, tmp_path):
         from lensguard.candidates import registry
