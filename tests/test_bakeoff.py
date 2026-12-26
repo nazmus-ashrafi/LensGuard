@@ -909,6 +909,87 @@ class TestEvidenceChecksStopBeforeHeldOut:
         assert "held-out has 2 accepted and 0 rejected" in result.output
 
 
+class TestWhatTheHeldOutVerdictsCanShow:
+    """Before the one evaluation, `bake-off` states what the held-out verdicts can show.
+
+    With few accepted or few rejected images even a high J can be inconclusive. `prepare`
+    cannot say so for verdicts given in the Studio, because it runs before labelling. The
+    number waits for the lock: before it, verdicts could be changed to get an easier limit.
+    """
+
+    @staticmethod
+    def bake_off(root):
+        return CliRunner().invoke(app, ["bake-off", str(root), "--yes"])
+
+    def run(self, root, accepts, rejects):
+        ledger = TestEvidenceChecksStopBeforeHeldOut._ledger(
+            root, heldout_verdicts=["accept"] * accepts + ["reject"] * rejects
+        )
+        with db.open_ledger(ledger) as conn:
+            store.record_inputs(conn, inputs.capture(
+                root, [], ["good", "other"], workflow="imported", config=None,
+            ))
+            conn.commit()
+        result = self.bake_off(root)
+        assert result.exit_code == 0, result.output
+        return result.output
+
+    def test_an_uneven_mix_states_its_limit_and_that_of_an_even_mix(self, tmp_path):
+        output = self.run(tmp_path, 28, 2)
+        assert (
+            "  Held-out verdicts: 28 accepted and 2 rejected.\n"
+            "  Any held-out J above 0.82 beats chance. With an even mix, the limit would be 0.33.\n"
+        ) in output
+        assert output.index("evaluated only once") < output.index("Held-out verdicts")
+        assert output.index("Held-out verdicts") < output.index("95% CI")
+
+    @pytest.mark.parametrize("answer", ["n\n", None])
+    def test_nothing_is_said_while_verdicts_can_still_be_changed(self, project, monkeypatch, answer):
+        _, root = project
+        monkeypatch.setattr(main, "_interactive", lambda: answer is not None)
+        output = CliRunner().invoke(app, ["bake-off", str(root)], input=answer).output
+        assert "evaluated only once" in output
+        assert "beat chance" not in output and "Held-out verdicts" not in output
+
+    def test_a_prepared_project_is_scored_and_locked_first(self, project, monkeypatch):
+        conn, root = project
+        conn.execute("DELETE FROM scores")
+        conn.commit()
+        steps = []
+
+        def score(conn, _root):
+            assert store.label_lock_reason(conn) is None
+            for row in conn.execute("SELECT sample_id FROM samples").fetchall():
+                for name in ("good", "noise"):
+                    store.add_score(conn, row["sample_id"], name, 0.5)
+            conn.commit()
+            steps.append("scored")
+            return True
+
+        monkeypatch.setattr(store, "workflow", lambda _conn: "prepared")
+        monkeypatch.setattr(main, "_score_corpus", score)
+        monkeypatch.setattr(main, "_state_heldout_limit",
+                            lambda rows: steps.append(store.label_lock_reason(conn)))
+        self.bake_off(root)
+        assert steps == ["scored", "Verdicts are locked because scoring has started or results were imported."]
+
+    def test_an_even_mix_has_nothing_to_compare(self, tmp_path):
+        output = self.run(tmp_path, 15, 15)
+        assert "Any held-out J above 0.33 beats chance.\n" in output
+        assert "even mix" not in output
+
+    def test_a_mix_no_metric_can_beat_chance_on_is_a_warning_and_not_a_stop(self, tmp_path):
+        output = self.run(tmp_path, 9, 1)
+        assert "With 9 accepted and 1 rejected held-out images, no metric can beat chance" in output
+        assert "Any held-out J above" not in output
+
+    def test_a_stored_result_does_not_repeat_it(self, tmp_path):
+        self.run(tmp_path, 28, 2)
+        again = self.bake_off(tmp_path).output
+        assert "Nothing changed since the last run" in again
+        assert "Held-out verdicts" not in again
+
+
 class TestItWillNotReportAFindingItDidNotMeasure:
     """🔴 An unscored corpus must not produce a verdict about candidates.
 

@@ -20,7 +20,7 @@ import typer
 
 from lensguard import project as config_file
 from lensguard.cli import bakeoff, importer, inputs, prepare, scoring
-from lensguard.core import artifact
+from lensguard.core import artifact, leaderboard
 from lensguard.core import split as splitter
 from lensguard.ledger import db, store
 
@@ -344,6 +344,15 @@ def _fetch_weights(names: list[str]) -> bool:
     return True
 
 
+def _warn_no_metric_can_beat_chance(heldout: str, mix: str = "") -> None:
+    typer.secho(
+        f"  ⚠ With {heldout}, no metric can beat chance: even one that matches every verdict\n"
+        f"     could not show a held-out J interval entirely above zero{mix}.\n"
+        "     A new project with more images, or a larger held-out share, avoids this.",
+        fg=typer.colors.YELLOW,
+    )
+
+
 def _print_prepare(summary: dict, ledger_path: Path) -> None:
     counts = summary["counts"]
     typer.echo(f"\n  Scanned {summary['found']} images  ·  {summary['matched']} matched metadata")
@@ -358,15 +367,14 @@ def _print_prepare(summary: dict, ledger_path: Path) -> None:
         typer.echo("     Locked in the ledger before labelling — it cannot be reshaped later.")
     if not summary["heldout_beats_chance"]:
         held = summary["heldout_verdicts"]
-        size, mix = ((f"{held['accept']} accepted and {held['reject']} rejected held-out images", "")
-                     if held else
-                     (f"{counts['heldout']} held-out images", ", whatever the mix of accepts and rejects"))
-        typer.secho(
-            f"  ⚠ With {size}, no metric can beat chance: even one that matches every verdict\n"
-            f"     could not show a held-out J interval entirely above zero{mix}.\n"
-            "     A new project with more images, or a larger held-out share, avoids this.",
-            fg=typer.colors.YELLOW,
-        )
+        if held:
+            _warn_no_metric_can_beat_chance(
+                f"{held['accept']} accepted and {held['reject']} rejected held-out images"
+            )
+        else:
+            _warn_no_metric_can_beat_chance(
+                f"{counts['heldout']} held-out images", ", whatever the mix of accepts and rejects"
+            )
     for name, path in summary["supplied"].items():
         typer.echo(f"  🔒 Scores frozen: {name} ({path}). A changed file stops bake-off.")
 
@@ -546,6 +554,29 @@ def _interactive() -> bool:
     return all(stream is not None and stream.isatty() for stream in (sys.stdin, sys.stdout))
 
 
+def _state_heldout_limit(rows: list[dict]) -> None:
+    """State what the held-out verdicts can show, before the one evaluation.
+
+    With few accepted or few rejected images even a high J can be inconclusive. Only the
+    verdicts are counted, no score is read. Call this once the verdicts are locked: before
+    that, the number could influence them. The Label screen does not show it for that reason.
+    """
+    typer.echo("")
+    accepts = sum(r["verdict"] == "ACCEPT" for r in rows)
+    rejects = len(rows) - accepts
+    if not leaderboard.perfect_agreement_beats_chance(accepts, rejects):
+        _warn_no_metric_can_beat_chance(
+            f"{accepts} accepted and {rejects} rejected held-out images"
+        )
+        return
+    half = len(rows) // 2
+    limit = round(leaderboard.largest_inconclusive_j(accepts, rejects), 2)
+    even = round(leaderboard.largest_inconclusive_j(half, len(rows) - half), 2)
+    comparison = f" With an even mix, the limit would be {even:.2f}." if even < limit else ""
+    typer.echo(f"  Held-out verdicts: {accepts} accepted and {rejects} rejected.")
+    typer.echo(f"  Any held-out J above {limit:.2f} beats chance.{comparison}")
+
+
 def _confirm_evaluation(conn, yes: bool) -> None:
     counts = store.label_counts(conn)
     missing = counts["samples"] - counts["labelled"]
@@ -601,6 +632,8 @@ def bake_off(
                 inputs.check(conn, directory)
                 if store.workflow(conn) == "prepared" and not _score_corpus(conn, directory):
                     raise typer.Exit(1)
+                # Imported verdicts were locked from the start, and scoring has locked the others.
+                _state_heldout_limit(store.rows_for_split(conn, "heldout"))
             report, status = bakeoff.run(conn, directory)
         except typer.Exit:
             # Click's Exit is a RuntimeError, and its reason has already been printed.

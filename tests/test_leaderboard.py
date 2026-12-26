@@ -390,3 +390,34 @@ class TestPerfectAgreement:
                 assert perfect.youden_j == 1
                 assert leaderboard.perfect_agreement_beats_chance(accepts, rejects) is \
                     perfect.beats_chance, (accepts, rejects)
+
+
+class TestLargestInconclusiveJ:
+    """The J above which every result beats chance, for given numbers of accepted and rejected images."""
+
+    MIXES = [(a, r) for a in range(1, 9) for r in range(1, 9)] + [(28, 2), (2, 28), (29, 1)]
+
+    def test_every_j_above_it_beats_chance_and_it_does_not(self):
+        for accepts, rejects in self.MIXES:
+            limit = leaderboard.largest_inconclusive_j(accepts, rejects)
+            results = [
+                leaderboard.j_interval(hits, accepts, correct, rejects)
+                for hits in range(accepts + 1)
+                for correct in range(rejects + 1)
+            ]
+            assert limit == max(j for j, low, _ in results if low <= 0), (accepts, rejects)
+            # The bake-off message and the report both print two decimals.
+            assert all(low > 0 for j, low, _ in results if round(j, 2) > round(limit, 2)), \
+                (accepts, rejects)
+
+    def test_it_is_one_exactly_when_no_metric_can_beat_chance(self):
+        for accepts, rejects in [*self.MIXES, (9, 1), (10, 1), (11, 1)]:
+            limit = leaderboard.largest_inconclusive_j(accepts, rejects)
+            possible = leaderboard.perfect_agreement_beats_chance(accepts, rejects)
+            assert (limit < 1) is possible, (accepts, rejects)
+
+    @pytest.mark.parametrize(("accepts", "rejects", "expected"), [
+        (15, 15, 1 / 3), (24, 6, 1 / 2), (28, 2, 23 / 28), (29, 1, 27 / 29),
+    ])
+    def test_uneven_verdicts_raise_it(self, accepts, rejects, expected):
+        assert leaderboard.largest_inconclusive_j(accepts, rejects) == pytest.approx(expected)
