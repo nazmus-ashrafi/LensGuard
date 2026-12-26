@@ -242,7 +242,9 @@ def create_app(project_root: Path, *, screen: Literal["label", "report"] = "repo
             "images": [
                 {
                     "sample_id": row["sample_id"],
-                    "filename": Path(row["image"]).name,
+                    # A name can reveal which model made the image, so it is withheld while
+                    # verdicts can change. The ID stays: verdicts and image URLs need it.
+                    "filename": Path(row["image"]).name if reason else None,
                     "thumbnail_url": "/api/images/" + quote(row["sample_id"], safe=""),
                     "verdict": row["verdict"],
                 }

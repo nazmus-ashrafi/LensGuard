@@ -283,7 +283,8 @@ export interface LabelCounts {
 export type Verdict = "accept" | "reject"
 
 export interface LabelQueue {
-  images: { sample_id: string; filename: string; thumbnail_url: string; verdict: Verdict | null }[]
+  /** `filename` is null until verdicts are locked, because a name can reveal the model. */
+  images: { sample_id: string; filename: string | null; thumbnail_url: string; verdict: Verdict | null }[]
   index: number
   page_size: number
   sample: QueuedSample | null

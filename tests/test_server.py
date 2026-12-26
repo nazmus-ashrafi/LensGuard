@@ -375,6 +375,24 @@ class TestTheLabelQueue:
         assert page["images"] == []
         assert page["sample"] is None
 
+    def test_file_names_are_withheld_until_verdicts_are_locked(self, labelling, unlabelled):
+        def names(page):
+            return [image["filename"] for image in page["images"]]
+
+        assert names(labelling.get("/api/label/queue").json()) == [None] * 4
+        for i in range(4):
+            page = labelling.post(f"/api/labels/u{i}", json={"verdict": "accept"}).json()
+            assert names(page) == [None] * 4
+        # Every image has a verdict now, but each verdict can still be changed.
+        assert names(labelling.get("/api/label/queue").json()) == [None] * 4
+
+        with db.open_ledger(unlabelled / db.DB_FILENAME) as conn:
+            store.add_score(conn, "u0", "clip", 0.42)
+            conn.commit()
+        page = labelling.get("/api/label/queue").json()
+        assert page["locked"] is True
+        assert names(page) == [f"u{i}.png" for i in range(4)]
+
     def test_queue_omits_rejection_reasons(self, labelling):
         assert "failure_tags" not in labelling.get("/api/label/queue").json()
 

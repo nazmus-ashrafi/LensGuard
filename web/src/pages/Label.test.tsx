@@ -25,7 +25,7 @@ const samples = [
 const QUEUE: LabelQueue = {
   sample: samples[0],
   images: samples.map(({ sample_id }) => ({
-    sample_id, filename: `${sample_id}.png`, thumbnail_url: `/api/images/${sample_id}`, verdict: null,
+    sample_id, filename: null, thumbnail_url: `/api/images/${sample_id}`, verdict: null,
   })),
   index: 0,
   page_size: 12,
@@ -83,9 +83,9 @@ describe("blind labelling", () => {
   it("🔴 shows no score, and says why", async () => {
     render(<Label />)
     await onFirstImage()
-    expect(screen.queryByText(/Candidate scores are not shown/)).toBeNull()
+    expect(screen.queryByText(/Candidate scores and file names are not shown/)).toBeNull()
     await userEvent.click(screen.getByRole("button", { name: "About blind labelling" }))
-    const notice = screen.getByText(/Candidate scores are not shown during labelling/).closest("p")
+    const notice = screen.getByText(/Candidate scores and file names are not shown during labelling/).closest("p")
     expect(notice).not.toBeNull()
 
     // Nothing that could be read as a score appears anywhere else on the screen. The
@@ -101,12 +101,38 @@ describe("blind labelling", () => {
       const { unmount } = render(<Label />)
       await onFirstImage()
       await userEvent.click(screen.getByRole("button", { name: "About blind labelling" }))
-      screen.getByText(/Candidate scores are not shown/)
+      screen.getByText(/Candidate scores and file names are not shown/)
       expect(screen.queryAllByText(
         "Images appear in a random order, drawn once when the project was prepared.",
       )).toHaveLength(sentences)
       unmount()
     }
+  })
+
+  it("🔴 shows no file name or image ID until verdicts are locked", async () => {
+    const named = ["dog-sdxl", "dog-blip_diffusion", "cat-sdxl"].map(sample_id => ({
+      sample_id, filename: `${sample_id}.png`, thumbnail_url: `/api/images/${sample_id}`, verdict: null,
+    }))
+    const queue: LabelQueue = {
+      ...QUEUE, index: 1, images: named,
+      sample: { sample_id: named[1].sample_id, prompt: null, has_reference: false },
+    }
+    mockServer(queue)
+    const { unmount } = render(<Label />)
+    await screen.findByRole("heading", { name: "Image 2" })
+    fireEvent.error(screen.getByAltText("Output"))
+    await userEvent.click(screen.getByRole("button", { name: "Queue" }))
+    screen.getByRole("button", { name: "Image 2, unlabelled, selected" })
+    // Image addresses need the ID. Nothing a person can read, hover over or hear may carry it,
+    // and that includes the message for an image that could not be loaded.
+    expect(document.body.innerHTML.replace(/ src="[^"]*"/g, "")).not.toMatch(/sdxl|blip_diffusion/)
+    unmount()
+
+    mockServer({ ...queue, locked: true, lock_reason: "Verdicts are locked because scoring has started." })
+    render(<Label />)
+    await screen.findByRole("heading", { name: "dog-blip_diffusion" })
+    await userEvent.click(screen.getByRole("button", { name: "Queue" }))
+    screen.getByRole("button", { name: "dog-blip_diffusion.png, unlabelled, selected" })
   })
 
   it("requests only the labelling queue — never the corpus or the report", async () => {
@@ -200,6 +226,7 @@ describe("image navigation", () => {
     expect(writes).toEqual([])
     fireEvent.error(screen.getByAltText("Reference"))
     expect(screen.getByText(/Reference image could not be loaded/)).toBeDefined()
+    expect(screen.getByText(/to see which file is missing or has changed/)).toBeDefined()
   })
 
   it("keeps fast navigation quiet and explains a slow image without writing", async () => {
@@ -261,7 +288,7 @@ describe("image navigation", () => {
     render(<Label />)
     await screen.findByText("a rubber duck at dusk")
     await userEvent.click(screen.getByRole("button", { name: "Queue" }))
-    await userEvent.click(screen.getByRole("button", { name: "a.png, accepted" }))
+    await userEvent.click(screen.getByRole("button", { name: "Image 1, accepted" }))
     await onFirstImage()
     expect(writes).toEqual([])
     await userEvent.keyboard("r")
@@ -292,15 +319,15 @@ describe("image navigation", () => {
     await userEvent.click(screen.getByRole("button", { name: "Queue" }))
     expect(screen.getByRole("button", { name: "Next page" }).hasAttribute("disabled")).toBe(true)
     await userEvent.keyboard("{ArrowDown}{ArrowUp}")
-    await screen.findByText("b.png")
+    await screen.findByText("Image 2")
     await userEvent.click(screen.getByRole("button", { name: "Next page" }))
-    await screen.findByText("c.png")
+    await screen.findByText("Image 3")
     await userEvent.click(screen.getByRole("button", { name: "Previous page" }))
-    await screen.findByText("a.png")
+    await screen.findByText("Image 1")
     await userEvent.keyboard("{ArrowRight}")
-    await screen.findByText("c.png")
+    await screen.findByText("Image 3")
     await userEvent.keyboard("{ArrowLeft}")
-    await screen.findByText("a.png")
+    await screen.findByText("Image 1")
     await userEvent.keyboard("{ArrowDown}{Enter}")
     await screen.findByText("a rubber duck at dusk")
     expect(writes).toEqual([])

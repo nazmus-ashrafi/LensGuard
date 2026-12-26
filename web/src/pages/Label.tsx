@@ -138,7 +138,7 @@ function Session({ data }: { data: LabelQueue }) {
           <span className="flex items-center gap-1 text-sm font-semibold text-silver-ink">
             <EyeOff size={16} /> Blind labelling
             <Help title="blind labelling">
-              <p>Candidate scores are not shown during labelling. This keeps human judgements independent.</p>
+              <p>Candidate scores and file names are not shown during labelling. This keeps human judgements independent.</p>
               {state.label_order === "random" && <p>Images appear in a random order, drawn once when the project was prepared.</p>}
               <p>{state.counts.verdicts.accept ?? 0} accepted · {state.counts.verdicts.reject ?? 0} rejected</p>
             </Help>
@@ -168,10 +168,18 @@ function Session({ data }: { data: LabelQueue }) {
           <code className="font-semibold">lensguard bake-off</code>.
         </p>
       )}
-      <h1 className="mb-5 text-2xl font-bold tracking-tight sm:text-[1.7rem]">{sample.prompt || sample.sample_id}</h1>
+      <h1 className="mb-5 text-2xl font-bold tracking-tight sm:text-[1.7rem]">
+        {sample.prompt || (state.locked ? sample.sample_id : `Image ${state.index + 1}`)}
+      </h1>
       <ImagePair id={sample.sample_id} reference={sample.has_reference}
         onReady={name => name === "Output" ? setImageReady(true) : setReferenceReady(true)}
         onFailure={name => setLoadError(name)} />
+      {loadError && !state.locked && (
+        <p className="text-center">
+          Restart <code className="font-semibold">lensguard label</code> to see which file is missing or has changed.
+          If it names none, the browser cannot display the image format.
+        </p>
+      )}
       {state.locked ? (
         <p className="text-center" aria-live="polite"><VerdictLabel verdict={verdict} /></p>
       ) : (

@@ -81,9 +81,9 @@ function Queue({ state, select }: QueueProps) {
         {page.images.map((image, offset) => {
           const index = start + offset
           const selected = index === state.index
-          const name = image.filename || image.sample_id
+          const name = page.locked ? image.filename || image.sample_id : `Image ${index + 1}`
           return (
-            <button key={image.sample_id} title={image.sample_id} type="button" ref={cursor === index ? active : null}
+            <button key={image.sample_id} title={page.locked ? image.sample_id : undefined} type="button" ref={cursor === index ? active : null}
               onFocus={() => setCursor(index)} onClick={() => { if (!loading) select(index) }}
               aria-current={selected} aria-label={`${name}, ${image.verdict ? image.verdict + "ed" : "unlabelled"}${selected ? ", selected" : ""}`}
               className={`flex min-w-0 items-center gap-3 rounded-xl border p-2 text-left focus-visible:outline-dashed ${selected ? "border-silver-edge bg-silver" : "hover:border-emerald-500 hover:bg-emerald-500/10"}`}>
