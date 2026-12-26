@@ -189,3 +189,32 @@ def test_import_needs_at_least_one_actual_score(tmp_path):
     result = runner.invoke(app, ["import", str(path)])
     assert result.exit_code == 1 and "dino_score" in result.output
     assert not (tmp_path / db.DB_FILENAME).exists()
+
+
+@pytest.mark.parametrize(("column", "candidates", "assumed"), [
+    ("dists", None, True),
+    ("LPIPS", None, True),  # names are case-sensitive, so this is not the built-in lpips
+    ("dists", "dists", True),
+    ("dists", "{name: dists, higher_is_better: false}", False),
+    ("dists", "{name: dists, higher_is_better: true}", False),
+    ("lpips", None, False),
+])
+def test_an_assumed_score_direction_is_stated(tmp_path, column, candidates, assumed):
+    """A distance read as higher-is-better gets a reversed threshold and no error."""
+    if candidates:
+        (tmp_path / "lensguard.yaml").write_text(
+            f"images: .\ncandidates:\n  - {candidates}\n", encoding="utf-8"
+        )
+    header = f"sample_id,image,split,verdict,{column}_score,{column}_score_snapshot"
+    rows = ["a,a.png,calibration,accept,0.1", "b,b.png,heldout,reject,0.9",
+            "c,c.png,calibration,reject,0.8", "d,d.png,heldout,accept,0.2"]
+    for row in rows:
+        (tmp_path / f"{row[0]}.png").write_bytes(row[0].encode())
+    csv = tmp_path / "scores.csv"
+    csv.write_text("\n".join([header, *(f"{row},v1" for row in rows)]), encoding="utf-8")
+    result = runner.invoke(app, ["import", str(csv), "--source", "Lab A"])
+    assert result.exit_code == 0, result.output
+    output = " ".join(result.output.split())
+    assert (f"No score direction is declared for {column}. Higher scores are read as better."
+            in output) is assumed
+    assert ("`higher_is_better: false`" in output) is assumed

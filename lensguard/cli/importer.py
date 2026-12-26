@@ -22,6 +22,7 @@ from pathlib import Path
 
 from lensguard import demo
 from lensguard import project as config_file
+from lensguard.candidates import registry
 from lensguard.cli import inputs
 from lensguard.ledger import store
 
@@ -209,6 +210,14 @@ def _check_both_sides(rows: list[dict], files: dict[str, str]) -> tuple[int, int
     return len(both["reference"]), len(sides)
 
 
+def _assumed_directions(candidates: dict[str, str], manifest: dict) -> list[str]:
+    """Metrics read as higher-is-better only because nothing states their direction."""
+    declared = {
+        c["name"] for c in manifest["config"].get("candidates", []) if "higher_is_better" in c
+    }
+    return [name for name in candidates if name not in declared and registry.get(name) is None]
+
+
 def load(
     conn: sqlite3.Connection, csv_path: Path, *, project: str, source: str | None = None
 ) -> dict:
@@ -272,4 +281,5 @@ def _load(conn, csv_path: Path, project: str, source: str | None, *, packaged: b
         "candidates": scores_written,
         "counts": store.counts(conn),
         "shared_references": shared,
+        "assumed_directions": _assumed_directions(candidates, manifest) if manifest else [],
     }
