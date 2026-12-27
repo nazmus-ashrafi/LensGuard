@@ -103,6 +103,27 @@ class Candidate:
             return False
         return not (self.needs_reference and not sample.get("reference"))
 
+    def prompt_tokens(self, prompts: list[str]) -> tuple[int, list[int]]:
+        """The most tokens this candidate can read of a prompt, and how many each prompt has.
+
+        A text model has a fixed number of positions, and a longer prompt stops the scorer with
+        an error. `prepare` asks here first, because `bake-off` would meet that error only after
+        the labelling. Both numbers include the tokens that mark the start and the end.
+
+        The limit is read from the model's configuration, because the settings can name another
+        checkpoint. The files are those that `prefetch` has downloaded.
+        """
+        from transformers import AutoConfig, AutoTokenizer  # noqa: PLC0415
+
+        from lensguard.config import quiet_checkpoint_reports  # noqa: PLC0415
+
+        files = {"revision": self.model_revision, "local_files_only": True}
+        with quiet_checkpoint_reports():
+            config = AutoConfig.from_pretrained(self.model_id, **files)
+            tokenizer = AutoTokenizer.from_pretrained(self.model_id, **files)
+            found = tokenizer(prompts, verbose=False)["input_ids"]
+        return config.text_config.max_position_embeddings, [len(tokens) for tokens in found]
+
     def score(
         self,
         image: Any,

@@ -157,6 +157,18 @@ def _read_verdicts(path: Path, images: list[Path]) -> dict[str, str]:
     return labels
 
 
+def _save_problems(root: Path, detail: str) -> Path:
+    """Write every problem to one file, for a list too long to read in the terminal."""
+    listing = root / PROBLEMS_FILENAME
+    try:
+        # Replaced on every failed run, so the list always matches the latest attempt.
+        with listing.open("w", encoding="utf-8") as report:
+            report.write(detail + "\n")
+    except OSError as exc:
+        raise PrepareError(f"{detail}\nCould not write {listing}: {exc}") from exc
+    return listing
+
+
 def _validate_images(root: Path, images: list[Path], metadata: dict, problems: list[str]) -> None:
     from PIL import Image
 
@@ -193,14 +205,8 @@ def _validate_images(root: Path, images: list[Path], metadata: dict, problems: l
         except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
             problems.append(f"{name} is unreadable: {exc}")
     if problems:
-        listing = root / PROBLEMS_FILENAME
         detail = "\n".join(problems)
-        try:
-            # Replaced on every failed run, so the list always matches the latest attempt.
-            with listing.open("w", encoding="utf-8") as report:
-                report.write(detail + "\n")
-        except OSError as exc:
-            raise PrepareError(f"{detail}\nCould not write {listing}: {exc}") from exc
+        listing = _save_problems(root, detail)
         raise PrepareError(
             f"Cannot prepare this image-to-image project. Nothing has been frozen.\n{detail}\n"
             f"Full list saved to {listing}"
@@ -421,6 +427,44 @@ def _check_candidate_inputs(config: Project, rows: list[Row], specs: dict) -> No
         )
 
 
+def _check_prompt_lengths(root: Path, config: Project, rows: list[Row], specs: dict) -> None:
+    """Refuse a prompt that a declared metric cannot read to its end.
+
+    The scorer would stop at it during `bake-off`, when neither the prompt nor the list of
+    metrics can change any more. The prompt is not cut instead: the metric would judge the
+    image by the beginning of the prompt, and the person labelling reads all of it.
+    """
+    metrics, images, problems, listed = [], set(), [], []
+    for name in (c.name for c in config.candidate_list):
+        candidate = registry.configured(name, specs)
+        # A local judge gets the prompt inside its question to Ollama, without this fixed limit.
+        if candidate is None or candidate.judge or not candidate.needs_prompt:
+            continue
+        limit, lengths = candidate.prompt_tokens([row.prompt for row in rows])
+        over = sorted((row.sample_id, n) for row, n in zip(rows, lengths, strict=True) if n > limit)
+        if not over:
+            continue
+        metrics.append(name)
+        images.update(sample_id for sample_id, _ in over)
+        problems.append(
+            f"{name} reads up to {limit} tokens of a prompt; {len(over)} "
+            f"{'image has' if len(over) == 1 else 'images have'} a longer one "
+            f"({_examples([f'{sample_id}: {n}' for sample_id, n in over])})."
+        )
+        listed += [f"{sample_id}: the prompt has {n} tokens, {name} reads up to {limit}"
+                   for sample_id, n in over]
+    if not metrics:
+        return
+    listing = _save_problems(root, "\n".join(listed))
+    raise PrepareError(
+        "Cannot prepare this project. Nothing has been frozen.\n" + "\n".join(problems) + "\n"
+        f"A token is a word or a part of a word. Shorten "
+        f"{'this prompt' if len(images) == 1 else 'these prompts'} in {config.metadata}, or "
+        f"remove {' and '.join(metrics)} from lensguard.yaml.\n"
+        f"Full list saved to {listing}"
+    )
+
+
 def refuse_prepared(conn, project_root: Path) -> None:  # noqa: ANN001 - sqlite3.Connection
     """Refuse to prepare a project twice, and name the command that comes next instead.
 
@@ -505,7 +549,9 @@ def prepare(
             specs = judges.describe(config.candidate_list)
         except judges.JudgeError as exc:
             raise PrepareError(str(exc)) from exc
-    _check_candidate_inputs(config, [by_id[sample_id] for sample_id, _ in keys], specs)
+    in_use = [by_id[sample_id] for sample_id, _ in keys]
+    _check_candidate_inputs(config, in_use, specs)
+    _check_prompt_lengths(project_root, config, in_use, specs)
 
     assignment = splitter.assign(
         keys,
