@@ -14,15 +14,17 @@ import sys
 from importlib.metadata import PackageNotFoundError, version
 
 import pytest
+from click import unstyle
 from PIL import Image
 from typer.testing import CliRunner
 
 from lensguard import Gate
+from lensguard.candidates import registry
 from lensguard.cli import bakeoff, inputs, main
 from lensguard.cli.main import app
 from lensguard.core import artifact, deployment
 from lensguard.ledger import db, store
-from tests.test_prepare import build
+from tests.test_prepare import build, verdict_project
 
 
 @pytest.fixture
@@ -1240,3 +1242,23 @@ class TestTheConfigCannotDriftPastPrepare:
         # and nothing to download either, since its scores arrived in the CSV.
         with db.open_ledger(tmp_path / "lensguard.db") as conn:
             assert store.prepared_snapshots(conn) == {}
+
+
+def test_a_metric_that_fails_stops_bake_off_before_held_out_is_read(tmp_path, monkeypatch):
+    def score(self, image, *, prompt=None, reference=None):  # noqa: ANN001, ARG001
+        if prompt == "23":
+            raise RuntimeError("out of memory")
+        return 0.5
+
+    monkeypatch.setattr(main, "_report_availability", lambda names: True)
+    monkeypatch.setattr(registry.Candidate, "score", score)
+    verdict_project(tmp_path)
+    runner = CliRunner()
+    assert runner.invoke(app, ["prepare", str(tmp_path)]).exit_code == 0
+    result = runner.invoke(app, ["bake-off", str(tmp_path), "--yes"])
+    assert result.exit_code == 1
+    assert "✗ lpips could not score 23: RuntimeError: out of memory" in unstyle(result.output)
+    assert "Held-out verdicts" not in result.output
+    assert not (tmp_path / "lensguard.json").exists()
+    with db.open_ledger(tmp_path / "lensguard.db") as ledger:
+        assert not store.holdout_queries(ledger)

@@ -195,9 +195,13 @@ def score_corpus(
                 value = candidate.score(
                     image, prompt=sample["prompt"], reference=reference
                 )
-            except judges.JudgeError as exc:
+            except ImportError:
+                raise  # `bake-off` says how to install a missing dependency.
+            except Exception as exc:  # noqa: BLE001 — every failure here is the user's to see
+                # A judge's message is written for the user. Any other one needs its type to be read.
+                kind = "" if isinstance(exc, judges.JudgeError) else f"{type(exc).__name__}: "
                 raise ScoringError(
-                    f"{candidate.name} could not score {sample['sample_id']}: {exc}"
+                    f"{candidate.name} could not score {sample['sample_id']}: {kind}{exc}"
                 ) from exc
             if value is None:
                 skipped += 1
