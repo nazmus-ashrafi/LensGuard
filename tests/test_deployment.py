@@ -42,7 +42,7 @@ def client_for(root: Path):
 
 
 def selection(report, name):
-    return {"run_id": report["run_id"], "candidate": name, "acknowledged": True}
+    return {"run_id": report["run_id"], "candidate": name}
 
 
 @pytest.mark.parametrize("name", ["lpips", "dino"])
@@ -83,7 +83,7 @@ def test_export_preserves_the_report_and_pass_direction(frozen, tmp_path, name, 
 def test_export_rejects_unqualified_stale_and_overridden_requests(frozen, tmp_path):
     client = client_for(tmp_path)
     for changes in [{"candidate": "flat"}, {"candidate": "missing"}, {"run_id": "other"},
-                    {"threshold": 0.3}, {"acknowledged": False}, {"higher_is_better": True}]:
+                    {"threshold": 0.3}, {"higher_is_better": True}]:
         response = client.post("/api/gate", json=selection(frozen, "dino") | changes)
         assert response.status_code in (409, 422)
     assert not (tmp_path / "lensguard-gate.json").exists()

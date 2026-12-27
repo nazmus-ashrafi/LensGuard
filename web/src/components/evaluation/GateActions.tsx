@@ -5,16 +5,16 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { GateGuide } from "./GateGuide"
+import { HeldOutMeter, MeterScale, Verdict } from "./HeldOutMeter"
 
 function rule(entry: LeaderboardEntry, higher: boolean) {
-  return entry.rating_rule ?? `Pass at or ${higher ? "above" : "below"} ${entry.threshold}`
+  return entry.rating_rule ?? `Pass at or ${higher ? "above" : "below"} ${entry.threshold?.toFixed(4)}`
 }
 
 export function GateActions({ report, root }: { report: Report; root: string }) {
   const [state, setState] = useState(report.deployment)
   const [dialog, setDialog] = useState<"select" | "guide" | null>(null)
   const [choice, setChoice] = useState("")
-  const [confirmed, setConfirmed] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
 
@@ -27,17 +27,16 @@ export function GateActions({ report, root }: { report: Report; root: string }) 
 
   function openSelect() {
     setChoice("")
-    setConfirmed(false)
     setError("")
     setDialog("select")
   }
 
   async function save() {
-    if (!choice || !confirmed || !report.run_id || saving) return
+    if (!choice || !report.run_id || saving) return
     setSaving(true)
     setError("")
     try {
-      const result = await exportGate(report.run_id, choice, confirmed)
+      const result = await exportGate(report.run_id, choice)
       setState(result)
       setDialog(result.selected ? "guide" : null)
     } catch (err) {
@@ -77,34 +76,28 @@ export function GateActions({ report, root }: { report: Report; root: string }) 
                 well its inputs fit your application. Choices follow the project’s order.
                 Choosing the highest held-out J tends to overstate that candidate’s performance.
               </DialogDescription>
-              <RadioGroup aria-label="Eligible candidates" value={choice} onValueChange={name => {
-                setChoice(name)
-                setConfirmed(false)
-              }} disabled={saving}>
+              <RadioGroup aria-label="Eligible candidates" value={choice} onValueChange={setChoice} disabled={saving}>
                 {entries.map(e => (
-                  <label key={e.candidate} className="flex cursor-pointer items-center gap-3 rounded-lg border p-3 has-[[aria-checked=true]]:border-blue-600 has-[[aria-checked=true]]:bg-blue-500/5">
-                    <RadioGroupItem value={e.candidate} aria-label={e.candidate} />
-                    <span className="min-w-0 flex-1 break-words">
-                      <strong className="font-mono text-sm">{e.candidate}</strong>
-                      <span className="block text-xs text-muted-foreground">{rule(e, state.directions[e.candidate])}</span>
-                      <span className="block text-xs text-muted-foreground">
-                        Held-out J {signed(e.heldout.youden_j)} · 95% CI [{signed(e.heldout.j_low)}, {signed(e.heldout.j_high)}]
-                      </span>
+                  <label key={e.candidate} className="block cursor-pointer space-y-2 rounded-xl border p-4 hover:bg-muted/40 has-[[aria-checked=true]]:border-blue-600 has-[[aria-checked=true]]:bg-blue-500/5">
+                    <span className="flex items-center gap-3">
+                      <RadioGroupItem value={e.candidate} aria-label={e.candidate} />
+                      <strong className="min-w-0 flex-1 text-lg break-words">{e.candidate}</strong>
+                      <span className="text-sm"><Verdict p={e.heldout} /></span>
+                    </span>
+                    <span className="block"><MeterScale /><HeldOutMeter p={e.heldout} /></span>
+                    <span className="flex flex-wrap justify-between gap-x-6 gap-y-1 text-sm text-muted-foreground tabular-nums">
+                      <span>J <strong className="text-foreground">{signed(e.heldout.youden_j)}</strong> · 95% CI {signed(e.heldout.j_low)} to {signed(e.heldout.j_high)}</span>
+                      <span>{rule(e, state.directions[e.candidate])}</span>
                     </span>
                   </label>
                 ))}
               </RadioGroup>
               <p className="text-sm">This creates <code>{filename}</code> in the project folder.
-                The threshold stays fixed. Studio will not replace this file if you change your mind.</p>
-              <label className="flex items-start gap-2 text-sm">
-                <input type="checkbox" className="mt-1" checked={confirmed} disabled={!choice || saving}
-                  onChange={event => setConfirmed(event.target.checked)} />
-                This is my choice. LensGuard has not identified a preferred candidate.
-              </label>
+                The threshold stays fixed.</p>
               {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
               <div className="flex flex-wrap justify-end gap-2">
                 <Button variant="outline" disabled={saving} onClick={() => setDialog(null)}>Cancel</Button>
-                <Button disabled={!confirmed || !choice || !report.run_id || saving} onClick={save}>
+                <Button disabled={!choice || !report.run_id || saving} onClick={save}>
                   {saving ? "Writing gate file…" : "Export selected gate"}
                 </Button>
               </div>

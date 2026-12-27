@@ -45,7 +45,6 @@ STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 class GateSelection(BaseModel, extra="forbid", strict=True):
     run_id: str
     candidate: str
-    acknowledged: bool
 
 
 class LabelBody(BaseModel):
@@ -215,8 +214,6 @@ def create_app(project_root: Path, *, screen: Literal["label", "report"] = "repo
             run = store.latest_run(conn)
             if not run or run["run_id"] != body.run_id:
                 raise HTTPException(409, "The saved run changed. Refresh the report.")
-            if not body.acknowledged:
-                raise HTTPException(422, "Confirm that this is your own selection.")
             return deployment.export(project_root, json.loads(run["metrics"]), body.candidate)
         except (artifact.ArtifactError, OSError) as exc:
             raise HTTPException(409, str(exc)) from exc

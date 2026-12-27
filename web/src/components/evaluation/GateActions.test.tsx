@@ -9,7 +9,7 @@ const report = {
   run_id: "saved-run",
   deployment: { directions, selected: null, error: null },
   leaderboard: ["lpips", "dino", "excluded"].map(candidate => ({
-    candidate, threshold: 0.5, heldout: {},
+    candidate, threshold: 0.5, heldout: { youden_j: 0.7, j_low: 0.26, j_high: 0.92 },
   })),
 } as unknown as Report
 
@@ -18,28 +18,24 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it("requires a deliberate choice and fresh confirmation, then sends only the saved run and choice", async () => {
+it("preselects nothing, then sends only the saved run and choice", async () => {
   const user = userEvent.setup()
   const request = vi.fn().mockResolvedValue(Response.json({ directions, selected: "lpips", error: null }))
   vi.stubGlobal("fetch", request)
   render(<GateActions report={report} root="/project" />)
   await user.click(screen.getByText("Select a gate"))
   const submit = screen.getByText("Export selected gate")
-  const confirm = screen.getByRole("checkbox")
   expect(screen.queryByRole("radio", { name: "excluded" })).toBeNull()
   expect(screen.queryByRole("radio", { checked: true })).toBeNull()
   expect(submit.hasAttribute("disabled")).toBe(true)
   await user.click(screen.getByRole("radio", { name: "dino" }))
-  await user.click(confirm)
   await user.click(screen.getByRole("radio", { name: "lpips" }))
-  expect(submit.hasAttribute("disabled")).toBe(true)
   expect(request).not.toHaveBeenCalled()
-  await user.click(confirm)
   await user.click(submit)
   expect(request).toHaveBeenCalledTimes(1)
   expect(request.mock.calls[0][0]).toBe("/api/gate")
   expect(JSON.parse(request.mock.calls[0][1].body)).toEqual({
-    candidate: "lpips", acknowledged: true, run_id: "saved-run",
+    candidate: "lpips", run_id: "saved-run",
   })
   expect((await screen.findByText(/Gate.load/, { selector: "code" })).textContent).toContain("lensguard-gate.json")
 })
@@ -61,7 +57,6 @@ it("previews the workflow without writing or carrying a cancelled selection forw
   await user.click(screen.getByText("How to use a gate"))
   await user.click(screen.getByRole("button", { name: "Select a gate" }))
   await user.click(screen.getByRole("radio", { name: "dino" }))
-  await user.click(screen.getByRole("checkbox"))
   await user.click(screen.getByText("Cancel"))
   await user.click(screen.getByText("Select a gate"))
   expect(screen.queryByRole("radio", { checked: true })).toBeNull()

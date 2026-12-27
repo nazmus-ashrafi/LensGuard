@@ -330,8 +330,8 @@ export const submitLabel = (
   body: { verdict: Verdict },
 ) => post<LabelQueue>(`/api/labels/${encodeURIComponent(sampleId)}`, body)
 
-export const exportGate = (runId: string, candidate: string, acknowledged: boolean) =>
-  post<Deployment>("/api/gate", { run_id: runId, candidate, acknowledged })
+export const exportGate = (runId: string, candidate: string) =>
+  post<Deployment>("/api/gate", { run_id: runId, candidate })
 
 export async function getReport(): Promise<Report | null> {
   try {
