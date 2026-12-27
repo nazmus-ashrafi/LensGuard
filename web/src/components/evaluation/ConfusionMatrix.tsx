@@ -42,7 +42,7 @@ export function Rate({ entry, samples, sensitivity }: Evidence & { sensitivity: 
 }
 
 export function ConfusionMatrix({ samples, entry }: Evidence) {
-  const [split, setSplit] = useState<keyof typeof splits>("all")
+  const [split, setSplit] = useState<keyof typeof splits>("heldout")
   const scoped = samples.filter(s => split === "all" || s.split === split)
   const scored = scoped.filter(s => typeof s.gate?.[entry.candidate] === "boolean")
   const missing = scoped.length - scored.length
