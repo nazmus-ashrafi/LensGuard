@@ -6,7 +6,7 @@ import type { Report } from "@/lib/api"
 import { Provenance } from "./Provenance"
 
 const report = {
-  corpus: { label_provenance: "studio", all_labels_blind: true, split_freeze: null },
+  corpus: { label_provenance: "studio", all_labels_blind: true, split_freeze: null, calibration: 84, heldout: 36 },
   leaderboard: [
     { candidate: "clip", model_snapshot: "openai/clip-vit-base-patch32@3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268" },
     { candidate: "clipi", model_snapshot: null },
@@ -91,4 +91,18 @@ it("states a random order only when the project recorded one", () => {
     "Collected in the Label screen, in a random order.",
   )
   expect(sentence({ all_labels_blind: false })).toBe("Collected in the Label screen.")
+})
+
+it.each([
+  ["reference", "reference image"],
+  ["prompt", "prompt"],
+  ["scene", "the column `scene`"],
+])("states that the split was grouped by %s", (group_by, words) => {
+  renderPanel({
+    ...report,
+    corpus: { ...report.corpus, split_freeze: { seed: 42, grouped: true, group_by, units: 120, groups: 40 } },
+  } as unknown as Report)
+  expect(screen.getByText("Frozen split").nextElementSibling?.textContent).toBe(
+    `84 calibration and 36 held-out images. Random seed 42. Grouped by ${words}: 120 images in 40 groups.`,
+  )
 })

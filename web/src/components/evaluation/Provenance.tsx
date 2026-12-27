@@ -43,6 +43,12 @@ function scoreVersion(report: Report, { candidate, model_snapshot: snapshot }: L
   return origin === "supplied" ? revision : `${snapshot.slice(0, at)} ${revision}`
 }
 
+/** The terminal names the grouping in the same words. */
+function groupedBy(name: string | null) {
+  if (name === "reference") return "reference image"
+  return name === "prompt" ? name : `the column \`${name}\``
+}
+
 /**
  * Shows what differs between runs: where the verdicts and scores came from, the frozen split
  * and the software versions. The calculation rules are identical in every report, so they stay saved
@@ -59,6 +65,7 @@ export function Provenance({ report }: { report: Report }) {
     ["scikit-learn", versions?.["scikit-learn"]],
   ]
   const split = corpus.split_freeze
+  const sizes = `${corpus.calibration} calibration and ${corpus.heldout} held-out images`
   const verdicts = verdictSource(report)
 
   return (
@@ -73,8 +80,8 @@ export function Provenance({ report }: { report: Report }) {
           {verdicts && <><dt>Verdicts</dt><dd className="max-w-prose">{verdicts}</dd></>}
           {split && <>
             <dt>Frozen split</dt>
-            <dd className="max-w-prose">Random seed {split.seed}. {split.grouped
-              ? `Grouped by ${split.group_by}: ${split.units} images in ${split.groups} groups.`
+            <dd className="max-w-prose">{sizes}. Random seed {split.seed}. {split.grouped
+              ? `Grouped by ${groupedBy(split.group_by)}: ${split.units} images in ${split.groups} groups.`
               : "Images were split individually."}</dd>
           </>}
           {report.leaderboard.length > 0 && <>
