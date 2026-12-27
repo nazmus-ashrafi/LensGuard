@@ -376,6 +376,16 @@ def _prompts_on_both_sides(split_of: dict[str, str], by_id: dict[str, Row]) -> t
     return sum(len(set(found)) > 1 for found in repeated), len(repeated)
 
 
+def _references_on_both_sides(
+    split_of: dict[str, str], by_id: dict[str, Row], files: dict[str, str]
+) -> tuple[int, int]:
+    """How many reference images, compared by content, are on both sides, and how many exist."""
+    sides: dict[str, set[str]] = {}
+    for sample_id, side in split_of.items():
+        sides.setdefault(files[by_id[sample_id].reference], set()).add(side)
+    return sum(len(found) > 1 for found in sides.values()), len(sides)
+
+
 def _check_candidate_inputs(config: Project, rows: list[Row], specs: dict) -> None:
     """Refuse now if a declared candidate could not score every image.
 
@@ -590,6 +600,7 @@ def prepare(
         "groups": assignment.groups,
         "grouped": assignment.grouped,
         "group_by": grouped_by,
+        "shared_references": _references_on_both_sides(assignment.split_of, by_id, manifest["files"]),
         "shared_prompts": _prompts_on_both_sides(assignment.split_of, by_id),
         "seed": seed,
         "supplied": {name: candidate.scores for name, candidate in from_files.items()},

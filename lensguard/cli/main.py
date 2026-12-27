@@ -387,6 +387,9 @@ def _print_prepare(summary: dict, ledger_path: Path) -> None:
             "    Each group stays on one side of the split.",
             fg=typer.colors.BRIGHT_BLACK,
         )
+    shared, references = summary["shared_references"]
+    if shared:
+        typer.echo(f"\n  ⓘ Reference images on both sides of the split: {shared} of {references}")
     shared, repeated = summary["shared_prompts"]
     if shared:
         typer.echo(f"\n  ⓘ Repeated prompts on both sides of the split: {shared} of {repeated}")

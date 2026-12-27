@@ -823,7 +823,7 @@ class TestMistakesFoundOnlyAfterLabellingAreRefusedFirst:
 
 def test_prepare_reports_grouping_without_the_interval_caveat(tmp_path, monkeypatch):
     """No interval exists at prepare. The caveat appears beside the intervals instead."""
-    duck_corpus(tmp_path, prompts=4)
+    paired_corpus(tmp_path, [(i, f"edit {i // 3}") for i in range(12)])
     (tmp_path / "lensguard.yaml").write_text(
         "images: ./images\nmetadata: ./metadata.csv\ncandidates:\n  - dino\n", encoding="utf-8"
     )
@@ -863,6 +863,39 @@ def test_prepare_counts_repeated_prompts_on_both_sides(tmp_path, monkeypatch, pa
     both = sum(len(found) == 2 for found in repeated)
     assert both > 0
     assert f"Repeated prompts on both sides of the split: {both} of {len(repeated)}\n" in result.output
+
+
+# Ten reference images with three outputs each. The declared column groups by something else.
+SUBJECTS_ACROSS_REFERENCES = [(i % 10, f"prompt {i}") for i in range(30)]
+
+
+@pytest.mark.parametrize("group_by", ["subject", "reference"])
+def test_prepare_counts_reference_images_on_both_sides(tmp_path, monkeypatch, group_by):
+    """🔴 A declared grouping column is obeyed, so what it separates has to be stated."""
+    paired_corpus(tmp_path, SUBJECTS_ACROSS_REFERENCES)
+    photo = [content for content, _ in SUBJECTS_ACROSS_REFERENCES]
+    values = [i // 3 for i in range(30)] if group_by == "subject" else photo
+    with (tmp_path / "metadata.csv").open("w", newline="", encoding="utf-8") as fh:
+        csv.writer(fh).writerows([
+            ("filename", "prompt", "reference", "group"),
+            *((f"s{i:02d}.png", f"prompt {i}", f"refs/s{i:02d}.png", f"g{values[i]}") for i in range(30)),
+        ])
+    (tmp_path / "lensguard.yaml").write_text(
+        "images: images\nmetadata: metadata.csv\nsplit: {group_by: group}\ncandidates: [dino]\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(main, "_report_availability", lambda names: True)
+    result = CliRunner().invoke(main.app, ["prepare", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    with db.open_ledger(tmp_path / db.DB_FILENAME) as conn:
+        both = on_both_sides(conn, photo)
+    if group_by == "reference":
+        assert both == 0
+        assert "both sides" not in result.output
+    else:
+        assert 0 < both < 10
+        # The same line as `import`, with every reference image in use as the total.
+        assert f"Reference images on both sides of the split: {both} of 10\n" in result.output
 
 
 class TestTooSmallToBeatChance:
