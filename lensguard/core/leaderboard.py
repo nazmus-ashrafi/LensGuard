@@ -126,25 +126,6 @@ def perfect_agreement_beats_chance(accepts: int, rejects: int) -> bool:
     return j_interval(accepts, accepts, rejects, rejects)[1] > 0
 
 
-def largest_inconclusive_j(accepts: int, rejects: int) -> float:
-    """The largest J on these counts whose interval still reaches zero.
-
-    Every J above it beats chance, by the strict rule of `Performance.beats_chance`. Some
-    lower values can too, because J combines two rates and one J can come from several
-    results. It is 1 exactly when `perfect_agreement_beats_chance` is False. Both classes
-    must be present, as for `j_interval`.
-    """
-    largest, correct = 0.0, rejects
-    for hits in range(accepts + 1):
-        j, low, _ = j_interval(hits, accepts, correct, rejects)
-        while low > 0:
-            # One more hit never lowers the low end, so `correct` never has to rise again.
-            correct -= 1
-            j, low, _ = j_interval(hits, accepts, correct, rejects)
-        largest = max(largest, j)
-    return largest
-
-
 def heldout_can_beat_chance(total: int) -> bool:
     """Whether some mix of verdicts over `total` held-out images lets perfect agreement beat chance.
 

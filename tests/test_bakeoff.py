@@ -964,11 +964,11 @@ class TestEvidenceChecksStopBeforeHeldOut:
 
 
 class TestWhatTheHeldOutVerdictsCanShow:
-    """Before the one evaluation, `bake-off` states what the held-out verdicts can show.
+    """Before the one evaluation, `bake-off` states how many held-out images were accepted and rejected.
 
     With few accepted or few rejected images even a high J can be inconclusive. `prepare`
     cannot say so for verdicts given in the Studio, because it runs before labelling. The
-    number waits for the lock: before it, verdicts could be changed to get an easier limit.
+    counts wait for the lock: before it, verdicts could be changed to get a more even mix.
     """
 
     @staticmethod
@@ -988,11 +988,12 @@ class TestWhatTheHeldOutVerdictsCanShow:
         assert result.exit_code == 0, result.output
         return result.output
 
-    def test_an_uneven_mix_states_its_limit_and_that_of_an_even_mix(self, tmp_path):
-        output = self.run(tmp_path, 28, 2)
+    @pytest.mark.parametrize(("accepts", "rejects"), [(28, 2), (15, 15)])
+    def test_both_counts_are_stated_before_the_results(self, tmp_path, accepts, rejects):
+        output = self.run(tmp_path, accepts, rejects)
         assert (
-            "  Held-out verdicts: 28 accepted and 2 rejected.\n"
-            "  Any held-out J above 0.82 beats chance. With an even mix, the limit would be 0.33.\n"
+            f"  Held-out verdicts: {accepts} accepted and {rejects} rejected.\n"
+            "  With few accepted or few rejected images, even a high J can be inconclusive.\n"
         ) in output
         assert output.index("evaluated only once") < output.index("Held-out verdicts")
         assert output.index("Held-out verdicts") < output.index("95% CI")
@@ -1022,20 +1023,15 @@ class TestWhatTheHeldOutVerdictsCanShow:
 
         monkeypatch.setattr(store, "workflow", lambda _conn: "prepared")
         monkeypatch.setattr(main, "_score_corpus", score)
-        monkeypatch.setattr(main, "_state_heldout_limit",
+        monkeypatch.setattr(main, "_state_heldout_verdicts",
                             lambda rows: steps.append(store.label_lock_reason(conn)))
         self.bake_off(root)
         assert steps == ["scored", "Verdicts are locked because scoring has started or results were imported."]
 
-    def test_an_even_mix_has_nothing_to_compare(self, tmp_path):
-        output = self.run(tmp_path, 15, 15)
-        assert "Any held-out J above 0.33 beats chance.\n" in output
-        assert "even mix" not in output
-
     def test_a_mix_no_metric_can_beat_chance_on_is_a_warning_and_not_a_stop(self, tmp_path):
         output = self.run(tmp_path, 9, 1)
         assert "With 9 accepted and 1 rejected held-out images, no metric can beat chance" in output
-        assert "Any held-out J above" not in output
+        assert "even a high J can be inconclusive" not in output
 
     def test_a_stored_result_does_not_repeat_it(self, tmp_path):
         self.run(tmp_path, 28, 2)

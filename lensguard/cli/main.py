@@ -568,12 +568,12 @@ def _interactive() -> bool:
     return all(stream is not None and stream.isatty() for stream in (sys.stdin, sys.stdout))
 
 
-def _state_heldout_limit(rows: list[dict]) -> None:
-    """State what the held-out verdicts can show, before the one evaluation.
+def _state_heldout_verdicts(rows: list[dict]) -> None:
+    """State how many held-out images were accepted and rejected, before the one evaluation.
 
     With few accepted or few rejected images even a high J can be inconclusive. Only the
     verdicts are counted, no score is read. Call this once the verdicts are locked: before
-    that, the number could influence them. The Label screen does not show it for that reason.
+    that, the counts could influence them. The Label screen shows only the project's totals.
     """
     typer.echo("")
     accepts = sum(r["verdict"] == "ACCEPT" for r in rows)
@@ -583,12 +583,8 @@ def _state_heldout_limit(rows: list[dict]) -> None:
             f"{accepts} accepted and {rejects} rejected held-out images"
         )
         return
-    half = len(rows) // 2
-    limit = round(leaderboard.largest_inconclusive_j(accepts, rejects), 2)
-    even = round(leaderboard.largest_inconclusive_j(half, len(rows) - half), 2)
-    comparison = f" With an even mix, the limit would be {even:.2f}." if even < limit else ""
     typer.echo(f"  Held-out verdicts: {accepts} accepted and {rejects} rejected.")
-    typer.echo(f"  Any held-out J above {limit:.2f} beats chance.{comparison}")
+    typer.echo("  With few accepted or few rejected images, even a high J can be inconclusive.")
 
 
 def _confirm_evaluation(conn, yes: bool) -> None:
@@ -647,7 +643,7 @@ def bake_off(
                 if store.workflow(conn) == "prepared" and not _score_corpus(conn, directory):
                     raise typer.Exit(1)
                 # Imported verdicts were locked from the start, and scoring has locked the others.
-                _state_heldout_limit(store.rows_for_split(conn, "heldout"))
+                _state_heldout_verdicts(store.rows_for_split(conn, "heldout"))
             report, status = bakeoff.run(conn, directory)
         except typer.Exit:
             # Click's Exit is a RuntimeError, and its reason has already been printed.
