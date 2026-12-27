@@ -41,6 +41,8 @@
   --silver: #e1e5eb;
   --silver-edge: #969da9;
   --silver-ink: #292e37;
+  /* The words that name what is shown: Prompt, Reference, Output. */
+  --caption: oklch(0.4800 0.0650 255);
   --font-serif: Georgia, serif;
   --font-mono: Fira Code, monospace;
   --radius: 0.35rem;
@@ -100,6 +102,7 @@
   --silver: #303338;
   --silver-edge: #636872;
   --silver-ink: #e4e9f1;
+  --caption: oklch(0.7700 0.0600 255);
   --font-serif: Georgia, serif;
   --font-mono: Fira Code, monospace;
   --radius: 0.35rem;
@@ -123,6 +126,7 @@
   --color-silver: var(--silver);
   --color-silver-edge: var(--silver-edge);
   --color-silver-ink: var(--silver-ink);
+  --color-caption: var(--caption);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);

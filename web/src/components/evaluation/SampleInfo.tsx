@@ -1,4 +1,5 @@
 import type { SampleDetails } from "@/lib/api"
+import { Prompt } from "@/components/ImagePair"
 import { ScoreBadge } from "@/components/ScoreBadge"
 
 export function SampleInfo({ details }: { details: SampleDetails }) {
@@ -6,7 +7,7 @@ export function SampleInfo({ details }: { details: SampleDetails }) {
   const provenance = Object.entries(metadata)
   return (
     <div className="space-y-2.5 text-sm">
-      {prompt && <p className="leading-snug text-foreground">{prompt}</p>}
+      {prompt && <p className="leading-snug text-foreground"><Prompt text={prompt} /></p>}
 
       <div className="flex flex-wrap items-center gap-1.5">
         <Verdict verdict={verdict} />

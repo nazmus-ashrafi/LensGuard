@@ -10,7 +10,7 @@ import { useAsync } from "@/lib/useAsync"
 import { ErrorNote } from "@/components/ErrorNote"
 import { Check, ChevronLeft, ChevronRight, EyeOff, LoaderCircle, X } from "lucide-react"
 import { HeaderActions } from "@/components/Layout"
-import { ImagePair } from "@/components/ImagePair"
+import { ImagePair, Prompt } from "@/components/ImagePair"
 import { Help } from "@/components/Help"
 import { LabelList, VerdictLabel } from "@/components/LabelList"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -169,7 +169,8 @@ function Session({ data }: { data: LabelQueue }) {
         </p>
       )}
       <h1 className="mb-5 text-2xl font-bold tracking-tight sm:text-[1.7rem]">
-        {sample.prompt || (state.locked ? sample.sample_id : `Image ${state.index + 1}`)}
+        {sample.prompt ? <Prompt text={sample.prompt} />
+          : state.locked ? sample.sample_id : `Image ${state.index + 1}`}
       </h1>
       <ImagePair id={sample.sample_id} reference={sample.has_reference}
         onReady={name => name === "Output" ? setImageReady(true) : setReferenceReady(true)}

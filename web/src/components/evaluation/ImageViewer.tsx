@@ -4,7 +4,7 @@ import { imageUrl, referenceUrl, reportSampleDetails, scoreOf, type LeaderboardE
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
 import { Help } from "@/components/Help"
-import { ImagePair, Selected } from "@/components/ImagePair"
+import { ImagePair, Prompt, Selected } from "@/components/ImagePair"
 import { SampleInfo } from "./SampleInfo"
 
 type ViewerProps = {
@@ -91,7 +91,7 @@ function Viewer({ samples, entry, title, split, help }: ViewerProps) {
         </div>
         <div ref={panel} className="min-w-0 flex-1 overflow-auto p-4 lg:p-6">
           <div className="mx-auto flex min-h-full max-w-[max(36rem,calc(188svh-500px))] flex-col justify-center gap-4">
-            {sample.prompt && <h3 className="text-lg font-semibold">{sample.prompt}</h3>}
+            {sample.prompt && <h3 className="text-lg font-semibold"><Prompt text={sample.prompt} /></h3>}
             <ImagePair id={sample.sample_id} reference={Boolean(sample.reference)} />
             <div className="text-sm">
               {sample.split === "heldout" ? "Held-out" : "Calibration"} · {entry.candidate} score {score ?? "unavailable"}

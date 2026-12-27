@@ -99,7 +99,7 @@ function ImageFigure({ name, src, onReady, onFailure }: Events & { name: ImageNa
   return (
     <figure className="min-w-0">
       <figcaption className="mb-2 flex flex-wrap items-center justify-between gap-1 font-medium">
-        {name}
+        <span className="font-semibold text-caption">{name}</span>
         {size && <span className="flex items-center gap-1 text-xs tabular-nums text-muted-foreground">
           {size.width} × {size.height} <ZoomIn aria-hidden size={14} />
         </span>}
@@ -130,6 +130,10 @@ export function ImagePair({ id, reference, ...events }: Events & { id: string; r
       <ImageFigure name="Output" src={imageUrl(id)} {...events} />
     </div>
   )
+}
+
+export function Prompt({ text }: { text: string }) {
+  return <><span className="text-caption">Prompt:</span> {text}</>
 }
 
 export function Selected() {
