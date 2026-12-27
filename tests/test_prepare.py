@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -896,6 +897,25 @@ def test_prepare_counts_reference_images_on_both_sides(tmp_path, monkeypatch, gr
         assert 0 < both < 10
         # The same line as `import`, with every reference image in use as the total.
         assert f"Reference images on both sides of the split: {both} of 10\n" in result.output
+
+
+def test_prepare_colours_a_message_by_its_kind(tmp_path, monkeypatch):
+    """Green for what LensGuard does by itself, yellow for what the researcher has to weigh."""
+    paired_corpus(tmp_path, SUBJECTS_ACROSS_REFERENCES)
+    with (tmp_path / "metadata.csv").open("w", newline="", encoding="utf-8") as fh:
+        csv.writer(fh).writerows([
+            ("filename", "prompt", "reference", "group"),
+            *((f"s{i:02d}.png", f"prompt {i % 10}", f"refs/s{i:02d}.png", f"g{i // 3}") for i in range(30)),
+        ])
+    (tmp_path / "lensguard.yaml").write_text(
+        "images: images\nmetadata: metadata.csv\nsplit: {group_by: group}\ncandidates: [dino]\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(main, "_report_availability", lambda names: True)
+    output = CliRunner().invoke(main.app, ["prepare", str(tmp_path)], color=True).output
+    for colour, text in ((32, "Split frozen"), (32, "Grouped by group"),
+                         (33, "Reference images on both sides"), (33, "Repeated prompts on both sides")):
+        assert re.search(rf"\x1b\[{colour}m[^\x1b]*{text}", output), text
 
 
 class TestTooSmallToBeatChance:

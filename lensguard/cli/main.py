@@ -357,9 +357,10 @@ def _print_prepare(summary: dict, ledger_path: Path) -> None:
     counts = summary["counts"]
     typer.echo(f"\n  Scanned {summary['found']} images  ·  {summary['matched']} matched metadata")
 
-    typer.echo(
+    typer.secho(
         f"\n  🔒 Split frozen: {counts['calibration']} calibration / "
-        f"{counts['heldout']} held-out  (seed {summary['seed']})"
+        f"{counts['heldout']} held-out  (seed {summary['seed']})",
+        fg=typer.colors.GREEN,
     )
     if summary["imported_verdicts"]:
         typer.echo(f"  Imported and locked {summary['sampled']} verdicts after freezing the split.")
@@ -385,14 +386,14 @@ def _print_prepare(summary: dict, ledger_path: Path) -> None:
             f"\n  ⓘ Grouped by {summary['group_by']}: {summary['sampled']} images in "
             f"{summary['groups']} groups.\n"
             "    Each group stays on one side of the split.",
-            fg=typer.colors.BRIGHT_BLACK,
+            fg=typer.colors.GREEN,
         )
     shared, references = summary["shared_references"]
     if shared:
-        typer.echo(f"\n  ⓘ Reference images on both sides of the split: {shared} of {references}")
+        typer.secho(f"\n  ⓘ Reference images on both sides of the split: {shared} of {references}", fg=typer.colors.YELLOW)
     shared, repeated = summary["shared_prompts"]
     if shared:
-        typer.echo(f"\n  ⓘ Repeated prompts on both sides of the split: {shared} of {repeated}")
+        typer.secho(f"\n  ⓘ Repeated prompts on both sides of the split: {shared} of {repeated}", fg=typer.colors.YELLOW)
 
     typer.echo(f"\n  Ledger → {ledger_path}")
     if not summary["imported_verdicts"]:
@@ -456,7 +457,7 @@ def import_corpus(
     ))
     shared, references = summary["shared_references"]
     if shared:
-        typer.echo(f"  ⓘ Reference images on both sides of the split: {shared} of {references}")
+        typer.secho(f"  ⓘ Reference images on both sides of the split: {shared} of {references}", fg=typer.colors.YELLOW)
     total = summary["samples"]
     if summary["candidates"]:
         typer.echo("\n  scored:")
@@ -609,7 +610,7 @@ def _confirm_evaluation(conn, yes: bool) -> None:
         typer.echo(f"Imported verdicts are locked.{local}")
     else:
         typer.echo("Scoring locks verdicts.")
-    typer.echo("Held-out data can be evaluated only once.")
+    typer.secho("Held-out data can be evaluated only once.", fg=typer.colors.GREEN)
     if yes:
         return
     if not _interactive():
@@ -792,7 +793,7 @@ def _print_report(report: dict, *, status: bakeoff.ExportStatus, out: Path) -> N
         typer.secho(
             "  Nothing changed since the last run — showing the stored result.\n"
             "  Held-out data was not evaluated again.",
-            fg=typer.colors.BRIGHT_BLACK,
+            fg=typer.colors.GREEN,
         )
         typer.echo("")
 
@@ -803,9 +804,10 @@ def _print_report(report: dict, *, status: bakeoff.ExportStatus, out: Path) -> N
     frozen = corpus.get("split_freeze")
     if frozen and frozen["grouped"]:
         # A fact about this run; what it means for the intervals is stated in the README.
-        typer.echo(
+        typer.secho(
             f"  Split grouped by {frozen['group_by']}: {frozen['units']} images in "
-            f"{frozen['groups']} groups."
+            f"{frozen['groups']} groups.",
+            fg=typer.colors.GREEN,
         )
     typer.echo("")
 

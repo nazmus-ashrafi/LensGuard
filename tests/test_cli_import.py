@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import pytest
 from click import unstyle
 from typer.testing import CliRunner
@@ -162,6 +163,16 @@ def test_a_reference_image_on_both_sides_is_only_counted(tmp_path, references, l
     result = write_four(tmp_path, references=references)
     assert result.exit_code == 0, result.output
     assert line in result.output if line else "both sides" not in result.output
+
+
+def test_import_and_bake_off_colour_a_message_by_its_kind(tmp_path):
+    write_four(tmp_path, references=("r.png", "s.png", "copy-of-r.png", "t.png"))
+    (tmp_path / db.DB_FILENAME).unlink()
+    commands = (["import", str(tmp_path / "scores.csv")], *[["bake-off", str(tmp_path), "--yes"]] * 2)
+    output = "".join(runner.invoke(app, command, color=True).output for command in commands)
+    for colour, text in ((33, "Reference images on both sides"), (32, "Held-out data can be evaluated only once"),
+                         (32, "Held-out data was not evaluated again")):
+        assert re.search(rf"\x1b\[{colour}m[^\x1b]*{text}", output), text
 
 
 def test_completeness_precedes_declaration_consistency(tmp_path):
