@@ -185,29 +185,35 @@ def _manifest(path: Path, rows: list[dict], candidates: dict[str, str]) -> dict:
     return manifest
 
 
-def _check_both_sides(rows: list[dict], files: dict[str, str]) -> tuple[int, int]:
-    """Refuse an output image listed on both sides of the split.
+def _check_repeated_outputs(rows: list[dict], files: dict[str, str]) -> None:
+    """Refuse an output image listed in more than one row.
 
-    The threshold would be tested on an image it was fitted on. Files are compared by content,
-    so a copy under another name counts as the same image. A reference image on both sides is
-    only counted, because published datasets share some. Returns that count and the total.
+    Its rows could carry different verdicts, and could fall on both sides of the split, where a
+    threshold would be tested on an image it was fitted on. Files are compared by content, so a
+    copy under another name counts as the same image.
     """
-    both = {}
-    for field in ("image", "reference"):
-        sides: dict[str, dict[str, int]] = {}
-        for line, row in enumerate(rows, 2):
-            if row.get(field):
-                sides.setdefault(files[row[field]], {}).setdefault(row["split"], line)
-        both[field] = [lines for lines in sides.values() if len(lines) > 1]
-    if both["image"]:
-        lines, count = sorted(both["image"][0].values()), len(both["image"])
-        images = "1 output image is" if count == 1 else f"{count} output images are"
+    lines: dict[str, list[int]] = {}
+    for line, row in enumerate(rows, 2):
+        lines.setdefault(files[row["image"]], []).append(line)
+    repeated = [found for found in lines.values() if len(found) > 1]
+    if repeated:
+        images = "1 output image is" if len(repeated) == 1 else f"{len(repeated)} output images are"
         raise CorpusError(
-            f"{images} in both calibration and held-out, for example in rows {lines[0]} and "
-            f"{lines[1]}. A threshold must be tested on images it was not fitted on. Keep each "
-            "output image in one split."
+            f"{images} listed more than once, for example in rows {repeated[0][0]} and "
+            f"{repeated[0][1]}. Keep one row for each output image."
         )
-    return len(both["reference"]), len(sides)
+
+
+def _references_on_both_sides(rows: list[dict], files: dict[str, str]) -> tuple[int, int]:
+    """How many reference images are on both sides of the split, and how many there are.
+
+    Only counted, because published datasets share some. Files are compared by content.
+    """
+    sides: dict[str, set[str]] = {}
+    for row in rows:
+        if row.get("reference"):
+            sides.setdefault(files[row["reference"]], set()).add(row["split"])
+    return sum(len(found) > 1 for found in sides.values()), len(sides)
 
 
 def _assumed_directions(candidates: dict[str, str], manifest: dict) -> list[str]:
@@ -242,7 +248,10 @@ def _load(conn, csv_path: Path, project: str, source: str | None, *, packaged: b
     default = (source or "").strip()
     _validate_rows(rows, candidates, default)
     manifest = None if packaged else _manifest(csv_path, rows, candidates)
-    shared = _check_both_sides(rows, manifest["files"]) if manifest else (0, 0)
+    shared = (0, 0)
+    if manifest:
+        _check_repeated_outputs(rows, manifest["files"])
+        shared = _references_on_both_sides(rows, manifest["files"])
     declarations = _score_declarations(rows, candidates, default)
     reserved = RESERVED | set(candidates.values()) | {
         f"{column}_{field}" for column in candidates.values() for field in ("source", "snapshot")

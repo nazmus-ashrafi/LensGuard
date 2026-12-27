@@ -610,6 +610,18 @@ def test_verdict_errors_leave_no_split(tmp_path, conn, change):
     assert store.workflow(conn) is None
 
 
+@pytest.mark.parametrize(("kept", "message"), [
+    (39, "verdicts.csv lacks 1 verdict, including 0.png."),
+    (38, "verdicts.csv lacks 2 verdicts, including 0.png."),
+])
+def test_missing_verdicts_are_counted(tmp_path, conn, kept, message):
+    path = verdict_project(tmp_path)
+    path.write_text("".join(path.read_text().splitlines(keepends=True)[:kept + 1]))
+    with pytest.raises(prepare.PrepareError, match=re.escape(message)):
+        prepare.prepare(conn, main.config_file.load(tmp_path / "lensguard.yaml"),
+                        project_root=tmp_path)
+
+
 def test_one_class_import_stays_frozen_without_scoring(tmp_path, conn, monkeypatch):
     path = verdict_project(tmp_path)
     path.write_text(path.read_text().replace("accept", "reject"))

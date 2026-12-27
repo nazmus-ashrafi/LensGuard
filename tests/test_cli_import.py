@@ -131,10 +131,11 @@ def test_invalid_rows_name_the_field_and_allow_retry(tmp_path, field, value):
 
 
 def write_four(tmp_path, *, last="d.png", references=("", "", "", "")):
-    """Four scored images, one per split and verdict. Two copies stand beside them."""
+    """Four scored images, one per split and verdict. Three copies stand beside them."""
     for name in ("a", "b", "c", "d", "r", "s", "t"):
         (tmp_path / f"{name}.png").write_bytes(name.encode())
     (tmp_path / "copy-of-a.png").write_bytes(b"a")
+    (tmp_path / "copy-of-c.png").write_bytes(b"c")
     (tmp_path / "copy-of-r.png").write_bytes(b"r")
     rows = [("a", "calibration", "a.png", "accept"), ("b", "calibration", "b.png", "reject"),
             ("c", "heldout", "c.png", "accept"), ("d", "heldout", last, "reject")]
@@ -146,12 +147,18 @@ def write_four(tmp_path, *, last="d.png", references=("", "", "", "")):
     return runner.invoke(app, ["import", str(path)])
 
 
-@pytest.mark.parametrize("last", ["a.png", "copy-of-a.png"])
-def test_an_output_image_on_both_sides_is_refused(tmp_path, last):
-    """🔴 By name or by content. A threshold would be tested on an image it was fitted on."""
+@pytest.mark.parametrize(("last", "rows"), [
+    ("a.png", "2 and 5"), ("copy-of-a.png", "2 and 5"), ("c.png", "4 and 5"), ("copy-of-c.png", "4 and 5"),
+])
+def test_an_output_image_in_two_rows_is_refused(tmp_path, last, rows):
+    """🔴 By name or by content, on both sides of the split or on one.
+
+    On both sides, a threshold would be tested on an image it was fitted on. On one side, the image
+    would count twice, here with opposite verdicts.
+    """
     result = write_four(tmp_path, last=last)
     assert result.exit_code == 1
-    assert "1 output image is in both calibration and held-out, for example in rows 2 and 5" in result.output
+    assert f"1 output image is listed more than once, for example in rows {rows}." in result.output
     assert not (tmp_path / db.DB_FILENAME).exists()
 
 

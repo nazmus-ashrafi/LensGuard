@@ -152,7 +152,8 @@ def _read_verdicts(path: Path, images: list[Path]) -> dict[str, str]:
     except (OSError, UnicodeError, csv.Error) as exc:
         raise PrepareError(f"Cannot read {path.name}: {exc}") from exc
     if remaining:
-        raise PrepareError(f"{path.name} lacks {len(remaining)} verdicts, including {min(remaining)}.")
+        count = "1 verdict" if len(remaining) == 1 else f"{len(remaining)} verdicts"
+        raise PrepareError(f"{path.name} lacks {count}, including {min(remaining)}.")
     return labels
 
 
