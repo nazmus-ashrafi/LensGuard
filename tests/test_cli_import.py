@@ -237,3 +237,18 @@ def test_an_assumed_score_direction_is_stated(tmp_path, column, candidates, assu
     assert (f"No score direction is declared for {column}. Higher scores are read as better."
             in output) is assumed
     assert ("`higher_is_better: false`" in output) is assumed
+
+
+def test_the_score_counts_line_up_whatever_the_length_of_a_name(tmp_path):
+    names = ["clip", "a-metric-with-a-long-name"]
+    rows = ["sample_id,split,image,verdict," + ",".join(f"{n}_score,{n}_score_snapshot" for n in names)]
+    for i in range(12):
+        (tmp_path / f"{i}.png").write_bytes(bytes([i]))
+        verdict = "accept" if i % 2 else "reject"
+        rows.append(f"{i},{'heldout' if i > 7 else 'calibration'},{i}.png,{verdict},0.{i},v1,0.{i},v1")
+    (tmp_path / "corpus.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    result = runner.invoke(app, ["import", str(tmp_path / "corpus.csv"), "--source", "Lab A"])
+    assert result.exit_code == 0, result.output
+    lines = [line for line in unstyle(result.output).splitlines() if re.fullmatch(r"    \S+ +12", line)]
+    assert len(lines) == 2
+    assert len({len(line) for line in lines}) == 1, lines

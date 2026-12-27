@@ -461,9 +461,10 @@ def import_corpus(
     total = summary["samples"]
     if summary["candidates"]:
         typer.echo("\n  scored:")
+        width = max(12, *map(len, summary["candidates"]))
         for candidate, n in sorted(summary["candidates"].items()):
             note = "" if n == total else f"   ← only {n} of {total}"
-            typer.echo(f"    {candidate:<12} {n:>4}{note}")
+            typer.echo(f"    {candidate:<{width}} {n:>4}{note}")
     if summary["assumed_directions"]:
         names = ", ".join(summary["assumed_directions"])
         typer.secho(
@@ -499,26 +500,27 @@ def _score_corpus(conn, project_root: Path) -> bool:  # noqa: ANN001 - sqlite3.C
     except scoring.ScoringError as exc:
         typer.secho(f"✗ {exc}", fg=typer.colors.RED)
         return False
+    width = max(20, *map(len, names))
 
     def started(candidate, pending: int) -> None:
         if pending == 0:
             done = (f"already read from {candidate.scores}" if candidate.scores
                     else "already scored — nothing to recompute")
-            typer.secho(f"  {candidate.name:<20} {done}", fg=typer.colors.BRIGHT_BLACK)
+            typer.secho(f"  {candidate.name:<{width}} {done}", fg=typer.colors.BRIGHT_BLACK)
             return
         if candidate.scores:
             typer.echo(
-                f"  {candidate.name:<20} reading {pending} supplied scores from {candidate.scores}"
+                f"  {candidate.name:<{width}} reading {pending} supplied scores from {candidate.scores}"
             )
             return
         # Named before the work starts (so a long pass is legible while it runs, not only
         # in hindsight) and finished with a newline: loading a checkpoint prints its own
         # progress bar, and sharing a line with it garbles both. Same shape as the weight
         # fetch above.
-        typer.echo(f"  {candidate.name:<20} scoring {pending} images")
+        typer.echo(f"  {candidate.name:<{width}} scoring {pending} images")
         if ":" in candidate.name:
             typer.secho(
-                f"  {'':<20} waiting for Ollama — the first response may load the model",
+                f"  {'':<{width}} waiting for Ollama — the first response may load the model",
                 fg=typer.colors.BRIGHT_BLACK,
             )
 
@@ -527,7 +529,7 @@ def _score_corpus(conn, project_root: Path) -> bool:  # noqa: ANN001 - sqlite3.C
         # when the first request loads a model, so LensGuard deliberately predicts no time.
         percent = completed * 100 // total
         typer.echo(
-            f"\r  {'':<20} processed {completed}/{total} images ({percent:>3}%)",
+            f"\r  {'':<{width}} processed {completed}/{total} images ({percent:>3}%)",
             nl=completed == total,
         )
 
@@ -536,9 +538,9 @@ def _score_corpus(conn, project_root: Path) -> bool:  # noqa: ANN001 - sqlite3.C
             return
         # Elapsed is retrospective; the progress percentage above never pretends it is an ETA.
         minutes, seconds = divmod(int(result.seconds), 60)
-        typer.secho(f"  {'':<20} done ({minutes}:{seconds:02d})", fg=typer.colors.GREEN)
+        typer.secho(f"  {'':<{width}} done ({minutes}:{seconds:02d})", fg=typer.colors.GREEN)
         if result.reason:
-            typer.secho(f"  {'':<20} ⚠ {result.reason}", fg=typer.colors.YELLOW)
+            typer.secho(f"  {'':<{width}} ⚠ {result.reason}", fg=typer.colors.YELLOW)
 
     typer.echo("")
     try:

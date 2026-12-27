@@ -12,6 +12,7 @@ import json
 import re
 
 import pytest
+from click import unstyle
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
@@ -372,3 +373,20 @@ def test_import_refuses_a_configuration_with_a_scores_file(tmp_path):
     assert result.exit_code == 1, result.output
     assert "scores file" in result.output
     assert not (tmp_path / db.DB_FILENAME).exists()
+
+
+def test_the_progress_lines_up_below_a_long_metric_name(tmp_path, monkeypatch):
+    name = "a-metric-with-a-rather-long-name"
+    scores_project(tmp_path, entry=(
+        f"  - name: {name}\n    scores: mymetric.csv\n    higher_is_better: true\n"
+    ), extra="verdicts: verdicts.csv\n")
+    (tmp_path / "verdicts.csv").write_text("filename,verdict\n" + "".join(
+        f"{i}.png,{'accept' if i % 2 else 'reject'}\n" for i in range(N)
+    ), encoding="utf-8")
+    assert prepare_cli(tmp_path, monkeypatch).exit_code == 0
+    result = CliRunner().invoke(main.app, ["bake-off", str(tmp_path), "--yes"])
+    assert result.exit_code == 0, result.output
+    lines = unstyle(result.output).replace("\r", "\n").splitlines()
+    starts = {word: next(line.index(word) for line in lines if word in line)
+              for word in ("reading", "processed", "done (")}
+    assert len(set(starts.values())) == 1, starts
