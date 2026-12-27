@@ -1027,7 +1027,7 @@ class TestWhatTheHeldOutVerdictsCanShow:
         monkeypatch.setattr(main, "_score_corpus", score)
         monkeypatch.setattr(main, "_state_heldout_verdicts",
                             lambda rows: steps.append(store.label_lock_reason(conn)))
-        self.bake_off(root)
+        assert "Scoring locks verdicts." in self.bake_off(root).output
         assert steps == ["scored", "Verdicts are locked because scoring has started or results were imported."]
 
     def test_a_mix_no_metric_can_beat_chance_on_is_a_warning_and_not_a_stop(self, tmp_path):

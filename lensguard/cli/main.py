@@ -607,6 +607,8 @@ def _confirm_evaluation(conn, yes: bool) -> None:
         computed = any("scores" not in c for c in manifest["config"]["candidates"])
         local = " LensGuard will compute the scores locally." if computed else ""
         typer.echo(f"Imported verdicts are locked.{local}")
+    elif store.workflow(conn) == "imported":
+        typer.echo("Imported verdicts are locked.")
     else:
         typer.echo("Scoring locks verdicts.")
     typer.secho("Held-out data can be evaluated only once.", fg=typer.colors.GREEN)

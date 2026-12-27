@@ -172,6 +172,14 @@ def test_a_reference_image_on_both_sides_is_only_counted(tmp_path, references, l
     assert line in result.output if line else "both sides" not in result.output
 
 
+def test_bake_off_says_that_imported_verdicts_are_locked_already(tmp_path):
+    """The import locked them, and no score is computed that could lock them now."""
+    assert write_four(tmp_path).exit_code == 0
+    output = runner.invoke(app, ["bake-off", str(tmp_path), "--yes"]).output
+    assert "Imported verdicts are locked.\n" in output
+    assert "Scoring locks verdicts" not in output
+
+
 def test_import_and_bake_off_colour_a_message_by_its_kind(tmp_path):
     write_four(tmp_path, references=("r.png", "s.png", "copy-of-r.png", "t.png"))
     (tmp_path / db.DB_FILENAME).unlink()
