@@ -45,8 +45,9 @@ def build(tmp_path, images: dict[str, str | None], *, references: bool = True):
     """
     (tmp_path / "images").mkdir(exist_ok=True)
     (tmp_path / "refs").mkdir(exist_ok=True)
-    for name in images:
-        Image.new("RGB", (4, 4)).save(tmp_path / "images" / name)
+    for i, name in enumerate(images):
+        # Every output differs in content: one output image cannot be listed under two names.
+        Image.new("RGB", (4, 4), (i, 0, 0)).save(tmp_path / "images" / name)
         Image.new("RGB", (4, 4)).save(tmp_path / "refs" / name)
     columns = ["filename", "prompt"] + (["reference"] if references else [])
     with (tmp_path / "metadata.csv").open("w", newline="", encoding="utf-8") as fh:
@@ -191,7 +192,7 @@ class TestGroupingIsOnByDefault:
     def test_a_declared_group_by_column_wins(self, tmp_path, conn):
         (tmp_path / "images").mkdir()
         for i in range(8):
-            Image.new("RGB", (4, 4)).save(tmp_path / "images" / f"s{i}.png")
+            Image.new("RGB", (4, 4), (i, 0, 0)).save(tmp_path / "images" / f"s{i}.png")
         (tmp_path / "refs").mkdir(exist_ok=True)
         rows = ["filename,prompt,reference,subject"]
         for i in range(8):
@@ -408,6 +409,49 @@ class TestInputsAreValidatedBeforeAnythingIsFrozen:
             prepare.prepare(conn, config(), project_root=tmp_path)
         assert store.counts(conn)["samples"] == 0
         assert store.split_freeze(conn) is None
+
+
+class TestOneOutputImageUnderTwoNames:
+    """🔴 A copy could be judged twice, or test a threshold on an image it was fitted on."""
+
+    def test_every_copy_is_named_and_nothing_is_frozen(self, tmp_path, monkeypatch):
+        build(tmp_path, {f"s{i:02d}.png": f"prompt {i}" for i in range(20)})
+        folder = tmp_path / "images"
+        for original, copy in (("s03", "s11"), ("s03", "s17"), ("s05", "s06")):
+            (folder / f"{copy}.png").write_bytes((folder / f"{original}.png").read_bytes())
+        (tmp_path / "lensguard.yaml").write_text(
+            "images: images\nmetadata: metadata.csv\ncandidates: [dino]\n", encoding="utf-8"
+        )
+        monkeypatch.setattr(main, "_report_availability", lambda names: True)
+        result = CliRunner().invoke(main.app, ["prepare", str(tmp_path)])
+        assert result.exit_code == 1
+        assert "Nothing has been frozen" in result.output
+        assert "Same output image: images/s03.png, images/s11.png, images/s17.png\n" in result.output
+        assert "Same output image: images/s05.png, images/s06.png\n" in result.output
+        assert result.output.count("Same output image") == 2
+        with db.open_ledger(tmp_path / db.DB_FILENAME) as conn:
+            assert store.split_freeze(conn) is None
+            assert store.counts(conn)["samples"] == 0
+
+    def test_copies_that_would_stay_on_one_side_are_refused_too(self, tmp_path, conn):
+        """They would count one image twice, whichever side it is on."""
+        duck_corpus(tmp_path, prompts=10)
+        folder = tmp_path / "images"
+        (folder / "p04_1.png").write_bytes((folder / "p04_0.png").read_bytes())
+        with pytest.raises(prepare.PrepareError, match="images/p04_0.png, images/p04_1.png"):
+            prepare.prepare(conn, config(), project_root=tmp_path)
+        assert store.split_freeze(conn) is None
+
+    def test_a_copy_outside_the_sample_is_not_refused(self, tmp_path):
+        build(tmp_path, {f"s{i:02d}.png": f"prompt {i}" for i in range(20)})
+        with db.open_ledger(tmp_path / "first.db") as conn:
+            prepare.prepare(conn, config(sample=10), project_root=tmp_path)
+            used = {row["sample_id"] for row in conn.execute("SELECT sample_id FROM samples")}
+        chosen, left_out = min(used), min({f"s{i:02d}" for i in range(20)} - used)
+        folder = tmp_path / "images"
+        (folder / f"{left_out}.png").write_bytes((folder / f"{chosen}.png").read_bytes())
+        with db.open_ledger(tmp_path / "second.db") as conn:
+            assert prepare.prepare(conn, config(sample=10), project_root=tmp_path)["sampled"] == 10
 
 
 class TestMetadataTravels:
@@ -642,16 +686,16 @@ def test_ollama_project_freezes_the_rubric_and_model(tmp_path, conn, monkeypatch
     model = {"name": "test:local", "digest": "original"}
     replies = {"tags": {"models": [model]}, "show": {"capabilities": ["vision"]},
                "version": {"version": "test"}}
-    messages = []
+    messages, rated = [], []
 
     def respond(endpoint, payload=None):
         if endpoint != "chat":
             return replies[endpoint]
         message = payload["messages"][0]
         messages.append(message)
-        assert [base64.b64decode(x) for x in message["images"]] == [
-            (tmp_path / folder / "0.png").read_bytes() for folder in ("refs", "images")
-        ]
+        reference, output = (base64.b64decode(x) for x in message["images"])
+        assert reference == (tmp_path / "refs" / "0.png").read_bytes()
+        rated.append(output)
         return {"model": "test:local", "done": True, "done_reason": "stop",
                 "message": {"content": "1 or 2" if change == "reply" else "3"}}
 
@@ -685,6 +729,7 @@ def test_ollama_project_freezes_the_rubric_and_model(tmp_path, conn, monkeypatch
     assert entry["rating_rule"] in result.output
     assert report["samples"][0]["ratings"]["ollama:test:local"] == 3
     assert len(messages) == 40
+    assert sorted(rated) == sorted(p.read_bytes() for p in (tmp_path / "images").iterdir())
     monkeypatch.setattr(judges, "_request", lambda *_: pytest.fail("historical model call"))
     assert runner.invoke(main.app, args).exit_code == 0
     assert len(store.holdout_queries(conn)) == 1
@@ -749,7 +794,7 @@ class TestMistakesFoundOnlyAfterLabellingAreRefusedFirst:
         rows = ["filename,prompt,reference,subject"]
         for i, subject in enumerate(subjects):
             for folder in ("images", "refs"):
-                Image.new("RGB", (4, 4)).save(tmp_path / folder / f"s{i}.png")
+                Image.new("RGB", (4, 4), (i, 0, 0)).save(tmp_path / folder / f"s{i}.png")
             rows.append(f"s{i}.png,prompt {i},refs/s{i}.png,{subject}")
         (tmp_path / "metadata.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
 

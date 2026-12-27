@@ -347,6 +347,25 @@ def _default_groups(rows: list[Row], root: Path) -> tuple[str, dict[str, str | N
     return "prompt", {row.sample_id: row.prompt for row in rows}
 
 
+def _check_repeated_outputs(rows: list[Row], files: dict[str, str]) -> None:
+    """Refuse one output image listed under two names.
+
+    Its copies could be given different verdicts, and could fall on both sides of the split,
+    where a threshold would be tested on an image it was fitted on. Files are compared by
+    content. Images that `sample` leaves out are not compared.
+    """
+    names: dict[str, list[str]] = {}
+    for row in rows:
+        names.setdefault(files[row.image], []).append(row.image)
+    copies = sorted(sorted(found) for found in names.values() if len(found) > 1)
+    if copies:
+        raise PrepareError(
+            "Cannot prepare this project. Nothing has been frozen.\n"
+            + "\n".join(f"Same output image: {', '.join(found)}" for found in copies)
+            + "\nKeep one file of each, and remove the others with their rows in the CSV files."
+        )
+
+
 def _prompts_on_both_sides(split_of: dict[str, str], by_id: dict[str, Row]) -> tuple[int, int]:
     """How many repeated prompts the split separated, and how many repeat at all."""
     sides: dict[str, list[str]] = {}
@@ -498,6 +517,7 @@ def prepare(
     labels = {}
     try:
         manifest = inputs.capture(project_root, files, names, workflow="prepared", config=config)
+        _check_repeated_outputs([by_id[sample_id] for sample_id, _ in keys], manifest["files"])
         if config.verdicts is not None:
             labels = _read_verdicts(project_root / config.verdicts, images)
             name = config.verdicts.as_posix()
