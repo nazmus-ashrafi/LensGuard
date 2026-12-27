@@ -177,7 +177,8 @@ def test_import_and_bake_off_colour_a_message_by_its_kind(tmp_path):
     (tmp_path / db.DB_FILENAME).unlink()
     commands = (["import", str(tmp_path / "scores.csv")], *[["bake-off", str(tmp_path), "--yes"]] * 2)
     output = "".join(runner.invoke(app, command, color=True).output for command in commands)
-    for colour, text in ((33, "Reference images on both sides"), (32, "Held-out data can be evaluated only once"),
+    for colour, text in ((33, "Reference images on both sides"), (33, "No score direction is declared for x"),
+                         (32, "Held-out data can be evaluated only once"),
                          (32, "Held-out data was not evaluated again")):
         assert re.search(rf"\x1b\[{colour}m[^\x1b]*{text}", output), text
 

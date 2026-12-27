@@ -466,10 +466,11 @@ def import_corpus(
             typer.echo(f"    {candidate:<12} {n:>4}{note}")
     if summary["assumed_directions"]:
         names = ", ".join(summary["assumed_directions"])
-        typer.echo(
+        typer.secho(
             f"\n  ⓘ No score direction is declared for {names}. Higher scores are read as better.\n"
             "    If lower scores are better, set `higher_is_better: false` for the metric in\n"
-            "    lensguard.yaml and import again into a new project folder."
+            "    lensguard.yaml and import again into a new project folder.",
+            fg=typer.colors.YELLOW,
         )
     typer.echo("\n  Run `lensguard bake-off` to evaluate the imported scores.\n")
 
