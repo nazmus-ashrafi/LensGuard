@@ -1,0 +1,52 @@
+LPIPS calibration weights attribution
+=====================================
+
+The files in this folder hold the calibration weights of LPIPS 0.1, the numbers with which
+LPIPS combines the layers of an image network. LensGuard loads one of them to compute the
+`lpips` metric. The calculation itself is that of the `lpips` package.
+
+  Source        lpips 0.1.4, folder weights/v0.1
+  Package       https://pypi.org/project/lpips/0.1.4/
+  Project       https://github.com/richzhang/PerceptualSimilarity
+  Paper         "The Unreasonable Effectiveness of Deep Features as a Perceptual
+                Metric", Zhang et al., CVPR 2018
+
+SHA-256 of the original files:
+
+  alex.pth      df73285e35b22355a2df87cdb6b70b343713b667eddbda73e1977e0c860835c0
+  vgg.pth       a78928a0af1e5f0fcb1f3b9e8f8c3a2a5a3de244d830ad5c1feddc79b8432868
+  squeeze.pth   4a5350f23600cb79923ce65bb07cbf57dca461329894153e05a1346bd531cf76
+
+Changes made by LensGuard
+-------------------------
+
+The numbers are unchanged. They are stored as NumPy arrays, because PyTorch 2.16 refuses the
+format of the original files by default. The layers are named `0`, `1` and so on instead of
+`lin0`, `lin1` and so on.
+
+License of the original files
+-----------------------------
+
+Copyright (c) 2018, Richard Zhang, Phillip Isola, Alexei A. Efros, Eli Shechtman, Oliver Wang
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

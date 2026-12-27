@@ -87,7 +87,7 @@ jobs:
       # Stage 2 — the wheel, which carries that bundle via the hatch `artifacts` glob.
       - name: Build the wheel
         run: uv build --wheel
-      - name: Assert the Studio and demo data shipped inside the wheel
+      - name: Assert the Studio, demo data and LPIPS weights shipped inside the wheel
         run: |
           python - <<'PY'
           import glob, zipfile
@@ -101,6 +101,11 @@ jobs:
               "lensguard/demo/manifest.json",
               "lensguard/demo/NOTICE",
               "lensguard/demo/LICENSE-DREAMBENCH-PLUS",
+              # The `lpips` metric cannot be computed without these.
+              "lensguard/candidates/lpips_weights/alex.npz",
+              "lensguard/candidates/lpips_weights/vgg.npz",
+              "lensguard/candidates/lpips_weights/squeeze.npz",
+              "lensguard/candidates/lpips_weights/NOTICE",
           ):
               assert required in names, f"{required} missing from {whl}!"
           n = sum(x.startswith("lensguard/static/") for x in names)

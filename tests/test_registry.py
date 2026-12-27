@@ -241,7 +241,7 @@ class TestPrefetch:
         monkeypatch.setattr(metrics, "_lpips", None)
         monkeypatch.setattr(lpips, "LPIPS", constructor)
         assert main._fetch_weights(["lpips"])
-        constructor.assert_called_once_with(net="alex")
+        constructor.assert_called_once_with(net="alex", pretrained=False)
         assert "lpips/alex" in capsys.readouterr().out
 
     def test_only_missing_files_require_a_download(self, monkeypatch):

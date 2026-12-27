@@ -40,6 +40,7 @@ import io
 import logging
 import warnings
 from contextlib import redirect_stdout
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -53,6 +54,10 @@ _clip: tuple | None = None
 _siglip: tuple | None = None
 _dino: tuple | None = None
 _lpips = None
+
+# The calibration weights of the `lpips` package as plain arrays. NOTICE in that folder names
+# their source and license.
+_LPIPS_WEIGHTS = Path(__file__).parent / "lpips_weights"
 
 
 def _device() -> str:
@@ -179,7 +184,22 @@ def _load_lpips():
         # exception, not a print.
         with warnings.catch_warnings(), redirect_stdout(io.StringIO()):
             warnings.simplefilter("ignore", UserWarning)
-            _lpips = lpips_pkg.LPIPS(net=settings.lpips_net).to(_device()).eval()
+            # `pretrained=False` skips only the calibration weights inside the package. PyTorch
+            # 2.16 refuses that file, which is in the format used before PyTorch 1.6.
+            net = lpips_pkg.LPIPS(net=settings.lpips_net, pretrained=False)
+
+        path = _LPIPS_WEIGHTS / f"{settings.lpips_net}.npz"
+        try:
+            with np.load(path) as layers:
+                # Strict by default, and that is needed: a layer left at its random start would
+                # still give a score, only a meaningless one.
+                net.lins.load_state_dict({n: torch.from_numpy(layers[n]) for n in layers.files})
+        except Exception as exc:
+            raise RuntimeError(
+                f"The LPIPS weights shipped with LensGuard are missing or incomplete ({path}). "
+                "Reinstall lensguard."
+            ) from exc
+        _lpips = net.to(_device()).eval()
     return _lpips
 
 
