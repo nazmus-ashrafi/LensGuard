@@ -353,6 +353,14 @@ def _warn_no_metric_can_beat_chance(heldout: str, mix: str = "") -> None:
     )
 
 
+def _grouping(before: str, group_by: str, after: str) -> str:
+    """What the split was grouped by. A name that LensGuard did not choose is a metadata column."""
+    named = {"reference": "reference image", "prompt": "prompt"}.get(group_by, f"the column `{group_by}`")
+    green = typer.colors.GREEN
+    return (typer.style(f"{before} by ", fg=green) + typer.style(named, fg=green, bold=True)
+            + typer.style(after, fg=green))
+
+
 def _print_prepare(summary: dict, ledger_path: Path) -> None:
     counts = summary["counts"]
     typer.echo(f"\n  Scanned {summary['found']} images  ·  {summary['matched']} matched metadata")
@@ -382,12 +390,11 @@ def _print_prepare(summary: dict, ledger_path: Path) -> None:
     if summary["grouped"]:
         # No interval exists yet. The caveat that intervals count individual images is
         # stated where the intervals appear: the bake-off summary and the report.
-        typer.secho(
-            f"\n  ⓘ Grouped by {summary['group_by']}: {summary['sampled']} images in "
-            f"{summary['groups']} groups.\n"
+        typer.echo(_grouping(
+            "\n  ⓘ Grouped", summary["group_by"],
+            f": {summary['sampled']} images in {summary['groups']} groups.\n"
             "    Each group stays on one side of the split.",
-            fg=typer.colors.GREEN,
-        )
+        ))
     shared, references = summary["shared_references"]
     if shared:
         typer.secho(f"\n  ⓘ Reference images on both sides of the split: {shared} of {references}", fg=typer.colors.YELLOW)
@@ -468,7 +475,8 @@ def import_corpus(
     if summary["assumed_directions"]:
         names = ", ".join(summary["assumed_directions"])
         typer.secho(
-            f"\n  ⓘ No score direction is declared for {names}. Higher scores are read as better.\n"
+            f"\n  ⓘ No score direction is declared for {names}. Higher scores are read as better "
+            "for undeclared directions.\n"
             "    If lower scores are better, set `higher_is_better: false` for the metric in\n"
             "    lensguard.yaml and import again into a new project folder.",
             fg=typer.colors.YELLOW,
@@ -805,11 +813,10 @@ def _print_report(report: dict, *, status: bakeoff.ExportStatus, out: Path) -> N
     frozen = corpus.get("split_freeze")
     if frozen and frozen["grouped"]:
         # A fact about this run; what it means for the intervals is stated in the README.
-        typer.secho(
-            f"  Split grouped by {frozen['group_by']}: {frozen['units']} images in "
-            f"{frozen['groups']} groups.",
-            fg=typer.colors.GREEN,
-        )
+        typer.echo(_grouping(
+            "  Split grouped", frozen["group_by"],
+            f": {frozen['units']} images in {frozen['groups']} groups.",
+        ))
     typer.echo("")
 
     rows = artifact.candidate_rows(report)

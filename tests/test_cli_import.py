@@ -242,8 +242,8 @@ def test_an_assumed_score_direction_is_stated(tmp_path, column, candidates, assu
     result = runner.invoke(app, ["import", str(csv), "--source", "Lab A"])
     assert result.exit_code == 0, result.output
     output = " ".join(result.output.split())
-    assert (f"No score direction is declared for {column}. Higher scores are read as better."
-            in output) is assumed
+    assert (f"No score direction is declared for {column}. Higher scores are read as better "
+            "for undeclared directions." in output) is assumed
     assert ("`higher_is_better: false`" in output) is assumed
 
 

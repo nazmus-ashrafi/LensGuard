@@ -19,6 +19,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
+from click import unstyle
 from typer.testing import CliRunner
 
 from lensguard.cli import main, prepare
@@ -911,6 +912,13 @@ def test_prepare_counts_reference_images_on_both_sides(tmp_path, monkeypatch, gr
         assert f"Reference images on both sides of the split: {both} of 10\n" in result.output
 
 
+@pytest.mark.parametrize(("name", "words"), [
+    ("reference", "reference image"), ("prompt", "prompt"), ("scene", "the column `scene`"),
+])
+def test_the_grouping_is_named_so_that_a_column_is_recognised(name, words):
+    assert unstyle(main._grouping("Grouped", name, ": 90 images.")) == f"Grouped by {words}: 90 images."
+
+
 def test_prepare_colours_a_message_by_its_kind(tmp_path, monkeypatch):
     """Green for what LensGuard does by itself, yellow for what the researcher has to weigh."""
     paired_corpus(tmp_path, SUBJECTS_ACROSS_REFERENCES)
@@ -925,9 +933,11 @@ def test_prepare_colours_a_message_by_its_kind(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(main, "_report_availability", lambda names: True)
     output = CliRunner().invoke(main.app, ["prepare", str(tmp_path)], color=True).output
-    for colour, text in ((32, "Split frozen"), (32, "Grouped by group"),
+    for colour, text in ((32, "Split frozen"), (32, "Grouped by "),
                          (33, "Reference images on both sides"), (33, "Repeated prompts on both sides")):
         assert re.search(rf"\x1b\[{colour}m[^\x1b]*{text}", output), text
+    # The grouping itself stands out in the same colour.
+    assert "\x1b[32m\x1b[1mthe column `group`\x1b[0m" in output
 
 
 class TestTooSmallToBeatChance:

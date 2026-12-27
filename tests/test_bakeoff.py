@@ -116,7 +116,7 @@ def test_a_grouped_split_is_stated_as_a_fact_without_the_interval_caveat(project
     }
     main._print_report(report, status="frozen", out=root / "lensguard.json")
     out = capsys.readouterr().out
-    assert "  Split grouped by photo: 179 images in 116 groups." in out
+    assert "  Split grouped by the column `photo`: 179 images in 116 groups." in out
     assert "too narrow" not in out
 
 
