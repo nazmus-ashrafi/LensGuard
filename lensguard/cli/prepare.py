@@ -161,7 +161,6 @@ def _save_problems(root: Path, detail: str) -> Path:
     """Write every problem to one file, for a list too long to read in the terminal."""
     listing = root / PROBLEMS_FILENAME
     try:
-        # Replaced on every failed run, so the list always matches the latest attempt.
         with listing.open("w", encoding="utf-8") as report:
             report.write(detail + "\n")
     except OSError as exc:
@@ -515,6 +514,9 @@ def prepare(
     project_root = project_root.resolve()
 
     refuse_prepared(conn, project_root)
+
+    # The checks below write a new list if problems remain. A list that is present is then current.
+    (project_root / PROBLEMS_FILENAME).unlink(missing_ok=True)
 
     images_dir = (project_root / config.images).resolve()
     if not images_dir.is_relative_to(project_root):

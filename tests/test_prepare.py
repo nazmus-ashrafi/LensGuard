@@ -304,6 +304,27 @@ class TestTheImg2ImgLock:
         listing = (tmp_path / prepare.PROBLEMS_FILENAME).read_text(encoding="utf-8")
         assert "Output image s0.png is missing." in listing
 
+    def test_corrected_problems_leave_no_list_behind(self, tmp_path, conn):
+        duck_corpus(tmp_path, prompts=4)
+        listing = tmp_path / prepare.PROBLEMS_FILENAME
+        missing = tmp_path / "refs" / "p00_0.png"
+        content = missing.read_bytes()
+
+        missing.unlink()
+        with pytest.raises(prepare.PrepareError, match="not on disk"):
+            prepare.prepare(conn, config(), project_root=tmp_path)
+        assert listing.exists()
+
+        # Every image is usable again, and the next run stops for a reason that writes no list.
+        missing.write_bytes(content)
+        with pytest.raises(prepare.PrepareError, match=r"split\.group_by"):
+            prepare.prepare(conn, config(split={"group_by": "scene"}), project_root=tmp_path)
+        assert not listing.exists()
+
+        listing.write_text("from an earlier run\n", encoding="utf-8")
+        prepare.prepare(conn, config(), project_root=tmp_path)
+        assert not listing.exists()
+
     def test_a_valid_img2img_corpus_stores_the_reference(self, tmp_path, conn):
         duck_corpus(tmp_path, prompts=4)
         prepare.prepare(conn, config(), project_root=tmp_path)
