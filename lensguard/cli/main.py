@@ -122,7 +122,7 @@ def _prepare_demo() -> Path:
     except demo.DemoError as exc:
         typer.secho(f"\n  ⚠ Couldn't fetch the demo images: {exc}", fg=typer.colors.YELLOW)
         typer.secho(
-            "  Opening the report without them — the leaderboard is from the scores, not the "
+            "  Opening the report without them. Its results come from the scores, not from the "
             "images.",
             fg=typer.colors.YELLOW,
         )
