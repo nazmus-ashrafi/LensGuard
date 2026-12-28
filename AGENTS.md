@@ -137,13 +137,12 @@ LensGuard/
 ├── AGENTS.md           # this file
 ├── CLAUDE.md           # imports this file (Claude Code reads CLAUDE.md, not AGENTS.md)
 ├── README.md           # public product README
-├── LICENSE
+├── LICENSE.txt
 ├── pyproject.toml      # the `lensguard` package
 ├── uv.lock             # pinned Python dependencies
 ├── .env.example        # the optional internal settings, all with working defaults
 ├── .github/workflows/  # CI, and the timestamp action that writes ots-proofs/
 ├── assets/             # the README's images
-├── examples/           # img2img-project, a small labelled project to try
 ├── tools/              # scripts that assembled the ImagenHub evaluation corpus
 ├── ots-proofs/         # OpenTimestamps proofs for pushed commits (written by CI)
 ├── lensguard/          # THE PACKAGE — what `pip install lensguard` installs
@@ -168,7 +167,7 @@ Six commands. Three open the browser; the terminal owns what is genuinely files.
 | Command | What |
 | --- | --- |
 | `lensguard demo` | Studio on a working demo project — the ten seconds that earn the install |
-| `lensguard init --example` | writes a **working** `lensguard.yaml`, not a blank one |
+| `lensguard init` | writes a **working** `lensguard.yaml`, not a blank one |
 | `lensguard prepare` | link metadata, report orphans, freeze the split |
 | `lensguard label` | Studio → **Label** screen (blind verdicts) |
 | `lensguard bake-off` | score, derive, validate once, freeze `lensguard.json` |
