@@ -146,6 +146,33 @@ class TestResumability:
         assert result.scored == 4
         assert store.coverage(conn)["clip"] == 6
 
+    def test_a_stopped_judge_keeps_every_finished_rating(self, project, monkeypatch):
+        """One rating takes seconds. All of them were saved at the end, so Ctrl-C lost them."""
+        from lensguard.candidates import judges
+
+        conn, root = project
+        name = "ollama:test:local"
+        spec = {"model": "test:local", "digest": "abc", "images": ["output"], "judge_prompt": "Rate."}
+        store.record_inputs(conn, {"files": {}, "config": {}, "judges": {name: spec}})
+        conn.commit()
+        asked = []
+
+        def rate(_, image, **__):
+            if len(asked) == 4:
+                raise KeyboardInterrupt
+            asked.append(image)
+            return 0.5
+
+        monkeypatch.setattr(judges, "score", rate)
+        with pytest.raises(KeyboardInterrupt):
+            scoring.score_corpus(conn, [name], project_root=root)
+        conn.rollback()  # closing the ledger drops whatever was not saved
+        assert store.coverage(conn)[name] == 4
+
+        monkeypatch.setattr(judges, "score", lambda *_, **__: 0.5)
+        [rest] = scoring.score_corpus(conn, [name], project_root=root)
+        assert (rest.already_had, rest.scored) == (4, 2)
+
     def test_an_existing_score_is_not_overwritten(self, project, fake_clip):
         conn, root = project
         store.add_score(

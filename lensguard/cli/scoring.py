@@ -112,7 +112,8 @@ def score_corpus(
     the third of four candidates keeps the first two, and the next run picks up where it
     stopped. Committing per *image* would be safer still and costs a fsync per sample on a
     corpus where the whole point is to be fast; per candidate is the balance, and the work
-    lost is bounded by one candidate's pass.
+    lost is bounded by one candidate's pass. A judge is the exception and commits every
+    rating, because one rating takes seconds and a whole pass can take hours.
     """
     check_sources(conn, candidates)
     results: list[CandidateResult] = []
@@ -215,6 +216,8 @@ def score_corpus(
                     origin=store.LENSGUARD,
                 )
                 scored += 1
+                if candidate.judge:
+                    conn.commit()
 
             if on_progress:
                 on_progress(candidate, completed, len(pending))
