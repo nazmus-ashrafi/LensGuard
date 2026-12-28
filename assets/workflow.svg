@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 430" width="1040" height="430" role="img" aria-labelledby="t d"
+     font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+  <title id="t">The LensGuard evaluation</title>
+  <desc id="d">Image pairs enter a frozen split. Calibration images fit one threshold per candidate. Each threshold is applied once to held-out images. The report lists the held-out J and interval of every candidate. A gate is an optional choice of the researcher.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#969696"/></marker>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#34d399"/></marker>
+    <style>
+      .box { fill: #242424; stroke: #4a4a4a; stroke-width: 1.2 }
+      .head { fill: #f2f2f2; font-size: 17px; font-weight: 600 }
+      .text { fill: #c9c9c9; font-size: 14.5px }
+      .cmd { fill: #9ecbff; font-size: 14px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace }
+      .line { stroke: #969696; stroke-width: 1.6; fill: none }
+    </style>
+  </defs>
+  <rect width="1040" height="430" rx="14" fill="#171717"/>
+
+  <text class="cmd" x="342" y="142" text-anchor="middle">prepare</text>
+  <text class="cmd" x="612" y="42" text-anchor="middle">label, bake-off</text>
+  <text class="cmd" x="900" y="42" text-anchor="middle">studio</text>
+
+  <rect class="box" x="28" y="160" width="184" height="130" rx="9"/>
+  <text class="head" x="120" y="192" text-anchor="middle">Image pairs</text>
+  <g class="text" text-anchor="middle"><text x="120" y="219">output image</text><text x="120" y="240">reference image</text><text x="120" y="261">optional prompt</text></g>
+
+  <rect class="box" x="256" y="160" width="172" height="130" rx="9"/>
+  <text class="head" x="342" y="192" text-anchor="middle">Frozen split</text>
+  <g class="text" text-anchor="middle"><text x="342" y="229">drawn once,</text><text x="342" y="250">before labelling</text></g>
+
+  <rect class="box" x="482" y="66" width="260" height="140" rx="9"/>
+  <text class="head" x="612" y="97" text-anchor="middle">Calibration images</text>
+  <g class="text" text-anchor="middle"><text x="612" y="124">blind human verdicts</text><text x="612" y="145">and candidate scores</text><text x="612" y="177" fill="#f2f2f2">fit one threshold per candidate</text></g>
+
+  <rect class="box" x="482" y="258" width="260" height="140" rx="9"/>
+  <text class="head" x="612" y="289" text-anchor="middle">Held-out images</text>
+  <g class="text" text-anchor="middle"><text x="612" y="316">blind human verdicts</text><text x="612" y="337">and candidate scores</text><text x="612" y="369" fill="#f2f2f2">test each threshold once</text></g>
+
+  <rect class="box" x="796" y="258" width="208" height="140" rx="9" style="stroke:#34d399"/>
+  <text class="head" x="900" y="289" text-anchor="middle">Report</text>
+  <g class="text" text-anchor="middle"><text x="900" y="316">held-out J and interval</text><text x="900" y="337">of every candidate,</text><text x="900" y="358">without a ranking</text></g>
+
+  <rect class="box" x="796" y="66" width="208" height="140" rx="9" stroke-dasharray="5 5"/>
+  <text class="head" x="900" y="97" text-anchor="middle">Gate (optional)</text>
+  <g class="text" text-anchor="middle"><text x="900" y="124">one candidate above</text><text x="900" y="145">chance, chosen by</text><text x="900" y="166">the researcher</text></g>
+
+  <path class="line" d="M212 225H254" marker-end="url(#a)"/>
+  <path class="line" d="M428 212C455 212 452 136 480 136" marker-end="url(#a)"/>
+  <path class="line" d="M428 238C455 238 452 328 480 328" marker-end="url(#a)"/>
+  <path class="line" d="M612 206V256" marker-end="url(#a)"/>
+  <text class="text" x="624" y="237">thresholds</text>
+  <path class="line" d="M742 328H794" marker-end="url(#g)" style="stroke:#34d399"/>
+  <path class="line" d="M900 258V208" marker-end="url(#a)" stroke-dasharray="5 5"/>
+</svg>
