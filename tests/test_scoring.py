@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from lensguard.candidates import registry
+from lensguard.candidates.images import open_image
 from lensguard.cli import scoring
 from lensguard.ledger import db, store
 
@@ -45,7 +46,7 @@ def fake_clip(monkeypatch):
         return 0.5
 
     monkeypatch.setattr(registry.Candidate, "score", score)
-    monkeypatch.setattr(scoring, "_open", lambda path: object())
+    monkeypatch.setattr(scoring, "open_image", lambda path: object())
     return calls
 
 
@@ -94,7 +95,7 @@ class TestItScoresTheCorpus:
         monkeypatch.setattr(registry.Candidate, "score", score)
         monkeypatch.setattr(
             scoring,
-            "_open",
+            "open_image",
             lambda _path: pytest.fail("Ollama must not open Pillow's metric image path"),
         )
 
@@ -326,12 +327,12 @@ class TestAMetricSeesThePictureAPersonSaw:
         self._stored(path, exif=self._exif(orientation))
         with Image.open(path) as image:
             expected = ImageOps.exif_transpose(image).convert("RGB")
-        seen = scoring._open(path)
+        seen = open_image(path)
         assert (seen.size, seen.tobytes()) == (expected.size, expected.tobytes())
 
     def test_a_jpeg_is_turned(self, tmp_path):
         self._stored(tmp_path / "photo.jpg", exif=self._exif(6))
-        assert scoring._open(tmp_path / "photo.jpg").size == (16, 32)
+        assert open_image(tmp_path / "photo.jpg").size == (16, 32)
 
     @pytest.mark.parametrize(("name", "options"), [
         ("photo.webp", {"lossless": True, "exif": 6}),
@@ -344,7 +345,7 @@ class TestAMetricSeesThePictureAPersonSaw:
         if isinstance(options.get("exif"), int):
             options = {**options, "exif": self._exif(options["exif"])}
         self._stored(tmp_path / name, **options)
-        assert scoring._open(tmp_path / name).size == (32, 16)
+        assert open_image(tmp_path / name).size == (32, 16)
 
     def test_other_damaged_exif_does_not_stop_the_scoring(self, tmp_path):
         """Pillow's own exif_transpose raises here, after all the labelling is done."""
@@ -357,4 +358,4 @@ class TestAMetricSeesThePictureAPersonSaw:
         self._stored(tmp_path / "photo.jpg", exif=damaged)
         with Image.open(tmp_path / "photo.jpg") as image, pytest.raises(TypeError):
             ImageOps.exif_transpose(image)
-        assert scoring._open(tmp_path / "photo.jpg").size == (16, 32)
+        assert open_image(tmp_path / "photo.jpg").size == (16, 32)

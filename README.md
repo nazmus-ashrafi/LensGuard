@@ -256,20 +256,17 @@ candidate whose interval lies entirely above zero. Nothing is selected in advanc
 saved as `lensguard-gate.json` and leaves the evaluation unchanged.
 
 ```python
-from PIL import Image, ImageOps
 from lensguard import Gate
 from lensguard.candidates import registry
+from lensguard.candidates.images import open_image
 
 gate = Gate.load("my-project/lensguard-gate.json")
 metric = registry.get(gate.candidate)
 assert metric.model_snapshot == gate.model_snapshot
 
-def load(path):
-    return ImageOps.exif_transpose(Image.open(path)).convert("RGB")
-
 score = metric.score(
-    load("new-output.jpg"),
-    reference=load("new-reference.jpg"),
+    open_image("new-output.jpg"),
+    reference=open_image("new-reference.jpg"),
     prompt="A cup of coffee on a white table",
 )
 print(gate.check({gate.candidate: score}))
@@ -277,9 +274,10 @@ print(gate.check({gate.candidate: score}))
 
 `Gate` runs no model. `check` compares a score with the threshold and returns `"passed"`,
 `"failed"`, or `"not_scored"` when the dictionary has no score for the selected candidate. The
-example computes the score with the scorer that the evaluation used. Scores of any other metric
-must come from the same model version and procedure as the evaluated ones. The gate also holds the
-threshold, the held-out J with its interval, and the sample sizes, for example as `gate.threshold`.
+example opens the images and computes the score with the same functions as the evaluation. Scores of
+any other metric must come from the same model version and procedure as the evaluated ones. The gate
+also holds the threshold, the held-out J with its interval, and the sample sizes, for example as
+`gate.threshold`.
 
 ## Method
 
