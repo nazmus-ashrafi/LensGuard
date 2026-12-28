@@ -1,6 +1,6 @@
 <div align="center">
 
-<h1><img src="web/public/favicon.svg" alt="LensGuard logo: an eye with a shield as iris and pupil" height="34" align="absmiddle"> LensGuard</h1>
+<h1><img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/web/public/favicon.svg" alt="LensGuard logo: an eye with a shield as iris and pupil" height="34" align="absmiddle"> LensGuard</h1>
 
 **Validation of image-quality metrics and LLM judges against blind human verdicts**
 
@@ -18,7 +18,7 @@ reports the held-out agreement with a 95% confidence interval. It runs on a sing
 needs no account.
 
 <p align="center">
-  <img src="assets/report.png" alt="The LensGuard report for the packaged demo. A table lists the candidates clipi, dino and dinov2 with their held-out J, confidence interval, sensitivity and specificity. All three intervals lie above zero." width="800">
+  <img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/assets/report.png" alt="The LensGuard report for the packaged demo. A table lists the candidates clipi, dino and dinov2 with their held-out J, confidence interval, sensitivity and specificity. All three intervals lie above zero." width="800">
 </p>
 <p align="center"><em>The report of the packaged demo. Three metrics are compared with the verdicts of one
 DreamBench++ rater on 44 held-out images.</em></p>
@@ -185,7 +185,7 @@ lensguard label my-project
 ```
 
 <p align="center">
-  <img src="assets/label.jpg" alt="The Label screen. A photograph of a cat is shown as the reference image beside a compressed copy as the output image, with the prompt above and the buttons Accept and Reject below." width="720">
+  <img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/assets/label.jpg" alt="The Label screen. A photograph of a cat is shown as the reference image beside a compressed copy as the output image, with the prompt above and the buttons Accept and Reject below." width="720">
 </p>
 
 The Label screen opens in the browser and shows the image pairs in a random order. `A` accepts the
@@ -282,7 +282,7 @@ also holds the threshold, the held-out J with its interval, and the sample sizes
 ## Method
 
 <p align="center">
-  <img src="assets/workflow.svg" alt="Image pairs enter a frozen split. Calibration images fit one threshold per candidate. Each threshold is tested once on held-out images. The report lists the held-out J and interval of every candidate. A gate is an optional choice of the researcher." width="800">
+  <img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/assets/workflow.svg" alt="Image pairs enter a frozen split. Calibration images fit one threshold per candidate. Each threshold is tested once on held-out images. The report lists the held-out J and interval of every candidate. A gate is an optional choice of the researcher." width="800">
 </p>
 
 - **Threshold.** Each candidate receives the threshold with the highest J on the calibration images.
