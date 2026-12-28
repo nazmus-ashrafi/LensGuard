@@ -49,7 +49,11 @@ def _existing_ledger(directory: Path) -> Path:
 
 
 def _signed(value: float | None) -> str:
-    return "—" if value is None else f"{value:+.2f}"
+    if value is None:
+        return "—"
+    # More digits for a number that would otherwise look like zero, up to six.
+    texts = [f"{value:+.{digits}f}" for digits in range(2, 7)]
+    return next((text for text in texts if float(text)), texts[0])
 
 
 def _project_name(directory: Path) -> str:
