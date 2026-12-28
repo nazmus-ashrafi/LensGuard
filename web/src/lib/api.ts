@@ -56,7 +56,8 @@ export interface LeaderboardEntry {
   model_snapshot?: string | null
   rating_rule?: string
   judge?: {
-    judge_prompt: string
+    /** Everything the model read. `{{prompt}}` stands for the description of each image. */
+    full_prompt: string
     images: string[]
     digest: string
     ollama_version: string

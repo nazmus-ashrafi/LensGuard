@@ -82,9 +82,11 @@ export function GateGuide({ entry, root, filename, higher, onSelect }: GuideProp
               <details className="mt-2">
                 <summary className="cursor-pointer font-medium">Match the judge prompt and settings</summary>
                 <p>Ollama {entry.judge.ollama_version} · temperature {entry.judge.options.temperature} · {entry.judge.images.join(" → ")}</p>
-                <p className="my-2 whitespace-pre-wrap break-words">{entry.judge.judge_prompt}</p>
-                <p>Use the same rating instructions and response format saved in the judge settings.
-                  The example converts the integer rating with (rating − 1) / 4.</p>
+                <p className="my-2 whitespace-pre-wrap break-words">{entry.judge.full_prompt}</p>
+                <p>Send this complete text, with the response format saved in the judge settings.
+                  {entry.judge.full_prompt.includes("{{prompt}}")
+                    && " Replace {{prompt}} with the description of the image, written as a JSON string."}
+                  {" "}The example converts the integer rating with (rating − 1) / 4.</p>
               </details>
             )}
           </div>

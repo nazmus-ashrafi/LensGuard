@@ -195,16 +195,6 @@ function Candidate({ e, r, project }: { e: LeaderboardEntry; r: FrozenReport; pr
         <div>Threshold<strong>{thresholdText(e)}</strong>{e.rating_rule}</div>
       </div>
       <Explanation project={project} candidate={e.candidate} />
-      {e.judge && (
-        <details className="mt-2 text-sm">
-          <summary className="cursor-pointer">Judge prompt and settings</summary>
-          <p className="my-2 whitespace-pre-wrap break-words">{e.judge.judge_prompt}</p>
-          <p>Image order · {e.judge.images.join(" → ")}</p>
-          <p>Ollama {e.judge.ollama_version} · temperature {e.judge.options.temperature}</p>
-          <p className="break-all font-mono text-xs">Model digest · {e.judge.digest}</p>
-          <p>Score = (rating − 1) / 4. LensGuard fits the threshold on calibration data.</p>
-        </details>
-      )}
       {e.threshold !== null && <SeparationPlot samples={r.samples.filter(s => s.split === "calibration")} candidate={e.candidate} threshold={e.threshold} />}
       <div className={`grid gap-8 border-t pt-5 ${e.roc ? "lg:grid-cols-2" : ""}`}>
         {e.roc && <RocCurve roc={e.roc} candidate={e.candidate} heldoutPerf={h} />}
