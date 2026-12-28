@@ -37,10 +37,8 @@ NEEDS_REFERENCE = "reference"
 class Candidate:
     """One scorer, described well enough to plan around without loading it.
 
-    `measures` and `misses` are part of the contract rather than documentation: the Report
-    shows them beside the score, because a number displayed without its blind spot invites
-    more trust than it has earned. A candidate that cannot say what it misses has not
-    finished explaining itself.
+    `measures` and `misses` state what the score answers and what it cannot see. The Report
+    does not show these texts. It shows the ones a project writes in its lensguard.yaml.
     """
 
     name: str
@@ -309,8 +307,8 @@ def get(name: str) -> Candidate | None:
         name=name,
         implemented=provider in IMPLEMENTED_JUDGE_PROVIDERS,
         measures=f"Asks {model} to rate the configured image criteria.",
-        misses="A judge is another opinion, not ground truth — it is on this leaderboard "
-               "to be measured against human labels, not trusted ahead of them.",
+        misses="Its own mistakes. A judge is another opinion, not ground truth, and is "
+               "measured against the human verdicts like every other candidate.",
         higher_is_better=True,
         extra=extra,
         requires=requires,

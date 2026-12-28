@@ -1,18 +1,15 @@
-"""The three measurements. Established implementations from the hub — never hand-rolled.
+"""The four measurements. Established implementations from the hub — never hand-rolled.
 
     clip   — does the image match the PROMPT?     cosine(image_embed, text_embed), higher better
     siglip — the same question, stronger model    cosine(image_embed, text_embed), higher better
-    dino   — is it still the SAME PRODUCT?        cosine(image_embed, reference_embed), higher better
+    dino   — is it still the SAME SUBJECT?        cosine(image_embed, reference_embed), higher better
     lpips  — how far from the source image?       perceptual distance, LOWER better
 
-Each answers a question the others are blind to, which is why the gate needs more than one:
-a gorgeous photo of the *wrong* duck scores well on CLIP; a perfect duck in the *wrong
-scene* scores well on DINO.
+No single question covers everything: a good photograph of the *wrong* subject scores well on
+CLIP, and the right subject in the *wrong scene* scores well on DINO.
 
-**Models load lazily and stay cached for the process; `release()` frees them.** They are
-small (~0.09GB total) and loading costs seconds, so reloading per image would dominate the
-cost of scoring a 100-image corpus. `release()` matters where memory is borrowed rather
-than owned; on a local machine scoring a corpus, staying cached is the right default.
+**Models load lazily and stay cached for the process.** Loading costs seconds, so reloading
+per image would dominate the cost of scoring a corpus.
 
 ⚠️ **`lpips` is imported inside its function, never at module scope.** It depends on
 torchvision, which is not installed everywhere. A top-level import would make this module
@@ -35,7 +32,6 @@ whose entire job is producing comparable numbers.
 
 from __future__ import annotations
 
-import gc
 import io
 import logging
 import warnings
@@ -203,31 +199,6 @@ def _load_lpips():
     return _lpips
 
 
-def warm() -> None:
-    """Load the gated metrics' models now rather than on the first score.
-
-    Kept from the hosted demo, whose request path called it at startup; nothing in the
-    package calls it today. The models are ~0.09GB together.
-
-    LPIPS is deliberately not warmed: it needs torchvision, which may be absent, and it
-    gates nothing.
-    """
-    _load_clip()
-    _load_dino()
-
-
-def release() -> None:
-    """Drop the cached models.
-
-    For batch work that scores and then moves on. The opposite of `warm()`.
-    """
-    global _clip, _dino, _lpips, _siglip
-    _clip = _dino = _lpips = _siglip = None
-    gc.collect()
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
-
-
 def _cosine(a: torch.Tensor, b: torch.Tensor) -> float:
     a = a / a.norm(dim=-1, keepdim=True)
     b = b / b.norm(dim=-1, keepdim=True)
@@ -238,8 +209,8 @@ def _cosine(a: torch.Tensor, b: torch.Tensor) -> float:
 def clip_score(image: Image.Image, prompt: str) -> float:
     """Agreement between the image and the prompt. Higher is better.
 
-    Blind to identity: a beautiful photograph of a *different* duck in the requested scene
-    scores highly here. DINO is what catches that.
+    Blind to identity: a beautiful photograph of a *different* subject in the requested
+    scene scores highly here.
     """
     model, processor = _load_clip()
     inputs = processor(text=[prompt], images=image, return_tensors="pt", padding=True)
@@ -253,17 +224,17 @@ def dino_score(image: Image.Image, reference: Image.Image) -> float:
     """Subject identity against the reference photo. Higher is better.
 
     Self-supervised features key on the object rather than the background, which is what
-    makes this survive a scene change — the whole point of the product. Blind to the
-    prompt: our duck in the wrong scene still scores highly. CLIP is what catches that.
+    makes this survive a scene change. Blind to the prompt: the right subject in the wrong
+    scene still scores highly.
     """
     model = _load_dino()
     inputs = {"pixel_values": torch.cat([_to_dino_tensor(image), _to_dino_tensor(reference)])}
 
     # ⚠️ CLS token from last_hidden_state — NOT pooler_output. Loading this checkpoint warns
     # "those params were newly initialized because missing from the checkpoint": the pooler
-    # is RANDOM. Using it would produce a confident-looking number built on noise. Measured
-    # sanity check with the CLS token: duck vs another duck photo 0.80, duck vs a different
-    # product 0.14 — it is reading real features.
+    # is RANDOM. Using it would produce a confident-looking number built on noise.
+    # `test_dino_still_reads_real_features` checks that the CLS token tells different images
+    # apart.
     embeds = model(**inputs).last_hidden_state[:, 0]
     return _cosine(embeds[0:1], embeds[1:2])
 
@@ -278,26 +249,14 @@ def siglip_score(image: Image.Image, prompt: str) -> float:
     shares CLIP's blind spot exactly, and scores a beautiful photo of the wrong subject in
     the right scene just as highly.
 
-    That is precisely why it is worth measuring here. Our own corpus found CLIP nearly
-    blind to prompt drift (J = 0.121) — the failure mode it is universally assumed to
-    catch. Whether a stronger model in the same family fixes that, or reproduces it, is a
-    question this tool exists to answer rather than assume.
-
     ⚠️ Padding is `max_length`, which SigLIP requires — its text tower is trained at a fixed
     64-token length and the processor's default padding produces different embeddings.
 
     ⚠️ **Loading this checkpoint warns that `bos_token_id` / `eos_token_id` (49406, 49407)
     fall outside its 0–31999 vocabulary, and "may result in unexpected behavior".** Those
     are CLIP's special-token ids, carried into SigLIP's `config.json` upstream; SigLIP's
-    text path does not use them. Verified rather than assumed, on a real corpus image:
-
-        a photograph of a rubber duck toy   +0.129
-        a yellow rubber duck                +0.115
-        a chocolate cake                    -0.024
-        a city skyline at night             -0.066
-
-    The metric separates matching from non-matching prompts cleanly, and more sharply than
-    CLIP does on the same image (0.35 / 0.33 vs 0.19 / 0.14). The warning is stale metadata,
+    text path does not use them. Checked on one photograph: two matching prompts scored
+    +0.129 and +0.115, two others -0.024 and -0.066. The warning is stale metadata,
     not a broken text tower. It is left visible rather than silenced: suppressing library
     warnings inside the compute path is how a real one goes unnoticed later.
     """
@@ -327,32 +286,3 @@ def lpips_score(image: Image.Image, reference: Image.Image) -> float:
     net = _load_lpips()
     size = settings.resolution
     return float(net(_to_lpips_tensor(image, size), _to_lpips_tensor(reference, size)).item())
-
-
-def score_all(
-    image: Image.Image,
-    prompt: str,
-    subject_reference: Image.Image,
-    source_image: Image.Image | None = None,
-) -> dict[str, float | None]:
-    """Every measurement we can make for this image.
-
-    **The two references are different things, and conflating them was a bug worth naming:**
-
-    - `subject_reference` — a canonical photograph of *what the product looks like*, taken
-      from the dataset. It exists for **every** sample, including from-scratch ones, because
-      "is this still our duck?" is answerable however the image was made. DINO uses this,
-      which is exactly why DINO can gate both modes.
-    - `source_image` — the image this generation actually *started from*. It exists **only**
-      in edit mode; from-scratch begins at noise. LPIPS uses this, which is exactly why
-      LPIPS cannot gate both modes and is reported instead.
-
-    LPIPS is therefore None for from-scratch samples — *not measured*, which is different
-    from zero and must stay different all the way to the database.
-    """
-    return {
-        "clip": clip_score(image, prompt),
-        "siglip": siglip_score(image, prompt),
-        "dino": dino_score(image, subject_reference),
-        "lpips": lpips_score(image, source_image) if source_image is not None else None,
-    }
