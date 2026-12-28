@@ -6,6 +6,8 @@ import pytest
 from rich.console import Console
 from typer.testing import CliRunner
 
+from lensguard import project
+from lensguard.candidates import judges
 from lensguard.cli.main import app
 
 
@@ -26,6 +28,17 @@ def test_example_config_states_the_input_contract(tmp_path):
     config = (tmp_path / "lensguard.yaml").read_text(encoding="utf-8")
     assert "never copies or generates your data" in config
     assert "filename,prompt,reference" in config
+
+
+def test_the_commented_examples_are_valid_settings(tmp_path):
+    """Nothing reads them while they are comments, so they could go out of date unnoticed."""
+    assert runner.invoke(app, ["init", str(tmp_path)]).exit_code == 0
+    path = tmp_path / "lensguard.yaml"
+    config = re.sub(r"(?m)^  # (?=- |  )", "  ", path.read_text(encoding="utf-8"))
+    path.write_text(config, encoding="utf-8")
+    *_, judge, supplied = project.load(path).candidate_list
+    judges._validate(judge)
+    assert supplied.scores is not None
 
 
 def test_init_defaults_to_current_folder_and_preserves_edits(tmp_path, monkeypatch):

@@ -512,7 +512,9 @@ def test_prepare_checks_local_judges_before_freezing(tmp_path, monkeypatch, repl
     (tmp_path / "lensguard.yaml").write_text(
         "images: images\nmetadata: metadata.csv\ncandidates:\n"
         "  - name: ollama:qwen3.5:4b\n    images: [reference, output]\n"
-        "    judge_prompt: Compare the pair.\n", encoding="utf-8"
+        "    judge_prompt: Compare the pair.\n"
+        "    ratings: {1: Different, 2: Changed, 3: Similar, 4: Close, 5: Identical}\n",
+        encoding="utf-8",
     )
     monkeypatch.setattr(settings, "ollama_base_url", "http://localhost:11435/")
     request = MagicMock()
@@ -680,7 +682,9 @@ def test_import_cannot_replace_an_existing_metadata_split(tmp_path, conn):
     assert store.workflow(conn) is None
 
 
-@pytest.mark.parametrize("change", ["digest", "version", "prompt", "vision", "missing", "reply", None])
+@pytest.mark.parametrize(
+    "change", ["digest", "version", "prompt", "rating", "vision", "missing", "reply", None]
+)
 def test_ollama_project_freezes_the_rubric_and_model(tmp_path, conn, monkeypatch, change):
     import base64
 
@@ -690,7 +694,8 @@ def test_ollama_project_freezes_the_rubric_and_model(tmp_path, conn, monkeypatch
     yaml = tmp_path / "lensguard.yaml"
     yaml.write_text(yaml.read_text().replace(
         "candidates: [lpips]", "candidates:\n  - name: ollama:test:local\n"
-        "    images: [reference, output]\n    judge_prompt: Compare both images."
+        "    images: [reference, output]\n    judge_prompt: Compare both images.\n"
+        "    ratings: {5: Identical, 4: Close, 3: Similar, 2: Changed, 1: Different}"
     ))
     for path in (tmp_path / "refs").glob("*.png"):
         Image.new("RGB", (4, 4), "green").save(path)
@@ -724,6 +729,8 @@ def test_ollama_project_freezes_the_rubric_and_model(tmp_path, conn, monkeypatch
         replies["version"]["version"] = "changed"
     elif change == "prompt":
         yaml.write_text(yaml.read_text().replace("Compare both images.", "Rate similarity."))
+    elif change == "rating":
+        yaml.write_text(yaml.read_text().replace("Different", "Unrelated"))
     elif change == "vision":
         replies["show"]["capabilities"] = ["completion"]
     elif change == "missing":
@@ -739,6 +746,11 @@ def test_ollama_project_freezes_the_rubric_and_model(tmp_path, conn, monkeypatch
     report = json.loads((tmp_path / "lensguard.json").read_text())
     entry = report["leaderboard"][0]
     assert entry["judge"]["judge_prompt"] == "Compare both images."
+    assert entry["judge"]["ratings"] == {
+        "1": "Different", "2": "Changed", "3": "Similar", "4": "Close", "5": "Identical"
+    }
+    # The report shows this text as the question, so it has to be what the model was sent.
+    assert {message["content"] for message in messages} == {entry["judge"]["full_prompt"]}
     assert entry["model_snapshot"] == "test:local@original"
     assert entry["rating_rule"] in result.output
     assert report["samples"][0]["ratings"]["ollama:test:local"] == 3
@@ -788,6 +800,21 @@ class TestMistakesFoundOnlyAfterLabellingAreRefusedFirst:
         result = self._prepare_cli(tmp_path, monkeypatch, "candidates:\n  - dino\n  - dino\n")
         assert result.exit_code == 1, result.output
         assert "dino is listed more than once" in result.output
+        assert not (tmp_path / "lensguard.db").exists()
+
+    def test_a_judge_question_on_another_scale_is_refused(self, tmp_path, monkeypatch):
+        """The answers stay limited to 1 to 5, so the ratings would be wrong without any error."""
+        from lensguard.candidates import judges
+
+        monkeypatch.setattr(judges, "_request", lambda *_: pytest.fail("Ollama was asked first"))
+        result = self._prepare_cli(
+            tmp_path, monkeypatch,
+            "candidates:\n  - name: ollama:test:local\n    images: [reference, output]\n"
+            "    judge_prompt: Compare both images.\n    ratings:\n      1: Different\n"
+            "      10: Identical\n",
+        )
+        assert result.exit_code == 1, result.output
+        assert "✗ ollama:test:local: ratings accepts only 1 to 5, not 10." in result.output
         assert not (tmp_path / "lensguard.db").exists()
 
     def test_a_matching_builtin_direction_is_accepted(self, tmp_path, monkeypatch):
@@ -1151,23 +1178,43 @@ class TestAPreparedProject:
         assert "Restore" not in output and "Next:" not in output
         assert self.label_cli(root).exit_code == 1 and not opened
 
-    def test_labelling_continues_while_ollama_is_stopped(self, tmp_path, monkeypatch, opened):
+    @pytest.fixture
+    def judged(self, tmp_path, monkeypatch):
+        """A project prepared with a local judge. Ollama has stopped since."""
         from lensguard.candidates import judges
 
         build(tmp_path, {f"{i}.png": f"prompt {i}" for i in range(20)})
         (tmp_path / "lensguard.yaml").write_text(
             "images: images\nmetadata: metadata.csv\ncandidates:\n  - name: ollama:test:local\n"
-            "    images: [reference, output]\n    judge_prompt: Compare both images.\n",
+            "    images: [reference, output]\n    judge_prompt: Compare both images.\n"
+            "    ratings:\n      1: Different\n      2: Changed\n      3: Similar\n"
+            "      4: Close\n      5: Identical\n",
             encoding="utf-8",
         )
         replies = {"tags": {"models": [{"name": "test:local", "digest": "original"}]},
                    "show": {"capabilities": ["vision"]}, "version": {"version": "test"}}
         monkeypatch.setattr(judges, "_request", lambda endpoint, payload=None: replies[endpoint])
-        assert self.prepare_cli(tmp_path).exit_code == 0
+        prepared = self.prepare_cli(tmp_path)
+        assert prepared.exit_code == 0, prepared.output
         monkeypatch.setattr(judges, "_request",
                             lambda *_: pytest.fail("Ollama was asked about a prepared project"))
-        assert self.following(tmp_path) == "lensguard label"
-        assert self.label_cli(tmp_path).exit_code == 0 and opened == [tmp_path]
+        return tmp_path
+
+    def test_labelling_continues_while_ollama_is_stopped(self, judged, opened):
+        assert self.following(judged) == "lensguard label"
+        assert self.label_cli(judged).exit_code == 0 and opened == [judged]
+
+    def test_a_changed_rating_is_reported_before_labelling(self, judged, opened):
+        """Labelling does not ask Ollama, so only the settings file can show this change."""
+        path = judged / "lensguard.yaml"
+        original = path.read_text(encoding="utf-8")
+        path.write_text(original.replace("Different", "Unrelated"), encoding="utf-8")
+        assert "lensguard.yaml candidates or directions changed" in self.again(judged)
+        assert self.label_cli(judged).exit_code == 1 and not opened
+        # The same scale in another order is the same question.
+        path.write_text(original.replace("      1: Different\n      2: Changed\n",
+                                         "      2: Changed\n      1: Different\n"), encoding="utf-8")
+        assert self.label_cli(judged).exit_code == 0 and opened == [judged]
 
 
 @pytest.mark.parametrize("command", ["label", "bake-off", "studio"])

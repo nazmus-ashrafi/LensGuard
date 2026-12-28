@@ -34,6 +34,9 @@ class Candidate(BaseModel):
     name: str
     higher_is_better: bool = True
     judge_prompt: str | None = None
+    # What the answers of a local judge mean, from 1 (worst) to 5 (best). They have a place of
+    # their own because a scale inside the text of `judge_prompt` cannot be checked.
+    ratings: dict[int, str] | None = None
     images: list[str] | None = None
     # A CSV of this candidate's own scores (filename,score). `prepare` freezes it with the
     # split, so the scores cannot be shaped after anyone has seen a verdict.
@@ -101,9 +104,9 @@ def _key(error: dict[str, Any]) -> str:
     block — reports one error per branch, tagged with the branch's internal name. Left
     alone that surfaces as `split.constrained-float` and `split.Split`: two lines, two
     pieces of jargon, one actual mistake. The tag is dropped and the branches collapse to
-    one line naming `split`.
+    one line naming `split`. The `[key]` that marks a wrong name inside a block is dropped too.
     """
-    parts = [str(p) for p in error["loc"]]
+    parts = [str(p) for p in error["loc"] if p != "[key]"]
     if parts[:1] == ["candidates"] and parts[2:3] == ["Candidate"]:
         return ".".join(parts[:2] + parts[3:])
     if len(parts) > 1 and not parts[-1].islower():

@@ -153,6 +153,13 @@ class TestValidationSaysWhatToFix:
             assert "candidates.0.column:" in str(exc.value)
             assert "valid string" not in str(exc.value)
 
+    def test_a_rating_that_is_not_a_number_is_named_without_internals(self, tmp_path):
+        """Pydantic marks a wrong key with `[key]`, which appears nowhere in the file."""
+        judge = "candidates: [{name: 'ollama:a:b', ratings: {good: Fine.}}]"
+        with pytest.raises(cfg.ConfigError) as exc:
+            cfg.load(write(tmp_path, f"images: ./x\n{judge}\n"))
+        assert "candidates.0.ratings.good: Input should be a valid integer" in str(exc.value)
+
     def test_a_held_out_fraction_outside_the_open_unit_interval_is_refused(self, tmp_path):
         for bad in ("0.0", "1.0", "1.5"):
             with pytest.raises(cfg.ConfigError, match="heldout_fraction"):

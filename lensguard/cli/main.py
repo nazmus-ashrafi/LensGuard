@@ -89,11 +89,16 @@ candidates:
   - dino
   - siglip
   # Optional local judge. Use an exact vision model tag from ollama list.
+  # It always rates from 1 (worst) to 5 (best). Describe every number.
   # - name: ollama:qwen3.5:4b
   #   images: [reference, output]
-  #   judge_prompt: |
-  #     Rate how well the output preserves the subject in the reference.
-  #     1 means a different subject and 5 means the same subject.
+  #   judge_prompt: Rate how well the output preserves the subject in the reference.
+  #   ratings:
+  #     1: A different subject.
+  #     2: A similar subject with major differences.
+  #     3: The same kind of subject with clear differences.
+  #     4: The same subject with small differences.
+  #     5: The same subject.
   # Optional scores of another metric, frozen at prepare. CSV columns: filename,score.
   # - name: mymetric
   #   scores: ./mymetric.csv

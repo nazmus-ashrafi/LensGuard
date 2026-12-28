@@ -34,9 +34,12 @@ def digest(root: Path, name: str) -> str:
 
 
 def _declaration(candidate: project.Candidate) -> dict:
-    # Explanations do not affect the experiment.
-    result = candidate.model_dump(include={"name", "higher_is_better", "judge_prompt", "images"},
-                                  exclude_unset=True)
+    # Explanations do not affect the experiment. JSON mode, because the ledger keeps this as JSON,
+    # which turns the numbers in `ratings` into text.
+    result = candidate.model_dump(
+        mode="json", exclude_unset=True,
+        include={"name", "higher_is_better", "judge_prompt", "ratings", "images"},
+    )
     if candidate.scores is not None:
         # The same spelling as the digested file's name, on every platform.
         result["scores"] = candidate.scores.as_posix()

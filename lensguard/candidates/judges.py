@@ -40,13 +40,23 @@ def parse_rating(reply: str) -> float:
     return normalized(int(reply))
 
 
+def _full_prompt(candidate: Candidate) -> str:
+    """Everything the model reads: the question, the scale and the form of the answer.
+
+    The scale is written here, from `ratings`, so it always matches the answers that are accepted.
+    """
+    scale = "\n".join(f"{n} = {candidate.ratings[n].strip()}" for n in RATINGS)
+    return (f"Images in order: {', '.join(candidate.images)}.\n"
+            f"{candidate.judge_prompt.strip()}\n{scale}\n\n{PROTOCOL}")
+
+
 def judging_prompt(spec: dict, prompt: str | None) -> str:
-    rubric = spec["judge_prompt"]
-    if "{{prompt}}" in rubric:
+    text = spec["full_prompt"]
+    if "{{prompt}}" in text:
         if not prompt or not prompt.strip():
             raise JudgeError("{{prompt}} requires a description for every output.")
-        rubric = rubric.replace("{{prompt}}", json.dumps(prompt, ensure_ascii=False))
-    return spec["template"].format(rubric=rubric, protocol=spec["protocol"])
+        text = text.replace("{{prompt}}", json.dumps(prompt, ensure_ascii=False))
+    return text
 
 
 def _image_bytes(image: Any) -> bytes:
@@ -111,10 +121,28 @@ def _validate(candidate: Candidate) -> None:
     remainder = candidate.judge_prompt.replace("{{prompt}}", "")
     if "{{" in remainder or "}}" in remainder:
         raise JudgeError("The only supported judge_prompt placeholder is {{prompt}}.")
+    _validate_ratings(candidate)
     if candidate.images not in (["output"], ["reference", "output"]):
         raise JudgeError("Set images to [output] or [reference, output] for each Ollama judge.")
     if not candidate.higher_is_better:
         raise JudgeError("Ollama ratings must use higher_is_better: true.")
+
+
+def _validate_ratings(candidate: Candidate) -> None:
+    """Every number needs a description: a model may never answer with one that has none."""
+    ratings = candidate.ratings or {}
+    if others := sorted(set(ratings) - set(RATINGS)):
+        raise JudgeError(f"{candidate.name}: ratings accepts only 1 to 5, "
+                         f"not {', '.join(map(str, others))}.")
+    if missing := [n for n in RATINGS if n not in ratings]:
+        raise JudgeError(f"{candidate.name} needs ratings in lensguard.yaml. Describe each number "
+                         f"from 1 (worst) to 5 (best). Missing: {', '.join(map(str, missing))}.")
+    for rating, text in ratings.items():
+        if not text.strip():
+            raise JudgeError(f"{candidate.name}: the description of rating {rating} is empty.")
+        if "{{" in text or "}}" in text:
+            raise JudgeError(f"{candidate.name}: {{{{prompt}}}} belongs in judge_prompt, "
+                             "not in ratings.")
 
 
 def _inventory() -> dict[str, dict]:
@@ -147,8 +175,10 @@ def describe(candidates: list[Candidate]) -> dict[str, dict]:
     for candidate in candidates:
         if candidate.name.startswith("ollama:"):
             _validate(candidate)
-        elif candidate.images is not None or candidate.judge_prompt is not None:
-            raise JudgeError(f"{candidate.name}: images and judge_prompt require an Ollama judge.")
+        elif any(x is not None for x in (candidate.images, candidate.judge_prompt, candidate.ratings)):
+            raise JudgeError(
+                f"{candidate.name}: images, judge_prompt and ratings require an Ollama judge."
+            )
     if not local:
         return {}
     if len({c.name for c in local}) != len(local):
@@ -164,13 +194,16 @@ def describe(candidates: list[Candidate]) -> dict[str, dict]:
     specs = {}
     for c in local:
         model = c.name.removeprefix("ollama:")
+        full_prompt = _full_prompt(c)
         specs[c.name] = {
             "model": model, "digest": digests[model], "ollama_version": version, "images": c.images,
             "judge_prompt": c.judge_prompt,
-            "prompt_sha256": hashlib.sha256(c.judge_prompt.encode()).hexdigest(),
-            "template": "Images in order: " + ", ".join(c.images) + ".\n{rubric}\n{protocol}",
+            # Text keys, because this is compared with the copy that the ledger stores as JSON.
+            "ratings": {str(rating): text for rating, text in sorted(c.ratings.items())},
+            "full_prompt": full_prompt,
+            "prompt_sha256": hashlib.sha256(full_prompt.encode()).hexdigest(),
             "placeholder": "{{prompt}} as JSON-quoted text",
-            "protocol": PROTOCOL, "normalization": "(rating - 1) / 4",
+            "normalization": "(rating - 1) / 4",
             "format": {"type": "integer", "enum": list(RATINGS)},
             "options": {"temperature": settings.ollama_temperature}, "think": False,
         }
