@@ -9,8 +9,10 @@ or lose the generation model silently.
 from __future__ import annotations
 
 import pytest
+from click import unstyle
+from typer.testing import CliRunner
 
-from lensguard.cli import importer
+from lensguard.cli import importer, main
 from lensguard.ledger import db, store
 
 
@@ -217,3 +219,22 @@ class TestEveryImportedRowIsComplete:
         with pytest.raises(importer.CorpusError, match="heldout rows need both"):
             importer.load(ledger, csv_path, project="p")
         assert store.counts(ledger)["samples"] == 0
+
+
+@pytest.mark.parametrize(("header", "rows", "message"), [
+    ("sample_id,split,image,verdict,dino_score,dino_score", ["a,calibration,a.png,accept,1,2"],
+     "Row 1 contains duplicate CSV column names."),
+    ("sample_id,split,image,verdict,dino_score", ["a,calibration,a.png,accept,1,2"],
+     "Row 2 has more values than CSV columns."),
+    ("sample_id,split,image,verdict,dino_score", [], "has a header but no rows."),
+    ("sample_id,split,image,verdict,dino_score,dino_score_snapshot,dino_score_source",
+     ["a,calibration,a.png,accept,1,v1,Lab", "b,calibration,b.png,reject,0,v1,Lab"],
+     "Row 3 ends the CSV without a `split` of heldout."),
+])
+def test_a_damaged_table_is_refused_with_its_row(tmp_path, header, rows, message):
+    table = tmp_path / "corpus.csv"
+    table.write_text("\n".join([header, *rows]) + "\n", encoding="utf-8")
+    result = CliRunner().invoke(main.app, ["import", str(table)])
+    assert result.exit_code == 1, result.output
+    assert message in unstyle(result.output)
+    assert not (tmp_path / db.DB_FILENAME).exists()

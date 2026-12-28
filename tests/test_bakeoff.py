@@ -1262,3 +1262,56 @@ def test_a_metric_that_fails_stops_bake_off_before_held_out_is_read(tmp_path, mo
     assert not (tmp_path / "lensguard.json").exists()
     with db.open_ledger(tmp_path / "lensguard.db") as ledger:
         assert not store.holdout_queries(ledger)
+
+
+def test_an_error_during_the_evaluation_leaves_no_result_and_can_be_repeated(
+    tmp_path, monkeypatch
+):
+    """No result was shown, so the held-out images still count as unused."""
+    verdict_project(tmp_path)
+    yaml = tmp_path / "lensguard.yaml"
+    yaml.write_text(yaml.read_text().replace(
+        "candidates: [lpips]",
+        "candidates: [{name: mymetric, scores: m.csv, higher_is_better: true}]",
+    ))
+    (tmp_path / "m.csv").write_text("filename,score\n" + "".join(f"{i}.png,{i}\n" for i in range(40)))
+    runner = CliRunner()
+    assert runner.invoke(app, ["prepare", str(tmp_path)]).exit_code == 0
+
+    build_report = bakeoff.build_report
+
+    def fails_at_the_end(*args, **options):
+        build_report(*args, **options)
+        raise RuntimeError("the disk is full")
+
+    monkeypatch.setattr(bakeoff, "build_report", fails_at_the_end)
+    result = runner.invoke(app, ["bake-off", str(tmp_path), "--yes"])
+    assert result.exit_code == 1
+    assert "the disk is full" in result.output
+    assert "held-out J" not in result.output
+    assert not (tmp_path / "lensguard.json").exists()
+    with db.open_ledger(tmp_path / db.DB_FILENAME) as conn:
+        [failed] = conn.execute("SELECT status, error FROM runs").fetchall()
+        assert tuple(failed) == ("failed", "the disk is full")
+        assert not store.holdout_queries(conn)
+
+    monkeypatch.setattr(bakeoff, "build_report", build_report)
+    assert runner.invoke(app, ["bake-off", str(tmp_path), "--yes"]).exit_code == 0
+    with db.open_ledger(tmp_path / db.DB_FILENAME) as conn:
+        assert len(store.holdout_queries(conn)) == 1
+
+
+def test_scoring_without_the_metrics_extra_names_the_command(tmp_path, monkeypatch):
+    """A project can move to another computer between `prepare` and `bake-off`."""
+    def missing(*_, **__):
+        raise ImportError("No module named 'torch'")
+
+    verdict_project(tmp_path)
+    monkeypatch.setattr(main, "_report_availability", lambda _: True)
+    monkeypatch.setattr(main.scoring, "score_corpus", missing)
+    runner = CliRunner()
+    assert runner.invoke(app, ["prepare", str(tmp_path)]).exit_code == 0
+    result = runner.invoke(app, ["bake-off", str(tmp_path), "--yes"])
+    assert result.exit_code == 1
+    assert 'pip install "lensguard[metrics]"' in result.output
+    assert not (tmp_path / "lensguard.json").exists()

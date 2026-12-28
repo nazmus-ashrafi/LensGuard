@@ -9,7 +9,13 @@ the stranger with a bare install.
 
 from __future__ import annotations
 
+import pytest
+from typer.testing import CliRunner
+
 from lensguard.candidates import availability, registry
+from lensguard.cli import main
+from lensguard.ledger import db, store
+from tests.test_prepare import build
 
 
 class TestKnownCandidates:
@@ -139,3 +145,24 @@ class TestDetectionDoesNotImport:
             "find_spec resolves without executing; importing torch to ask whether torch is "
             "installed would cost the seconds this check exists to save"
         )
+
+
+@pytest.mark.parametrize(("declared", "messages"), [
+    ("clip", ["clip", 'pip install "lensguard[metrics]"']),
+    ("clp", ["unknown candidate(s): clp. Nothing has been frozen.", "Known: clip"]),
+])
+def test_prepare_stops_before_the_freeze(tmp_path, monkeypatch, declared, messages):
+    build(tmp_path, {f"{i}.png": f"prompt {i}" for i in range(6)})
+    (tmp_path / "lensguard.yaml").write_text(
+        f"images: images\nmetadata: metadata.csv\ncandidates: [{declared}]\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(availability, "_installed", lambda module: False)
+    result = CliRunner().invoke(main.app, ["prepare", str(tmp_path)])
+    assert result.exit_code == 1, result.output
+    for message in messages:
+        assert message in result.output
+    assert "Split frozen" not in result.output
+    ledger = tmp_path / db.DB_FILENAME
+    if ledger.exists():
+        with db.open_ledger(ledger) as conn:
+            assert store.workflow(conn) is None and not store.counts(conn)["samples"]
