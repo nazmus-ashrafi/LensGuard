@@ -4,6 +4,9 @@
 
 **Validation of image-quality metrics and LLM judges against blind human verdicts**
 
+[![CI](https://github.com/nazmus-ashrafi/LensGuard/actions/workflows/ci.yml/badge.svg)](https://github.com/nazmus-ashrafi/LensGuard/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/lensguard.svg)](https://pypi.org/project/lensguard/)
+[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.25723585-blue.svg)](https://doi.org/10.5281/zenodo.25723585)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/nazmus-ashrafi/LensGuard/blob/main/LICENSE.txt)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 
@@ -16,6 +19,9 @@ judgements on images it has not seen, and screens out the ones that do not beat 
 threshold per candidate on calibration images, applies each threshold once to held-out images, and
 reports the held-out agreement with a 95% confidence interval. It runs on a single computer and
 needs no account.
+
+**Status:** version 0.1.0 is feature-complete. Maintenance is on a best-effort basis, and problems
+can be reported as [issues](https://github.com/nazmus-ashrafi/LensGuard/issues).
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/assets/report.png" alt="The LensGuard report for the packaged demo. A table lists the candidates clipi, dino and dinov2 with their held-out J, confidence interval, sensitivity and specificity. All three intervals lie above zero." width="800">
@@ -517,6 +523,7 @@ digits of a score. For scores computed by LensGuard, `lensguard.json` records bo
   title   = {LensGuard},
   version = {0.1.0},
   year    = {2026},
+  doi     = {10.5281/zenodo.25723586},
   url     = {https://github.com/nazmus-ashrafi/LensGuard}
 }
 ```
