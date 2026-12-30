@@ -14,6 +14,7 @@ from lensguard.ledger import db, store
 from lensguard.server.app import create_app
 from tests.test_prepare import build
 
+WEB = Path(__file__).parents[1] / "web/src"
 CRITERION = "Accept the copy if it could still be used in place of the original."
 CONFIG = (
     "images: ./images\nmetadata: ./metadata.csv\n"
@@ -67,12 +68,12 @@ def test_a_project_without_one_is_frozen_as_before(tmp_path):
     assert client.get("/api/label/queue").json()["criterion"] is None
 
 
+@pytest.mark.skipif(not WEB.exists(), reason="the Studio's source is not present")
 def test_the_label_screen_makes_room_for_it():
     """Without the rule, the extra line pushes Accept and Reject below the edge of a laptop window."""
-    web = Path(__file__).parents[1] / "web/src"
-    rule = re.search(r":root:has\(#([\w-]+)\)", (web / "index.css").read_text(encoding="utf-8"))
+    rule = re.search(r":root:has\(#([\w-]+)\)", (WEB / "index.css").read_text(encoding="utf-8"))
     assert rule, "index.css has no rule for the criterion"
-    assert f'id="{rule[1]}"' in (web / "pages/Label.tsx").read_text(encoding="utf-8")
+    assert f'id="{rule[1]}"' in (WEB / "pages/Label.tsx").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("value", ['""', '"  "'])

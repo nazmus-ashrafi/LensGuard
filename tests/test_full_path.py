@@ -195,6 +195,7 @@ def test_blind_verdicts_lead_to_a_gate_for_each_builtin_metric(tmp_path, monkeyp
 
 
 @pytest.mark.integration
+@pytest.mark.skipif(not EXAMPLE.exists(), reason="the example project is not present")
 def test_the_example_project_prints_what_the_readme_and_its_guide_show(
     tmp_path, monkeypatch, capsys
 ):
