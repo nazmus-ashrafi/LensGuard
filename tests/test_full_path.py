@@ -34,6 +34,7 @@ from lensguard.ledger import db, store
 from lensguard.server.app import create_app
 
 README = Path(__file__).resolve().parents[1] / "README.md"
+EXAMPLE = README.parent / "examples" / "compressed-photographs"
 STUDIO_REPORT = README.parent / "web" / "src" / "test" / "report.json"
 SUBJECTS = [(colour, shape) for shape in ("circle", "square") for colour in
             ("red", "blue", "green", "yellow", "purple")]
@@ -147,18 +148,27 @@ def select_gate(root: Path, report: dict, candidate: str) -> Gate:
     return gate
 
 
-def readme_gate_example(folder: Path, sample: dict, monkeypatch, capsys) -> tuple[float, str]:
+def block(page: Path, language: str, marker: str) -> str:
+    """The one code block of a page that contains the marker."""
+    blocks = re.findall(rf"```{language}\n(.*?)```", page.read_text(encoding="utf-8"), re.S)
+    [found] = [text for text in blocks if marker in text]
+    return found
+
+
+def readme_gate_example(project: Path, sample: dict, monkeypatch, capsys) -> tuple[float, str]:
     """Run the README's own example on a picture, and return its score and what it prints."""
-    blocks = re.findall(r"```python\n(.*?)```", README.read_text(encoding="utf-8"), re.S)
-    [code] = [block for block in blocks if "Gate.load" in block]
-    for name, role in (("new-output.jpg", "image"), ("new-reference.jpg", "reference")):
-        shutil.copy(folder / "my-project" / sample[role], folder / name)
-    given = "A cup of coffee on a white table"
-    assert given in code
-    monkeypatch.chdir(folder)
+    code = block(README, "python", "Gate.load")
+    for folder, role in (("images", "image"), ("references", "reference")):
+        (project / "new" / folder).mkdir(parents=True, exist_ok=True)
+        shutil.copy(project / sample[role], project / "new" / folder / "new.png")
+    # The example project has no prompts. The README names the argument that clip and siglip need.
+    call = "reference=open_image(reference)"
+    assert code.count(call) == 1
+    code = code.replace(call, f"{call}, prompt={sample['prompt']!r}")
+    monkeypatch.chdir(project)
     capsys.readouterr()
     names = {}
-    exec(compile(code.replace(given, sample["prompt"]), "README.md", "exec"), names)
+    exec(compile(code, "README.md", "exec"), names)
     return names["score"], capsys.readouterr().out.strip()
 
 
@@ -174,14 +184,46 @@ def test_blind_verdicts_lead_to_a_gate_for_each_builtin_metric(tmp_path, monkeyp
         assert report["score_provenance"][name]["origin"] == "lensguard"
         assert entry["model_snapshot"] == registry.get(name).model_snapshot
         # A project has one gate, so each candidate is selected in a copy.
-        folder = tmp_path / name
-        shutil.copytree(root, folder / "my-project")
-        select_gate(folder / "my-project", report, name)
+        project = tmp_path / name
+        shutil.copytree(root, project)
+        select_gate(project, report, name)
         for decision, printed in ((True, "passed"), (False, "failed")):
             sample = next(s for s in report["samples"] if s["gate"][name] is decision)
-            score, output = readme_gate_example(folder, sample, monkeypatch, capsys)
+            score, output = readme_gate_example(project, sample, monkeypatch, capsys)
             assert score == pytest.approx(sample[f"{name}_score"], abs=1e-6)
-            assert output == printed
+            assert output == f"new.png {score:.3f} {printed}"
+
+
+@pytest.mark.integration
+def test_the_example_project_prints_what_the_readme_and_its_guide_show(
+    tmp_path, monkeypatch, capsys
+):
+    def without_seconds(text: str) -> str:
+        return re.sub(r"\(\d+\.\d+s\)", "", text)
+
+    own, supplied = tmp_path / "own", tmp_path / "supplied"
+    for project in (own, supplied):
+        shutil.copytree(EXAMPLE, project,
+                        ignore=shutil.ignore_patterns("lensguard.db*", "lensguard*.json"))
+    config = supplied / "lensguard.yaml"
+    settings_text = config.read_text(encoding="utf-8")
+    assert settings_text.count("# verdicts: ") == 1
+    config.write_text(settings_text.replace("# verdicts: ", "verdicts: "), encoding="utf-8")
+
+    monkeypatch.chdir(own)
+    printed = without_seconds(run("prepare", Path()))
+    assert without_seconds(block(README, "text", "Split frozen")) in printed
+
+    monkeypatch.chdir(supplied)
+    run("prepare", Path())
+    printed = run("bake-off", Path(), "--yes")
+    report = json.loads(Path("lensguard.json").read_text(encoding="utf-8"))
+    select_gate(Path(), report, "dino")
+    for page in (README, EXAMPLE / "README.md"):
+        assert block(page, "text", "held-out J") in printed
+        capsys.readouterr()
+        exec(compile(block(page, "python", "Gate.load"), page.name, "exec"), {})
+        assert capsys.readouterr().out == block(page, "text", "new-1.jpg")
 
 
 @pytest.mark.integration

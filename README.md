@@ -10,7 +10,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/nazmus-ashrafi/LensGuard/blob/main/LICENSE.txt)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 
-[Installation](#installation) · [First look](#first-look) · [Choosing a path](#choosing-a-path) · [Step by step](#a-project-step-by-step) · [Report](#reading-the-report) · [Gate](#using-a-gate) · [Method](#method) · [Limitations](#limitations) · [Reference](#reference)
+[Installation](#installation) · [First look](#first-look) · [Example project](https://github.com/nazmus-ashrafi/LensGuard/tree/main/examples/compressed-photographs) · [Choosing a path](#choosing-a-path) · [Step by step](#a-project-step-by-step) · [Report](#reading-the-report) · [Gate](#using-a-gate) · [Method](#method) · [Limitations](#limitations) · [Reference](#reference)
 
 </div>
 
@@ -20,7 +20,7 @@ threshold per candidate on calibration images, applies each threshold once to he
 reports the held-out agreement with a 95% confidence interval. It runs on a single computer and
 needs no account.
 
-**Status:** version 0.1.0 is feature-complete. Maintenance is on a best-effort basis, and problems
+**Status:** version 0.1.1 is feature-complete. Maintenance is on a best-effort basis, and problems
 can be reported as [issues](https://github.com/nazmus-ashrafi/LensGuard/issues).
 
 <p align="center">
@@ -47,17 +47,32 @@ as text-to-image generation, can be imported as a table.
 
 ## Installation
 
-LensGuard requires Python 3.12 or later and is tested on Linux, macOS and Windows.
+LensGuard requires Python 3.12 or later and is tested on Linux, macOS and Windows. `python3 --version`
+shows the installed version. The following commands install LensGuard with its image metrics in a
+virtual environment:
 
 ```sh
-pip install lensguard                # the Studio, the demo and the evaluation of existing scores
-pip install "lensguard[metrics]"     # adds CLIP, SigLIP, DINO and LPIPS, through PyTorch
-pip install "lensguard[figures]"     # adds the export of report charts as PDF and SVG
+python3 -m venv lensguard-env          # on Windows: py -m venv lensguard-env
+source lensguard-env/bin/activate      # on Windows: lensguard-env\Scripts\activate
+pip install "lensguard[metrics]"
 ```
 
-Model weights are downloaded once, by the first `lensguard prepare`. A GPU is used when one is
-available and is not required. A local LLM judge needs [Ollama](https://ollama.com) with a vision
-model.
+| Command | Purpose | Download |
+| --- | --- | --- |
+| `pip install "lensguard[metrics]"` | Projects with image pairs. Includes CLIP, SigLIP, DINO and LPIPS, through PyTorch | About 180 MB on macOS (Apple silicon only), 250 MB on Windows, 3.3 GB on Linux |
+| `pip install lensguard` | The Studio, the demo and the evaluation of existing scores | About 60 to 80 MB |
+| `pip install "lensguard[figures]"` | Adds the export of report charts as PDF and SVG | About 15 MB more |
+
+On Linux, PyTorch includes the GPU libraries of NVIDIA. Without an NVIDIA GPU, the CPU version of PyTorch
+can be installed first, which reduces the download to about 340 MB:
+
+```sh
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+```
+
+Model weights are downloaded once, by the first `lensguard prepare`. Their sizes are listed under
+[Built-in metrics](#reference). A GPU is used when one is available and is not required. A local LLM
+judge needs [Ollama](https://ollama.com) with a vision model.
 
 ## First look
 
@@ -70,11 +85,14 @@ This command opens a finished report in the browser. The demo contains 150 image
 and the ratings of one human rater. No model is needed. The image files (28 MB) are fetched once,
 and the report also opens without them.
 
+The [example project](https://github.com/nazmus-ashrafi/LensGuard/tree/main/examples/compressed-photographs) covers every step from the image files to a gate. It contains 80 image
+pairs, human verdicts and a guide.
+
 ## Choosing a path
 
 | Available data | Path |
 | --- | --- |
-| None yet | `lensguard demo` |
+| None yet | `lensguard demo`, or the [example project](https://github.com/nazmus-ashrafi/LensGuard/tree/main/examples/compressed-photographs) |
 | Image pairs | `init`, `prepare`, `label`, `bake-off`, `studio`, as described in the next section |
 | Image pairs and human verdicts | The same path without `label`, with a [verdicts file](#reference) |
 | Image pairs and the scores of another metric | The same path, with a [scores file](#reference) for that metric |
@@ -84,29 +102,39 @@ and the report also opens without them.
 
 ## A project step by step
 
-The example asks whether compressed photographs are still acceptable. It has only 30 image pairs,
-to keep the output short.
+This section follows the [example project](https://github.com/nazmus-ashrafi/LensGuard/tree/main/examples/compressed-photographs). It asks which metrics recognise that a compressed
+photograph can still be used in place of the original. The results below come from it.
+
+```sh
+git clone --depth 1 https://github.com/nazmus-ashrafi/LensGuard.git
+cd LensGuard/examples/compressed-photographs
+```
+
+Each command works on the current folder. Another folder can be given as an argument, as in
+`lensguard prepare my-project`.
 
 ### 1. Arrange the files
 
 ```text
-my-project/
+compressed-photographs/
 ├── images/            output images, the images to be judged
-│   ├── cat-1.jpg
-│   └── cat-2.jpg
+│   ├── photo-01.jpg
+│   └── ...
 ├── references/        reference images, from which the outputs were made
-│   └── cat.jpg
-└── metadata.csv
+│   ├── photo-01.jpg
+│   └── ...
+├── metadata.csv
+└── lensguard.yaml
 ```
 
 ```csv
-filename,prompt,reference
-cat-1.jpg,A spotted cat with a red harness,references/cat.jpg
-cat-2.jpg,A spotted cat with a red harness,references/cat.jpg
+filename,reference
+photo-01.jpg,references/photo-01.jpg
+photo-02.jpg,references/photo-02.jpg
 ```
 
-Each row links one output image to its reference image. The prompt is needed only by candidates
-that compare an image with a text.
+Each row links one output image to its reference image. Several output images can share a reference
+image. A third column, `prompt`, is needed only by candidates that compare an image with a text.
 
 ### 2. Write the configuration
 
@@ -114,25 +142,28 @@ that compare an image with a text.
 lensguard init my-project
 ```
 
-`init` writes `my-project/lensguard.yaml`, which is then edited by hand. The example uses these
-settings:
+For a new project, `init` writes `my-project/lensguard.yaml`, which is then edited by hand. It uses the
+name of the folder as the project name and lists the candidates `dino` and `lpips`, which need no
+prompts. The example already has its configuration:
 
 ```yaml
 project: Compressed photographs
 images: ./images
 metadata: ./metadata.csv
+criterion: Accept the compressed copy if it could still be used in place of the original.
 
-sample: 150        # largest number of image pairs to use
 split: 0.7         # 70% calibration, 30% held-out
 
 candidates:
-  - clip
   - dino
-  - siglip
+  - lpips
 ```
 
-A local LLM judge is optional and needs [Ollama](https://ollama.com). It is added to the same list,
-with a question and a description of each rating:
+`criterion` states when an output image is acceptable. It is optional, appears above every pair while
+the verdicts are given, and is saved with the result.
+
+A local LLM judge is also optional and needs [Ollama](https://ollama.com). It is added to the list of
+candidates, with a question and a description of each rating:
 
 ```yaml
   - name: ollama:qwen3.5:4b
@@ -160,22 +191,28 @@ The [Reference](#reference) lists the rules under "Local LLM judge".
 ### 3. Check the files and freeze the split
 
 ```sh
-lensguard prepare my-project
+lensguard prepare
 ```
 
-`prepare` checks every file and setting and downloads missing model weights. If a candidate could
-not score every image, it stops before anything is frozen. For the example it ends with:
+`prepare` checks every file and setting, and then downloads missing model weights. If a candidate could
+not score every image, it stops before anything is frozen. Once the weights are on the computer, the
+example prints:
 
 ```text
-  Scanned 30 images  ·  30 matched metadata
+  Scanned 80 images  ·  80 matched metadata
 
-  🔒 Split frozen: 18 calibration / 12 held-out  (seed 42)
+  Candidates available: dino, lpips
+
+  Checking model weights and downloading missing files
+    dino     facebook/dino-vits16@abe3b354cb6a9b6f146096b14a4a9d7eecbcb4bd
+             done (2.9s)
+    lpips    lpips/alex
+             done (0.2s)
+
+  🔒 Split frozen: 56 calibration / 24 held-out  (seed 42)
      Locked in the ledger before labelling — it cannot be reshaped later.
 
-  ⓘ Grouped by reference image: 30 images in 5 groups.
-    Each group stays on one side of the split.
-
-  Ledger → my-project/lensguard.db
+  Ledger → lensguard.db
   Next: lensguard label
 ```
 
@@ -187,37 +224,43 @@ split needs a new project folder.
 ### 4. Give the verdicts
 
 ```sh
-lensguard label my-project
+lensguard label
 ```
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/assets/label.jpg" alt="The Label screen. A photograph of a cat is shown as the reference image beside a compressed copy as the output image, with the prompt above and the buttons Accept and Reject below." width="720">
+  <img src="https://raw.githubusercontent.com/nazmus-ashrafi/LensGuard/main/assets/label.jpg" alt="The Label screen. A photograph of a red panda is shown as the reference image beside a strongly compressed copy as the output image, with the acceptance criterion above and the buttons Accept and Reject below." width="720">
 </p>
 
 The Label screen opens in the browser and shows the image pairs in a random order. `A` accepts the
 output image, `R` rejects it, and the arrow keys move between pairs. Every verdict is saved at once,
 so labelling can stop and continue later. Verdicts can be corrected until scoring starts.
 
+Every pair needs a verdict before the evaluation. For a smaller project, the setting `sample` limits
+the number of pairs. It must be set before `prepare`. The 80 pairs of the example took one person six
+minutes. The example also supplies verdicts, and its [guide](https://github.com/nazmus-ashrafi/LensGuard/blob/main/examples/compressed-photographs/README.md#running-the-example)
+describes how the labelling is skipped.
+
 ### 5. Evaluate the candidates
 
 ```sh
-lensguard bake-off my-project
+lensguard bake-off
 ```
 
 `bake-off` asks for confirmation, locks the verdicts and computes the scores. It then fits one
-threshold per candidate on the calibration images and applies it once to the held-out images. For
-the data of the demo, the result is:
+threshold per candidate on the calibration images and applies it once to the held-out images. With the
+supplied verdicts, the result is:
 
 ```text
-  DreamBench++ · concept preservation  ·  150 labelled  ·  106 calibration / 44 held-out
+  Compressed photographs  ·  80 labelled  ·  56 calibration / 24 held-out
+
+  Scores · Computed by LensGuard
 
   candidate       held-out J   95% CI            verdict
   ──────────────────────────────────────────────────────────────
-  clipi                +0.57   (+0.23 – +0.77)   CI above 0
-  dino                 +0.52   (+0.18 – +0.71)   CI above 0
-  dinov2               +0.49   (+0.15 – +0.70)   CI above 0
+  dino                 +0.62   (+0.18 – +0.85)   CI above 0
+  lpips                +0.45   (+0.01 – +0.72)   CI above 0
 
-  Held-out CI above 0: clipi, dino and dinov2.
+  Held-out CI above 0: dino and lpips.
 ```
 
 The result is saved as `lensguard.json` and is never overwritten. Running the command again shows
@@ -226,7 +269,7 @@ the stored result without a second evaluation.
 ### 6. Open the report
 
 ```sh
-lensguard studio my-project
+lensguard studio
 ```
 
 The Studio shows the saved result. It cannot start a new evaluation.
@@ -246,8 +289,8 @@ because it can be high for a useless threshold when most verdicts are the same.
 
 Candidates appear in the order of the configuration, not in the order of their results. For each
 candidate, the report also shows the score distribution, the ROC curve and the agreement with the
-verdicts, with links to the images behind each count. **Provenance** states where the verdicts, the
-split and the scores came from. **Export figure** saves a chart as PDF or SVG.
+verdicts, with links to the images behind each count. **Provenance** states the acceptance criterion and
+where the verdicts, the split and the scores came from. **Export figure** saves a chart as PDF or SVG.
 
 In Provenance, the code after `@` names the exact version behind the scores, as in
 `qwen3.5:4b @7f3251f`. Two versions of one model can have the same name and give different scores.
@@ -259,28 +302,39 @@ the content of the file for supplied scores. Only its first seven characters are
 
 A gate applies one frozen threshold to new images. **Select a gate** in the report offers every
 candidate whose interval lies entirely above zero. Nothing is selected in advance. The choice is
-saved as `lensguard-gate.json` and leaves the evaluation unchanged.
+saved as `lensguard-gate.json` and leaves the evaluation unchanged. The example contains four further
+image pairs in `new/`, to which this script applies the gate:
 
 ```python
+from pathlib import Path
+
 from lensguard import Gate
 from lensguard.candidates import registry
 from lensguard.candidates.images import open_image
 
-gate = Gate.load("my-project/lensguard-gate.json")
+gate = Gate.load("lensguard-gate.json")
 metric = registry.get(gate.candidate)
 assert metric.model_snapshot == gate.model_snapshot
 
-score = metric.score(
-    open_image("new-output.jpg"),
-    reference=open_image("new-reference.jpg"),
-    prompt="A cup of coffee on a white table",
-)
-print(gate.check({gate.candidate: score}))
+for path in sorted(Path("new/images").iterdir()):
+    reference = Path("new/references") / path.name
+    score = metric.score(open_image(path), reference=open_image(reference))
+    print(path.name, f"{score:.3f}", gate.check({gate.candidate: score}))
+```
+
+With the supplied verdicts and `dino` as the gate, it prints:
+
+```text
+new-1.jpg 0.987 passed
+new-2.jpg 0.958 passed
+new-3.jpg 0.852 failed
+new-4.jpg 0.986 passed
 ```
 
 `Gate` runs no model. `check` compares a score with the threshold and returns `"passed"`,
-`"failed"`, or `"not_scored"` when the dictionary has no score for the selected candidate. The
-example opens the images and computes the score with the same functions as the evaluation. Scores of
+`"failed"`, or `"not_scored"` when the dictionary has no score for the selected candidate. The script
+opens the images and computes the scores with the same functions as the evaluation. For `clip` and
+`siglip`, `metric.score` also needs the text of the image, as in `prompt="A cup of coffee"`. Scores of
 any other metric must come from the same model version and procedure as the evaluated ones. The gate
 also holds the threshold, the held-out J with its interval, and the sample sizes, for example as
 `gate.threshold`.
@@ -299,8 +353,8 @@ also holds the threshold, the held-out J with its interval, and the sample sizes
 - **Frozen inputs.** `prepare` records a SHA-256 digest of every file, the model versions and the
   settings. A project whose files have changed is refused. After the evaluation, the project accepts
   no new verdicts, scores or candidates.
-- **Record.** `lensguard.json` holds the thresholds, results, scores, verdicts, model versions,
-  library versions and split. Two results with equal codes in `corpus.split_sha256` used the same
+- **Record.** `lensguard.json` holds the criterion, thresholds, results, scores, verdicts, model
+  versions, library versions and split. Two results with equal codes in `corpus.split_sha256` used the same
   images.
 - **Local operation.** The Studio runs on `127.0.0.1`, and the project is one folder with a SQLite
   file. Images are not uploaded.
@@ -329,9 +383,10 @@ also holds the threshold, the held-out J with its interval, and the sample sizes
 
 | Setting | Meaning | Default |
 | --- | --- | --- |
-| `project` | Name shown in the Studio and in the result | `corpus` |
+| `project` | Name shown in the Studio and in the result. `init` enters the name of the folder | `corpus` |
 | `images` | Folder of output images: PNG, JPEG, WebP or BMP, including subfolders | Required |
 | `metadata` | CSV that links output images, reference images and prompts | Required by `prepare` |
+| `criterion` | Acceptance criterion, shown on the Label screen and saved with the result | None |
 | `verdicts` | CSV of existing human verdicts | None |
 | `sample` | Largest number of image pairs, drawn at random and spread evenly over the groups | All pairs |
 | `split` | Calibration share, or a block such as `{heldout_fraction: 0.3, seed: 42, group_by: scene}`, where `scene` is a column of the metadata | `0.7`, seed 42 |
@@ -350,12 +405,12 @@ also holds the threshold, the held-out J with its interval, and the sample sizes
 <details>
 <summary><strong>Built-in metrics</strong></summary>
 
-| Candidate | Model | Score |
-| --- | --- | --- |
-| `clip` | `openai/clip-vit-base-patch32` | Cosine similarity of the image and prompt embeddings |
-| `siglip` | `google/siglip-base-patch16-224` | Cosine similarity of the image and prompt embeddings |
-| `dino` | `facebook/dino-vits16` | Cosine similarity of the class-token embeddings of both images |
-| `lpips` | LPIPS 0.1 with AlexNet | Perceptual distance between both images |
+| Candidate | Model | Score | Weights |
+| --- | --- | --- | --- |
+| `clip` | `openai/clip-vit-base-patch32` | Cosine similarity of the image and prompt embeddings | 610 MB |
+| `siglip` | `google/siglip-base-patch16-224` | Cosine similarity of the image and prompt embeddings | 820 MB |
+| `dino` | `facebook/dino-vits16` | Cosine similarity of the class-token embeddings of both images | 90 MB |
+| `lpips` | LPIPS 0.1 with AlexNet | Perceptual distance between both images | 240 MB |
 
 The model revisions are fixed in LensGuard and recorded in every result. The prompt limits include
 the start and end marks that each model adds. DINO and LPIPS resize both images to a square, of 224
@@ -390,8 +445,8 @@ verdicts: ./verdicts.csv
 
 ```csv
 filename,verdict
-cat-1.jpg,reject
-cat-2.jpg,accept
+photo-01.jpg,reject
+photo-02.jpg,accept
 ```
 
 The file has exactly these two columns and lists every output image once. LensGuard draws a new
@@ -415,8 +470,8 @@ candidates:
 
 ```csv
 filename,score
-cat-1.jpg,0.47
-cat-2.jpg,0.82
+photo-01.jpg,0.47
+photo-02.jpg,0.82
 ```
 
 The file has exactly these two columns and one finite number for every image in use. The direction
@@ -469,13 +524,16 @@ lensguard bake-off my-table
 | Column | Content |
 | --- | --- |
 | `sample_id` | A unique name |
-| `image` | Path of the output image, relative to the table |
+| `image` | Path of an existing output image, relative to the table |
 | `split` | `calibration` or `heldout` |
 | `verdict` | `accept` or `reject` |
 | `<metric>_score` | One number for every image. Each such column is a candidate |
 | `<metric>_score_snapshot` | Model version or method, the same in every row |
-| `<metric>_score_source` | Origin of the scores, the same in every row. `--source` sets it for all metrics |
+| `<metric>_score_source` | Origin of the scores, the same in every row |
 | `reference`, `prompt` | Optional |
+
+`--source` names one origin for the scores of all metrics. It is left out when the table has a
+`<metric>_score_source` column for every metric.
 
 Higher scores count as better. For a distance, a `lensguard.yaml` beside the table states the
 direction:
@@ -521,9 +579,9 @@ digits of a score. For scores computed by LensGuard, `lensguard.json` records bo
 @software{lensguard,
   author  = {Ashrafi, Nazmus},
   title   = {LensGuard},
-  version = {0.1.0},
+  version = {0.1.1},
   year    = {2026},
-  doi     = {10.5281/zenodo.25723586},
+  doi     = {10.5281/zenodo.25723585},
   url     = {https://github.com/nazmus-ashrafi/LensGuard}
 }
 ```
@@ -534,3 +592,5 @@ LensGuard is released under the [MIT License](https://github.com/nazmus-ashrafi/
 (Peng et al., 2024) under the Apache License 2.0, as described in its [notice](https://github.com/nazmus-ashrafi/LensGuard/blob/main/lensguard/demo/NOTICE).
 The calibration weights of LPIPS (Zhang et al., 2018) are included under the BSD 2-Clause License, as
 described in their [notice](https://github.com/nazmus-ashrafi/LensGuard/blob/main/lensguard/candidates/lpips_weights/NOTICE).
+The photographs of the example project come from Wikimedia Commons under CC0 1.0, as listed in its
+[sources](https://github.com/nazmus-ashrafi/LensGuard/blob/main/examples/compressed-photographs/sources.csv).

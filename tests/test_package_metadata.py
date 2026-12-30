@@ -41,7 +41,7 @@ def test_package_identifies_its_author_and_public_project_pages():
         "llm judge",
     } <= set(project.get("keywords", []))
     assert {
-        "Development Status :: 3 - Alpha",
+        "Development Status :: 4 - Beta",
         "Intended Audience :: Developers",
         "Intended Audience :: Science/Research",
         "License :: OSI Approved :: MIT License",
@@ -49,6 +49,14 @@ def test_package_identifies_its_author_and_public_project_pages():
         "Programming Language :: Python :: 3.12",
         "Topic :: Scientific/Engineering :: Artificial Intelligence",
     } <= set(project.get("classifiers", []))
+
+
+def test_readme_names_the_packaged_version():
+    version = _project_metadata()["version"]
+    readme = README.read_text(encoding="utf-8")
+
+    assert f"**Status:** version {version} " in readme
+    assert f"  version = {{{version}}},\n" in readme
 
 
 def test_pypi_readme_has_no_repository_relative_links_or_images():
