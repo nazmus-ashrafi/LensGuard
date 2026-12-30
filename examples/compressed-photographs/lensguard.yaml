@@ -1,0 +1,26 @@
+project: Compressed photographs
+images: ./images
+metadata: ./metadata.csv
+# verdicts: ./verdicts.csv   # Uses the supplied verdicts and skips the labelling.
+criterion: Accept the compressed copy if it could still be used in place of the original.
+
+split: 0.7         # 70% calibration, 30% held-out
+
+candidates:
+  - dino
+  - lpips
+  # Optional: a local LLM judge. It needs Ollama and the model qwen3.5:4b.
+  # - name: ollama:qwen3.5:4b
+  #   images: [reference, output]
+  #   judge_prompt: |
+  #     Compare the output image with the reference image.
+  #     Rate the overall visible degradation of the output relative to the reference.
+  #     Consider all visible differences that impair image quality, including loss of
+  #     detail, noise, changes in colour or contrast, and other visible artifacts.
+  #     Ignore your preference for the subject or the artistic style of the scene.
+  #   ratings:
+  #     1: very annoying degradation
+  #     2: annoying degradation
+  #     3: slightly annoying degradation
+  #     4: perceptible but not annoying degradation
+  #     5: imperceptible degradation

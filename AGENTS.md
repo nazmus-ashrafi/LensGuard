@@ -143,6 +143,7 @@ LensGuard/
 ├── .env.example        # the optional internal settings, all with working defaults
 ├── .github/workflows/  # CI, and the timestamp action that writes ots-proofs/
 ├── assets/             # the README's images
+├── examples/           # an example project with its own guide (not part of the wheel)
 ├── tools/              # scripts that assembled the ImagenHub evaluation corpus
 ├── ots-proofs/         # OpenTimestamps proofs for pushed commits (written by CI)
 ├── lensguard/          # THE PACKAGE — what `pip install lensguard` installs
