@@ -7,7 +7,7 @@ from rich.console import Console
 from typer.testing import CliRunner
 
 from lensguard import project
-from lensguard.candidates import judges
+from lensguard.candidates import judges, registry
 from lensguard.cli.main import app
 
 
@@ -28,6 +28,25 @@ def test_example_config_states_the_input_contract(tmp_path):
     config = (tmp_path / "lensguard.yaml").read_text(encoding="utf-8")
     assert "never copies or generates your data" in config
     assert "filename,prompt,reference" in config
+
+
+@pytest.mark.parametrize("folder", ["compressed photographs", "2024", "no", "set #1", "Größe"])
+def test_init_names_the_project_after_its_folder(tmp_path, folder):
+    """Unquoted, YAML reads 2024 as a number, `no` as false and ` #1` as a comment."""
+    result = runner.invoke(app, ["init", str(tmp_path / folder)])
+
+    assert result.exit_code == 0, result.output
+    assert project.load(tmp_path / folder / "lensguard.yaml").project == folder
+
+
+def test_the_default_candidates_need_no_prompt(tmp_path):
+    """Every pair has a reference image, but a prompt is optional."""
+    result = runner.invoke(app, ["init", str(tmp_path)])
+
+    names = [c.name for c in project.load(tmp_path / "lensguard.yaml").candidate_list]
+    assert names == ["dino", "lpips"]
+    assert not any(registry.get(name).needs_prompt for name in names)
+    assert "Check the paths and choose the candidates" in result.output
 
 
 def test_the_commented_examples_are_valid_settings(tmp_path):

@@ -74,24 +74,29 @@ def _project_name(directory: Path) -> str:
 
 
 EXAMPLE_CONFIG = """\
-# LensGuard project — edit the two paths, the rest is sensible defaults.
+# LensGuard project. The paths fit the recommended layout. The candidates are a first choice.
 # `init` writes this config only; it never copies or generates your data.
 # Recommended layout: ./images, ./references, and ./metadata.csv.
 #
 # Each row pairs an output image with its reference image.
 # Use the prompt column for candidates that evaluate a description.
 
+project:  PROJECT_NAME
+
 images:   ./images            # ← your output images
 metadata: ./metadata.csv      # ← CSV: filename,prompt,reference
 # verdicts: ./verdicts.csv    # Optional CSV: filename,verdict (accept or reject). Skips label.
+# criterion: Accept the output if it preserves the subject.   # Optional. Shown while labelling.
 
 sample: 150        # Maximum number of pairs for this example.
 split:  0.7        # calibration / held-out. Frozen at prepare time, never recomputed.
 
 candidates:
-  - clip
   - dino
-  - siglip
+  - lpips
+  # clip and siglip compare the output image with its prompt, so every row needs a prompt.
+  # - clip
+  # - siglip
   # Optional local judge. Use an exact vision model tag from ollama list.
   # It always rates from 1 (worst) to 5 (best). Describe every number.
   # - name: ollama:qwen3.5:4b
@@ -197,12 +202,14 @@ def init(
     directory.mkdir(parents=True, exist_ok=True)
     try:
         with target.open("x", encoding="utf-8") as output:
-            output.write(EXAMPLE_CONFIG)
+            # Quoted, because YAML would read a folder named 2024 as a number.
+            name = json.dumps(directory.resolve().name, ensure_ascii=False)
+            output.write(EXAMPLE_CONFIG.replace("PROJECT_NAME", name))
     except FileExistsError:
         typer.secho(f"{target} already exists — not overwriting it.", fg=typer.colors.RED)
         raise typer.Exit(1) from None
     typer.echo(f"\n  Wrote {target}")
-    typer.echo("  Edit the two paths at the top, then run: lensguard prepare\n")
+    typer.echo("  Check the paths and choose the candidates, then run: lensguard prepare\n")
 
 
 @app.command("prepare")
@@ -260,12 +267,18 @@ def prepare_project(
     except judges.JudgeError as exc:
         typer.secho(f"✗ {exc}", fg=typer.colors.RED)
         raise typer.Exit(1) from None
-    if computed and not _report_availability(computed):
-        raise typer.Exit(1)
+
+    def check_models(images: int) -> None:
+        # Said before the models, so that a long download starts with files known to be complete.
+        typer.echo(f"\n  Scanned {images} images  ·  {images} matched metadata")
+        if computed and not _report_availability(computed):
+            raise typer.Exit(1)
 
     with db.open_ledger(ledger_path) as conn:
         try:
-            summary = prepare.prepare(conn, config, project_root=directory, specs=specs)
+            summary = prepare.prepare(
+                conn, config, project_root=directory, specs=specs, check_models=check_models
+            )
         except (prepare.PrepareError, splitter.SplitError) as exc:
             typer.secho(f"✗ {exc}", fg=typer.colors.RED)
             raise typer.Exit(1) from None
@@ -316,9 +329,16 @@ def _report_availability(names: list[str]) -> bool:
 
     hint = availability.install_hint(results)
     if hint:
-        missing = ", ".join(r.candidate for r in results if r.missing)
-        typer.secho(f"✗ {missing} need a dependency you don't have.\n    {hint}",
-                    fg=typer.colors.RED)
+        lacking = [r for r in results if r.missing]
+        packages = dict.fromkeys(package for r in lacking for package in r.missing)
+        # The Python is named because the packages may be installed in another environment.
+        typer.secho(
+            f"✗ Missing packages for {', '.join(r.candidate for r in lacking)}: "
+            f"{', '.join(packages)}\n"
+            f"    Python in use: {sys.executable}\n"
+            f"    {hint}",
+            fg=typer.colors.RED,
+        )
         return False
 
     typer.echo(f"\n  Candidates available: {', '.join(r.candidate for r in results)}")
@@ -372,8 +392,6 @@ def _grouping(before: str, group_by: str, after: str) -> str:
 
 def _print_prepare(summary: dict, ledger_path: Path) -> None:
     counts = summary["counts"]
-    typer.echo(f"\n  Scanned {summary['found']} images  ·  {summary['matched']} matched metadata")
-
     typer.secho(
         f"\n  🔒 Split frozen: {counts['calibration']} calibration / "
         f"{counts['heldout']} held-out  (seed {summary['seed']})",

@@ -9,6 +9,8 @@ the stranger with a bare install.
 
 from __future__ import annotations
 
+import sys
+
 import pytest
 from typer.testing import CliRunner
 
@@ -80,6 +82,16 @@ class TestKnownCandidates:
         output = capsys.readouterr().out
         assert "unknown candidate(s): metric_x. Nothing has been frozen." in output
         assert "`scores:` with a CSV of filename,score and `higher_is_better`" in output
+
+    def test_missing_packages_are_named_with_the_python_that_lacks_them(self, capsys, monkeypatch):
+        """With two environments, the active one can be the one without the packages."""
+        monkeypatch.setattr(availability, "_installed", lambda module: module != "torch")
+
+        assert main._report_availability(["dino", "lpips"]) is False
+        output = capsys.readouterr().out
+        assert "Missing packages for dino, lpips: torch\n" in output
+        assert f"Python in use: {sys.executable}\n" in output
+        assert 'pip install "lensguard[metrics]"' in output
 
     def test_order_is_preserved(self):
         names = ["dino", "ollama:llava", "clip"]

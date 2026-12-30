@@ -197,13 +197,18 @@
   }
 }
 
+/* The criterion takes one line above the images: 32px of height, so 64px of width for two square images. */
+:root:has(#criterion) {
+  --criterion-line: 64px;
+}
+
 @utility label-width {
   width: 92%;
   @media (min-width: 850px) {
-    width: min(94%, clamp(690px, 200svh - 860px, 1160px));
+    width: min(94%, clamp(690px, 200svh - 860px - var(--criterion-line, 0px), 1160px));
   }
   @media (min-width: 850px) and (max-height: 849px) {
-    width: min(92%, clamp(610px, 200svh - 690px, 910px));
+    width: min(92%, clamp(610px, 200svh - 690px - var(--criterion-line, 0px), 910px));
   }
 }
 

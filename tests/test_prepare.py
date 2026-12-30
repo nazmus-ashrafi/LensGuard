@@ -782,6 +782,73 @@ def test_ollama_project_freezes_the_rubric_and_model(tmp_path, conn, monkeypatch
     assert len(store.holdout_queries(conn)) == 1
 
 
+class TestNothingIsFetchedForAProjectThatWouldBeRefused:
+    """Packages and model weights can be gigabytes, so every check of the files comes first."""
+
+    @staticmethod
+    def _prepare(root, config):
+        (root / "lensguard.yaml").write_text(
+            "images: ./images\nmetadata: ./metadata.csv\n" + config, encoding="utf-8"
+        )
+        return CliRunner().invoke(main.app, ["prepare", str(root)])
+
+    @pytest.mark.parametrize(("config", "file", "content", "reason"), [
+        ("candidates: [dino, clip]\n", None, "", "clip needs a prompt for every image"),
+        ("candidates: [dino]\n", "images/0.png", "not an image", "0.png"),
+        ("candidates: [dino]\nverdicts: ./verdicts.csv\n", "verdicts.csv",
+         "filename,verdict\n0.png,accept\n", "verdicts.csv lacks 19 verdicts"),
+        ("candidates:\n  - dino\n  - {name: mine, scores: ./mine.csv, higher_is_better: true}\n",
+         "mine.csv", "filename,score\n0.png,0.5\n", "mine.csv"),
+    ], ids=["prompt", "picture", "verdicts", "scores"])
+    def test_the_files_are_checked_before_the_models(
+        self, tmp_path, monkeypatch, config, file, content, reason
+    ):
+        build(tmp_path, {f"{i}.png": "" for i in range(20)})
+        if file:
+            (tmp_path / file).write_text(content, encoding="utf-8")
+        monkeypatch.setattr(
+            main, "_report_availability",
+            lambda names: pytest.fail("models were checked before the files"),
+        )
+        result = self._prepare(tmp_path, config)
+        assert result.exit_code == 1, result.output
+        assert reason in result.output
+
+    @pytest.mark.parametrize("config", [
+        "candidates: [dino]\n",
+        "candidates:\n  - {name: mine, scores: ./mine.csv, higher_is_better: true}\n",
+    ], ids=["metric", "supplied scores"])
+    def test_the_file_check_is_reported_before_the_models(self, tmp_path, monkeypatch, config):
+        build(tmp_path, {f"{i}.png": "" for i in range(20)})
+        scores = "".join(f"{i}.png,{i / 20}\n" for i in range(20))
+        (tmp_path / "mine.csv").write_text("filename,score\n" + scores, encoding="utf-8")
+        monkeypatch.setattr(main, "_report_availability", lambda names: print("MODELS") or True)
+        output = self._prepare(tmp_path, config).output
+        assert output.count("Scanned 20 images  ·  20 matched metadata") == 1
+        steps = ["Scanned", "MODELS", "Split frozen"] if "dino" in config else ["Scanned", "Split frozen"]
+        assert sorted(steps, key=output.index) == steps
+
+    def test_missing_models_freeze_nothing(self, tmp_path, monkeypatch):
+        build(tmp_path, {f"{i}.png": "" for i in range(20)})
+        answers, frozen = [False, True], []
+
+        def samples():
+            with db.open_ledger(tmp_path / db.DB_FILENAME) as conn:
+                return store.label_counts(conn)["samples"]
+
+        def models(names):
+            frozen.append(samples())
+            return answers.pop(0)
+
+        monkeypatch.setattr(main, "_report_availability", models)
+        assert self._prepare(tmp_path, "candidates: [dino]\n").exit_code == 1
+        assert samples() == 0
+        result = self._prepare(tmp_path, "candidates: [dino]\n")
+        assert result.exit_code == 0, result.output
+        assert frozen == [0, 0]
+        assert samples() == 20
+
+
 class TestMistakesFoundOnlyAfterLabellingAreRefusedFirst:
     """Declarations that would otherwise fail after every verdict is in, or never fail at all.
 

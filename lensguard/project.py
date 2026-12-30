@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 CONFIG_FILENAME = "lensguard.yaml"
 
@@ -68,6 +68,11 @@ class Project(BaseModel):
     images: Path
     metadata: Path | None = None
     verdicts: Path | None = None
+    # What makes an output acceptable. A verdict means nothing without it, so it is shown to the
+    # labeler, frozen with the split and saved with the result.
+    criterion: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] | None
+    ) = None
 
     sample: int | None = Field(default=None, gt=0)
     # The minimal config writes `split: 0.7` — the calibration share, which reads more naturally

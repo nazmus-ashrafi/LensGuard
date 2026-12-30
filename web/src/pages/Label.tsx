@@ -168,6 +168,11 @@ function Session({ data }: { data: LabelQueue }) {
           <code className="font-semibold">lensguard bake-off</code>.
         </p>
       )}
+      {state.criterion && (
+        <p id="criterion" className="mb-2 whitespace-pre-line text-base">
+          <span className="font-semibold text-caption">Criterion:</span> {state.criterion}
+        </p>
+      )}
       <h1 className="mb-5 text-2xl font-bold tracking-tight sm:text-[1.7rem]">
         {sample.prompt ? <Prompt text={sample.prompt} />
           : state.locked ? sample.sample_id : `Image ${state.index + 1}`}

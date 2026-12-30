@@ -156,6 +156,8 @@ export interface Report {
     all_labels_blind: boolean
     /** "random" when `prepare` drew the labelling order. Absent from reports frozen earlier. */
     label_order?: "random" | null
+    /** The acceptance criterion from lensguard.yaml. Absent from results of LensGuard 0.1.0. */
+    criterion?: string | null
     /** How the split was frozen. null for a ledger that took its split from a CSV. */
     split_freeze: SplitFreeze | null
   }
@@ -286,6 +288,7 @@ export type Verdict = "accept" | "reject"
 export interface LabelQueue {
   /** `filename` is null until verdicts are locked, because a name can reveal the model. */
   images: { sample_id: string; filename: string | null; thumbnail_url: string; verdict: Verdict | null }[]
+  criterion?: string | null
   index: number
   page_size: number
   sample: QueuedSample | null

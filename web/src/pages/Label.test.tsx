@@ -95,6 +95,18 @@ describe("blind labelling", () => {
     expect(rest).not.toMatch(/\d\.\d{2,}/)
   })
 
+  it("states the acceptance criterion above the images, and only when the project has one", async () => {
+    const criterion = "Accept the copy if it could still be used in place of the original."
+    mockServer({ ...QUEUE, criterion })
+    const { unmount } = render(<Label />)
+    expect((await screen.findByText("Criterion:")).parentElement?.textContent).toBe(`Criterion: ${criterion}`)
+    unmount()
+    mockServer({ ...QUEUE, criterion: null })
+    render(<Label />)
+    await screen.findByAltText("Output")
+    expect(screen.queryByText("Criterion:")).toBeNull()
+  })
+
   it("explains a random order only for a project that has one", async () => {
     for (const [label_order, sentences] of [["random", 1], [null, 0]] as const) {
       mockServer({ ...QUEUE, label_order })

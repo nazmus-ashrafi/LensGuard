@@ -56,6 +56,8 @@ def configuration(config: project.Project | None, workflow: str) -> dict:
         result["split"] = config.split_config.model_dump()
     if config.verdicts is not None:
         result["verdicts"] = config.verdicts.as_posix()
+    if config.criterion is not None:
+        result["criterion"] = config.criterion
     return result
 
 

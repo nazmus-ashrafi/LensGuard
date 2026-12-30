@@ -76,6 +76,7 @@
    "label_provenance": "studio",
    "all_labels_blind": true,
    "label_order": "random",
+   "criterion": null,
    "split_freeze": {
     "group_by": "reference",
     "seed": 1,

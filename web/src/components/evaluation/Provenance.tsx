@@ -113,7 +113,16 @@ export function Provenance({ report }: { report: Report }) {
         <ChevronDown aria-hidden className="ml-auto size-4 shrink-0 group-open:rotate-180" />
       </summary>
       <div className="grid gap-3 border-t p-4 leading-relaxed text-muted-foreground [overflow-wrap:anywhere] lg:grid-cols-3">
-        {verdicts && <Block label="Verdicts" fact={verdicts[0]}>{verdicts[1]}</Block>}
+        {verdicts && (
+          <Block label="Verdicts" fact={verdicts[0]}>
+            {(verdicts[1] || corpus.criterion) && (
+              <>
+                {verdicts[1]}
+                {corpus.criterion && <span className="mt-1 block">Criterion: {corpus.criterion}</span>}
+              </>
+            )}
+          </Block>
+        )}
         {split ? (
           <Block label="Frozen split" fact={sizes}>
             Random seed {split.seed}. {split.grouped

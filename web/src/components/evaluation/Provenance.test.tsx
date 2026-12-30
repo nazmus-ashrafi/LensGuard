@@ -99,6 +99,14 @@ it("states a random order only when the project recorded one", () => {
   expect(verdicts({ all_labels_blind: false })).toEqual([fact])
 })
 
+it("names the acceptance criterion with the verdicts, when the project stated one", () => {
+  const { unmount } = renderPanel({ ...report, corpus: { ...report.corpus, criterion: "Accept usable copies." } } as Report)
+  expect(screen.queryByText("Criterion: Accept usable copies.")).not.toBeNull()
+  unmount()
+  renderPanel(report)
+  expect(screen.queryByText(/Criterion:/)).toBeNull()
+})
+
 it("states the size and the source of the split, whether prepare drew it or an imported file assigned it", () => {
   const { unmount } = renderPanel({
     ...report,

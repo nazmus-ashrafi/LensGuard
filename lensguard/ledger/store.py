@@ -278,6 +278,11 @@ def label_order(conn: sqlite3.Connection) -> str | None:
     return "random" if drawn.fetchone() else None
 
 
+def criterion(conn: sqlite3.Connection) -> str | None:
+    """The acceptance criterion frozen with the project, None when none was stated."""
+    return ((input_manifest(conn) or {}).get("config") or {}).get("criterion")
+
+
 def label_counts(conn: sqlite3.Connection) -> dict:
     totals = dict(conn.execute(f"SELECT verdict, COUNT(*) FROM ({_LABEL_ROWS}) GROUP BY verdict"))
     remaining = totals.pop(None, 0)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import textwrap
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePath
 
@@ -499,6 +500,7 @@ def prepare(
     *,
     project_root: Path,
     specs: dict | None = None,
+    check_models: Callable[[int], None] | None = None,
 ) -> dict:
     """Link the corpus, sample it, and freeze the split. Returns a summary of what was done.
 
@@ -506,6 +508,10 @@ def prepare(
     recoverable operation: labels already collected refer to a split that would no longer
     exist, and "just re-run with a different seed" is the exact move the frozen split
     exists to prevent.
+
+    `check_models` receives the number of linked images. It runs after every check that needs
+    no model and before anything is written. It may download gigabytes, which would be wasted
+    on a project that is then refused.
     """
     # Resolved once, here, rather than trusted from the caller. The CLI's default is
     # `Path(".")` — `cd myproject && lensguard prepare` is the most natural invocation there
@@ -553,7 +559,6 @@ def prepare(
             raise PrepareError(str(exc)) from exc
     in_use = [by_id[sample_id] for sample_id, _ in keys]
     _check_candidate_inputs(config, in_use, specs)
-    _check_prompt_lengths(project_root, config, in_use, specs)
 
     assignment = splitter.assign(
         keys,
@@ -591,6 +596,11 @@ def prepare(
                 raise PrepareError(f"{candidate.scores} changed during preparation.")
     except inputs.InputError as exc:
         raise PrepareError(str(exc)) from exc
+
+    if check_models is not None:
+        check_models(len(images))
+    # Counted by the tokenizer of each model, which arrives with its weights.
+    _check_prompt_lengths(project_root, config, in_use, specs)
 
     # Imported verdicts are locked, so nobody labels those images in any order.
     order = [] if labels else splitter.labelling_order(assignment.split_of, seed=seed)
@@ -643,7 +653,6 @@ def prepare(
         "heldout_verdicts": heldout_verdicts,
         "imported_verdicts": bool(labels),
         "found": len(images),
-        "matched": len(images),
         "sampled": len(assignment.split_of),
         "counts": assignment.counts(),
         "groups": assignment.groups,
